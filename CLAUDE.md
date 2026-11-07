@@ -94,8 +94,8 @@ mypy src/
 cd operator-dashboard
 npm run dev           # http://localhost:5173
 npm run build         # production build (FastAPI serves from dist/)
-npm run lint:fix
-npm run typecheck     # tsc --noEmit
+npm run lint -- --fix  # ESLint with auto-fix
+npx tsc -b --force    # typecheck (no npm script; root tsconfig is references-only, so plain `tsc --noEmit` checks nothing)
 npx jest              # unit tests
 npx playwright test   # e2e tests
 ```
