@@ -861,8 +861,11 @@ async def regenerate(
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)
 
     # CREDIT DEDUCTION: Calculate and deduct credits for regeneration
+    # Must resolve the same fallback as /generate-all's target_platform (line ~780),
+    # or a legacy project with a NULL platform is undercharged (social vs. blog rate).
     num_posts_to_regenerate = len(input.post_ids)
-    credit_cost = _generation_credit_cost(num_posts_to_regenerate, project.target_platform)
+    regenerate_target_platform: str = cast(Optional[str], project.target_platform) or "blog"
+    credit_cost = _generation_credit_cost(num_posts_to_regenerate, regenerate_target_platform)
     try:
         credit_service.deduct_credits(
             db=db,
