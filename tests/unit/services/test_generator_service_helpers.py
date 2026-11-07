@@ -138,6 +138,136 @@ def test_both_generation_sites_use_the_snapshot_helper():
     for fn in (
         gs.GeneratorService._generate_with_template_quantities,
         gs.GeneratorService.regenerate_posts,
+        gs.GeneratorService._create_post_records,  # legacy num_posts mode (Bug #264)
     ):
         src = inspect.getsource(fn)
         assert "_set_ai_draft(" in src, f"{fn.__name__} writes AI content without a snapshot"
+
+
+# ---- Bug #264: legacy num_posts mode silently created zero posts ------------------
+
+
+def _capture_db():
+    """A session stand-in that records what was added; no real DB needed."""
+    from unittest.mock import MagicMock
+
+    db = MagicMock()
+    db.added = []
+    db.add.side_effect = db.added.append
+    return db
+
+
+def test_legacy_post_records_use_real_post_fields_bug_264():
+    from backend.services.generator_service import GeneratorService
+
+    db = _capture_db()
+    created, failed = GeneratorService()._create_post_records(
+        db=db,
+        project_id="proj-1",
+        posts_data=[
+            {
+                "content": "A legacy CLI post with a clear CTA. Comment below.",
+                "target_platform": "LinkedIn",
+                "template_id": 3,
+                "template_name": "Problem Recognition",
+                "variant": 2,
+                "word_count": 10,
+                "has_cta": True,
+            }
+        ],
+        run_id="run-legacy-1",
+    )
+
+    assert (created, failed) == (1, 0)
+    post = db.added[0]
+    assert post.project_id == "proj-1"
+    assert post.run_id == "run-legacy-1"  # NOT NULL column — was never set
+    assert post.target_platform == "linkedin"  # was passed as the nonexistent `platform`
+    assert post.template_id == "3"
+    assert post.status == "approved"
+    assert post.ai_draft_content == post.content  # COMPLIANCE-01 snapshot
+    db.commit.assert_called_once()
+
+
+def test_legacy_post_needing_review_is_flagged_with_reasons_bug_264():
+    from backend.services.generator_service import GeneratorService
+
+    db = _capture_db()
+    GeneratorService()._create_post_records(
+        db=db,
+        project_id="proj-1",
+        posts_data=[
+            {"content": "Too short.", "needs_review": True, "review_reasons": ["too_short"]}
+        ],
+        run_id="run-legacy-1",
+        default_platform="twitter",
+    )
+
+    post = db.added[0]
+    assert post.status == "flagged"
+    assert post.flags == ["too_short"]
+    assert post.target_platform == "twitter"  # falls back to the run's platform
+
+
+def test_legacy_post_record_failure_is_counted_not_hidden_bug_264():
+    from backend.services.generator_service import GeneratorService
+
+    db = _capture_db()
+    created, failed = GeneratorService()._create_post_records(
+        db=db,
+        project_id="proj-1",
+        posts_data=[{"content": "ok"}, "not-a-dict"],
+        run_id="run-legacy-1",
+    )
+    assert (created, failed) == (1, 1)
+
+
+def _legacy_mode_service_call(cli_posts):
+    """Run generate_all_posts down the legacy branch with the CLI and crud stubbed."""
+    import asyncio
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from backend.services import generator_service as gs
+
+    project = SimpleNamespace(id="proj-1", template_quantities=None, num_posts=2)
+    client = SimpleNamespace(id="client-1", name="Acme")
+    db = _capture_db()
+    cli_result = {"success": True, "posts": cli_posts, "output_dir": "out", "files": {}}
+
+    with (
+        patch.object(gs.crud, "get_project", return_value=project),
+        patch.object(gs.crud, "get_client", return_value=client),
+        patch.object(gs.GeneratorService, "_create_brief_file", return_value=Path("brief.txt")),
+        patch.object(gs.cli_executor, "run_content_generation", AsyncMock(return_value=cli_result)),
+    ):
+        result = asyncio.run(
+            gs.GeneratorService().generate_all_posts(
+                db=db,
+                project_id="proj-1",
+                client_id="client-1",
+                num_posts=2,
+                platform="linkedin",
+                run_id="run-legacy-1",
+            )
+        )
+    return result, db
+
+
+def test_legacy_mode_saves_posts_and_reports_failures_bug_264():
+    result, db = _legacy_mode_service_call(
+        [{"content": "Post one."}, {"content": "Post two."}, "garbage"]
+    )
+    assert result["posts_created"] == 2
+    assert result["posts_failed"] == 1  # the router turns this into a "partial" run
+    assert all(p.run_id == "run-legacy-1" for p in db.added)
+
+
+def test_legacy_mode_with_zero_saved_posts_fails_the_run_bug_264():
+    # A run that saved nothing must raise so the router refunds and marks it failed,
+    # not report "succeeded" with zero posts.
+    import pytest
+
+    with pytest.raises(Exception, match="no posts"):
+        _legacy_mode_service_call([])

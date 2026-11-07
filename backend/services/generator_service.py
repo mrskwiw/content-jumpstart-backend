@@ -13,7 +13,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -220,18 +220,27 @@ class GeneratorService:
             raise Exception(f"Content generation failed: {error_details}")
 
         # Create Post records in database
-        posts_created = 0
-        if result.get("posts"):
-            posts_created = self._create_post_records(
-                db=db,
-                project_id=project_id,
-                posts_data=result["posts"],
+        posts_created, posts_failed = self._create_post_records(
+            db=db,
+            project_id=project_id,
+            posts_data=result.get("posts") or [],
+            run_id=run_id,
+            default_platform=platform,
+        )
+
+        # Bug #264: a run that saved nothing must fail (so the router refunds it),
+        # not report success with zero posts.
+        if posts_created == 0:
+            raise Exception(
+                f"Content generation saved no posts "
+                f"({posts_failed} failed to save, {num_posts} requested)"
             )
 
         logger.info(f"Successfully created {posts_created} post records")
 
         return {
             "posts_created": posts_created,
+            "posts_failed": posts_failed,
             "output_dir": result.get("output_dir"),
             "files": result.get("files", {}),
         }
@@ -793,53 +802,61 @@ Client ID: {client.id}
         db: Session,
         project_id: str,
         posts_data: List[Dict],
-    ) -> int:
+        run_id: Optional[str] = None,
+        default_platform: Optional[str] = None,
+    ) -> Tuple[int, int]:
         """
-        Create Post records in database from generated posts
+        Create Post records in database from generated posts (legacy num_posts mode)
 
         Args:
             db: Database session
             project_id: Project ID
             posts_data: List of post data dicts from CLI
+            run_id: Run the posts belong to (generated if absent — the column is NOT NULL)
+            default_platform: Platform used when a post dict doesn't name one
 
         Returns:
-            Number of posts created
+            (posts_created, posts_failed)
         """
         posts_created = 0
+        posts_failed = 0
+        run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
 
         for post_data in posts_data:
             try:
-                # Create Post model
                 content = post_data.get("content", "")
+                review_reasons = list(post_data.get("review_reasons") or [])
                 post = Post(
                     id=f"post-{uuid.uuid4().hex[:12]}",
                     project_id=project_id,
-                    content=content,
-                    platform=post_data.get("target_platform", "linkedin"),
+                    run_id=run_id,
+                    target_platform=str(
+                        post_data.get("target_platform") or default_platform or "linkedin"
+                    ).lower(),
                     template_id=str(post_data.get("template_id", "")),
                     template_name=post_data.get("template_name", ""),
                     variant=post_data.get("variant", 1),
                     word_count=post_data.get("word_count", 0),
                     has_cta=post_data.get("has_cta", False),
-                    needs_review=post_data.get("needs_review", False),
-                    review_reasons=post_data.get("review_reasons", []),
-                    keywords_used=post_data.get("keywords_used", []),
                     readability_score=_calculate_readability(content),
-                    status="approved",  # Default to approved, QA can flag
+                    status="flagged" if post_data.get("needs_review") else "approved",
+                    flags=review_reasons,
                     created_at=datetime.utcnow(),
                 )
+                _set_ai_draft(post, content)  # COMPLIANCE-01 draft snapshot
 
                 db.add(post)
                 posts_created += 1
 
             except Exception as e:
-                logger.error(f"Failed to create post record: {str(e)}")
+                posts_failed += 1
+                logger.error(f"Failed to create post record: {str(e)}", exc_info=True)
                 continue
 
         # Commit all posts
         db.commit()
 
-        return posts_created
+        return posts_created, posts_failed
 
 
 # Global instance
