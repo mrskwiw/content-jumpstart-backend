@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import Wizard from '@/pages/Wizard';
 import { renderWithProviders } from '@/test-utils';
+import { clientsApi } from '@/api/clients';
 
 jest.mock('@/api/projects', () => ({
   projectsApi: {
@@ -130,5 +131,36 @@ describe('Wizard page', () => {
     // Resuming from storage means the project query fires for the persisted
     // projectId even though this navigation carried no state at all.
     await screen.findByText(/Demo Project/);
+  });
+
+  it('Codex review (branch diff against 4bcb4ab): never resumes into "creating new client" when a clientId was persisted', async () => {
+    // Simulates the stale combo createClientMutation.onSuccess used to leave behind:
+    // clientId set, isCreatingNewClient still true. Left uncorrected, the Profile
+    // step would render an empty (unhydrated) form and re-create the client on save.
+    localStorage.setItem(
+      WIZARD_STORAGE_KEY,
+      JSON.stringify({
+        projectId: 'p1',
+        clientId: 'c1',
+        activeStep: 'profile',
+        maxReachedStep: 'profile',
+        isCreatingNewClient: true,
+        templateQuantities: {},
+        includeResearch: false,
+        totalPrice: 0,
+        customTopics: [],
+        targetPlatform: 'linkedin',
+      })
+    );
+
+    const { wrapper } = renderWithProviders(['/dashboard/wizard']); // no location.state
+    render(<Wizard />, { wrapper });
+
+    // The client-fetch query is gated on `!isCreatingNewClient` — it firing proves
+    // resume normalized the flag to false and will hydrate clientBrief from it,
+    // instead of leaving the form empty and heading back down the create-new path.
+    await waitFor(() => {
+      expect(clientsApi.get).toHaveBeenCalledWith('c1');
+    });
   });
 });

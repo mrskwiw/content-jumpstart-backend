@@ -62,7 +62,10 @@ function readPersistedWizardState(): PersistedWizardState | null {
       clientId: parsed.clientId ?? null,
       activeStep: isStepKey(parsed.activeStep) ? parsed.activeStep : 'profile',
       maxReachedStep: isStepKey(parsed.maxReachedStep) ? parsed.maxReachedStep : 'profile',
-      isCreatingNewClient: parsed.isCreatingNewClient ?? false,
+      // A persisted clientId means a client was already created for this project —
+      // never resume into "creating new" (would re-run createClientMutation and
+      // duplicate the client/project on the next Profile save).
+      isCreatingNewClient: parsed.clientId ? false : (parsed.isCreatingNewClient ?? false),
       templateQuantities: parsed.templateQuantities ?? {},
       includeResearch: parsed.includeResearch ?? false,
       totalPrice: parsed.totalPrice ?? 0,
@@ -155,6 +158,10 @@ export default function Wizard() {
     mutationFn: (data: CreateClientInput) => clientsApi.create(data),
     onSuccess: (data) => {
       setClientId(data.id);
+      // Keep clientId/isCreatingNewClient consistent going forward — otherwise a
+      // later resume (localStorage) restores "creating new" alongside a real
+      // clientId and re-creates the client on the next Profile save.
+      setIsCreatingNewClient(false);
       qc.invalidateQueries({ queryKey: ['clients'] });
     },
   });
