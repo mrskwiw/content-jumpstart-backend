@@ -271,3 +271,46 @@ def test_legacy_mode_with_zero_saved_posts_fails_the_run_bug_264():
 
     with pytest.raises(Exception, match="no posts"):
         _legacy_mode_service_call([])
+
+
+# ---- regeneration platform: billing and generation must agree (Codex on cfb7214) ----
+
+
+def test_regeneration_platform_is_deterministic_and_defaults_to_linkedin():
+    from types import SimpleNamespace
+
+    from backend.services.generator_service import _regeneration_platform
+
+    a = SimpleNamespace(id="post-a", target_platform="blog")
+    b = SimpleNamespace(id="post-b", target_platform="twitter")
+    # Same answer regardless of query order -- the router bills and the service
+    # generates from separate queries.
+    assert _regeneration_platform([a, b]) == _regeneration_platform([b, a]) == "blog"
+    assert _regeneration_platform([SimpleNamespace(id="x", target_platform=None)]) == "linkedin"
+    assert _regeneration_platform([]) == "linkedin"
+
+
+def test_regeneration_generates_on_the_billed_platform():
+    import inspect
+
+    from backend.routers import generator as router_mod
+    from backend.services import generator_service as gs
+
+    assert "_regeneration_platform(" in inspect.getsource(gs.GeneratorService.regenerate_posts)
+    assert "_regeneration_platform(" in inspect.getsource(router_mod.regenerate)
+
+
+def test_legacy_commit_failure_rolls_back_before_reraising_bug_264():
+    """Codex review (99e2538): a failed commit must leave the session usable, or the
+    router's refund + failed-run update on the same session fail too."""
+    import pytest
+
+    from backend.services.generator_service import GeneratorService
+
+    db = _capture_db()
+    db.commit.side_effect = RuntimeError("constraint violated")
+    with pytest.raises(RuntimeError, match="constraint violated"):
+        GeneratorService()._create_post_records(
+            db=db, project_id="proj-1", posts_data=[{"content": "x"}], run_id="run-1"
+        )
+    db.rollback.assert_called_once()

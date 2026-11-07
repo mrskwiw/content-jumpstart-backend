@@ -87,6 +87,19 @@ def _set_ai_draft(post: Post, content: str) -> None:
     post.ai_draft_content = content
 
 
+def _regeneration_platform(posts: List[Any]) -> str:
+    """The platform a regeneration batch generates on — and must be billed at.
+
+    The router (billing) and ``regenerate_posts`` (generation) load the posts in
+    separate queries, so the choice can't depend on query order: use the post with
+    the lowest id. A post with no platform, or an empty batch, means LinkedIn.
+    """
+    if not posts:
+        return "linkedin"
+    first = min(posts, key=lambda p: p.id)
+    return str(first.target_platform or "linkedin")
+
+
 def _calculate_readability(content: str) -> float:
     """Flesch Reading Ease score (0–100) for a post."""
     words = len(content.split())
@@ -314,7 +327,7 @@ class GeneratorService:
             from src.models.client_brief import ClientBrief, Platform
 
             # Map platform string to Platform enum
-            platform_str = original_posts[0].target_platform or "linkedin"
+            platform_str = _regeneration_platform(original_posts)  # == the billed platform
             platform_upper = platform_str.upper()
             regen_platform_warning: Optional[str] = None
             try:
@@ -853,8 +866,14 @@ Client ID: {client.id}
                 logger.error(f"Failed to create post record: {str(e)}", exc_info=True)
                 continue
 
-        # Commit all posts
-        db.commit()
+        # Commit all posts — roll back on failure so the caller's refund/run-status
+        # writes on this same session still work.
+        try:
+            db.commit()
+        except Exception as e:
+            logger.error(f"Failed to commit posts to database: {str(e)}", exc_info=True)
+            db.rollback()
+            raise
 
         return posts_created, posts_failed
 

@@ -15,11 +15,12 @@ from backend.database import get_db, SessionLocal
 from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.models.project import Project
+from backend.models.post import Post
 from backend.models.research_result import ResearchResult
 from backend.schemas.run import RunResponse, LogEntry
 from backend.schemas.deliverable import DeliverableResponse
 from backend.services import crud
-from backend.services.generator_service import generator_service
+from backend.services.generator_service import _regeneration_platform, generator_service
 from backend.utils.logger import logger
 from backend.utils.http_rate_limiter import strict_limiter, standard_limiter
 from src.validators.prompt_injection_defense import sanitize_prompt_input
@@ -861,10 +862,15 @@ async def regenerate(
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)
 
     # CREDIT DEDUCTION: Calculate and deduct credits for regeneration
-    # Must resolve the same fallback as /generate-all's target_platform (line ~780),
-    # or a legacy project with a NULL platform is undercharged (social vs. blog rate).
+    # Bill the platform regenerate_posts will actually generate on (the selected posts',
+    # not project.target_platform, which is NULL on legacy projects).
     num_posts_to_regenerate = len(input.post_ids)
-    regenerate_target_platform: str = cast(Optional[str], project.target_platform) or "blog"
+    selected_posts = (
+        db.query(Post)
+        .filter(Post.id.in_(input.post_ids), Post.project_id == input.project_id)
+        .all()
+    )
+    regenerate_target_platform = _regeneration_platform(selected_posts)
     credit_cost = _generation_credit_cost(num_posts_to_regenerate, regenerate_target_platform)
     try:
         credit_service.deduct_credits(

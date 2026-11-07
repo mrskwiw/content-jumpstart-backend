@@ -554,7 +554,39 @@ class TestRegenerateEndpoint:
         assert deducted == 2 * CONTENT_COSTS["social_post"]
         assert deducted != 2 * CONTENT_COSTS["blog_post"]
 
-    def test_regenerate_null_platform_charges_blog_rate(
+    def _regen_charge(self, client, headers, project, db_session, user, post_platform):
+        """Regenerate two posts on ``post_platform`` for a project with NO target_platform
+        and return the credits deducted."""
+        project.target_platform = None
+        db_session.add(project)
+        for i in (1, 2):
+            db_session.add(
+                Post(
+                    id=f"post-null-{i}",
+                    project_id=project.id,
+                    run_id="run-null-1",
+                    content=f"Original content {i}",
+                    template_id=i,
+                    target_platform=post_platform,
+                    status="flagged",
+                )
+            )
+        db_session.commit()
+
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=headers,
+            json={"project_id": project.id, "post_ids": ["post-null-1", "post-null-2"]},
+        )
+        assert response.status_code in [200, 201, 202]
+        db_session.refresh(user)
+        return 1000 - user.credit_balance
+
+    @pytest.mark.parametrize(
+        "post_platform, content_type",
+        [("blog", "blog_post"), ("linkedin", "social_post"), (None, "social_post")],
+    )
+    def test_regenerate_charges_the_platform_it_generates_on(
         self,
         client,
         auth_headers_user_a,
@@ -562,55 +594,24 @@ class TestRegenerateEndpoint:
         mock_anthropic_client,
         db_session,
         test_user_a,
+        post_platform,
+        content_type,
     ):
-        """Codex review (branch diff against 4bcb4ab): /regenerate passed
-        project.target_platform straight into the cost calc, while /generate-all
-        resolves a NULL platform to 'blog' first (line ~780). A legacy project with
-        no target_platform must be charged the blog rate on regeneration too,
-        matching what the original generation run would have charged — not silently
-        fall into the social rate.
-        """
+        """Codex review (cfb7214): regeneration generates on the selected posts' platform
+        (``_regeneration_platform``, NULL -> linkedin), so billing must use that same
+        platform -- not ``project.target_platform``, which may be NULL on legacy projects
+        and would otherwise bill blog for social output (or vice versa)."""
         from backend.pricing.credit_pricing import CONTENT_COSTS
 
-        project_with_brief.target_platform = None
-        db_session.add(project_with_brief)
-        db_session.commit()
-
-        post1 = Post(
-            id="post-null-1",
-            project_id=project_with_brief.id,
-            run_id="run-null-1",
-            content="Original content 1",
-            template_id=1,
-            target_platform="linkedin",
-            status="flagged",
+        deducted = self._regen_charge(
+            client,
+            auth_headers_user_a,
+            project_with_brief,
+            db_session,
+            test_user_a,
+            post_platform,
         )
-        post2 = Post(
-            id="post-null-2",
-            project_id=project_with_brief.id,
-            run_id="run-null-1",
-            content="Original content 2",
-            template_id=2,
-            target_platform="linkedin",
-            status="flagged",
-        )
-        db_session.add_all([post1, post2])
-        db_session.commit()
-
-        response = client.post(
-            "/api/generator/regenerate",
-            headers=auth_headers_user_a,
-            json={
-                "project_id": project_with_brief.id,
-                "post_ids": ["post-null-1", "post-null-2"],
-            },
-        )
-
-        assert response.status_code in [200, 201, 202]
-        db_session.refresh(test_user_a)
-        deducted = 1000 - test_user_a.credit_balance
-        assert deducted == 2 * CONTENT_COSTS["blog_post"]
-        assert deducted != 2 * CONTENT_COSTS["social_post"]
+        assert deducted == 2 * CONTENT_COSTS[content_type]
 
     def test_regenerate_unauthorized_posts(
         self, client, auth_headers_user_b, project_with_brief, mock_anthropic_client, db_session
