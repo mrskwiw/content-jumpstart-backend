@@ -862,7 +862,11 @@ async def regenerate(
     # for stale, foreign or duplicate ids that regenerate_posts then skips.
     selected_posts = (
         db.query(Post)
-        .filter(Post.id.in_(input.post_ids), Post.project_id == input.project_id)
+        .filter(
+            Post.id.in_(input.post_ids),
+            Post.project_id == input.project_id,
+            Post.is_deleted.is_(False),  # never bill for / regenerate a deleted post
+        )
         .all()
     )
     if not selected_posts:

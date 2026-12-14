@@ -675,6 +675,35 @@ class TestRegenerateEndpoint:
         db_session.refresh(test_user_a)
         assert test_user_a.credit_balance == 1000
 
+    def test_regenerate_rejects_a_soft_deleted_post(
+        self, client, auth_headers_user_a, project_with_brief, db_session, test_user_a
+    ):
+        """Codex review of 6c39985: a deleted post must not be billed or regenerated."""
+        deleted = Post(
+            id="post-deleted-1",
+            project_id=project_with_brief.id,
+            run_id="run-del-1",
+            content="Deleted content",
+            template_id=1,
+            target_platform="linkedin",
+            status="flagged",
+            is_deleted=True,
+        )
+        db_session.add(deleted)
+        db_session.commit()
+
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ["post-deleted-1"]},
+        )
+
+        assert response.status_code == 400
+        db_session.refresh(test_user_a)
+        db_session.refresh(deleted)
+        assert test_user_a.credit_balance == 1000
+        assert deleted.content == "Deleted content"
+
     def test_regenerate_bills_only_posts_that_belong_to_the_project(
         self,
         client,

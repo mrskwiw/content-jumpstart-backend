@@ -285,7 +285,13 @@ class GeneratorService:
         # Fetch all requested posts in one query — avoids N individual lookups
         # and any identity-map interference from the cached project object.
         original_posts = (
-            db.query(Post).filter(Post.id.in_(post_ids), Post.project_id == project_id).all()
+            db.query(Post)
+            .filter(
+                Post.id.in_(post_ids),
+                Post.project_id == project_id,
+                Post.is_deleted.is_(False),
+            )
+            .all()
         )
         found_ids = {p.id for p in original_posts}
         for pid in post_ids:
