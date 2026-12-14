@@ -428,7 +428,11 @@ class TestListRuns:
                 )
                 for i in (3, 1, 4, 2)
             ]
+            # A legacy row without started_at must not take the first page.
+            + [Run(id="run-order-null", project_id=project_for_user_a.id, status="succeeded")]
         )
+        db_session.flush()
+        db_session.query(Run).filter(Run.id == "run-order-null").update({"started_at": None})
         db_session.commit()
 
         response = client.get(

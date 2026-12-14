@@ -53,7 +53,8 @@ async def list_runs(
 
     # Newest first, with a stable tiebreak: offset/limit without ORDER BY returns an
     # arbitrary page (#272), so a project's latest run could fall off the first page.
-    query = query.order_by(Run.started_at.desc(), Run.id.desc())
+    # NULLS LAST: PostgreSQL sorts NULL first under DESC; legacy rows can lack started_at.
+    query = query.order_by(Run.started_at.desc().nulls_last(), Run.id.desc())
 
     # Apply pagination
     runs = query.offset(skip).limit(limit).all()
