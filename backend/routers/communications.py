@@ -1,5 +1,6 @@
 """Communications API endpoints"""
 
+from datetime import datetime
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -17,7 +18,8 @@ router = APIRouter()
 class CommunicationCreate(BaseModel):
     """Input for creating a communication"""
 
-    client_id: int
+    # Ids are strings (`client-…`, `user-…`); `int` rejected every real request (BUGS #270)
+    client_id: str
     type: str  # email, call, meeting, note
     subject: str
     content: str = ""
@@ -29,14 +31,14 @@ class CommunicationResponse(BaseModel):
     """Communication response"""
 
     id: int
-    client_id: int
-    user_id: int
+    client_id: str
+    user_id: str
     type: str
     subject: str
     content: str
     direction: str
     duration: str
-    created_at: str
+    created_at: datetime
 
     class Config:
         from_attributes = True
@@ -44,7 +46,7 @@ class CommunicationResponse(BaseModel):
 
 @router.get("/clients/{client_id}/communications", response_model=List[CommunicationResponse])
 def get_client_communications(
-    client_id: int,
+    client_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -122,7 +124,7 @@ class SendEmailResponse(BaseModel):
 
 @router.post("/clients/{client_id}/send-email", response_model=SendEmailResponse)
 def send_client_email(
-    client_id: int,
+    client_id: str,
     input: SendEmailInput,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -153,7 +155,6 @@ def send_client_email(
         agent_email_type = AgentEmailType.GENERAL
 
     # Build the message from the pre-rendered subject + body
-    from datetime import datetime
 
     email_system = EmailSystem()
     message = EmailMessage(

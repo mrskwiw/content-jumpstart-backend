@@ -5883,7 +5883,7 @@ export interface components {
          */
         CommunicationCreate: {
             /** Client Id */
-            client_id: number;
+            client_id: string;
             /** Type */
             type: string;
             /** Subject */
@@ -5912,9 +5912,9 @@ export interface components {
             /** Id */
             id: number;
             /** Client Id */
-            client_id: number;
+            client_id: string;
             /** User Id */
-            user_id: number;
+            user_id: string;
             /** Type */
             type: string;
             /** Subject */
@@ -5925,7 +5925,10 @@ export interface components {
             direction: string;
             /** Duration */
             duration: string;
-            /** Created At */
+            /**
+             * Created At
+             * Format: date-time
+             */
             created_at: string;
         };
         /**
@@ -10898,7 +10901,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                client_id: number;
+                client_id: string;
             };
             cookie?: never;
         };
@@ -10962,7 +10965,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                client_id: number;
+                client_id: string;
             };
             cookie?: never;
         };
@@ -11762,6 +11765,8 @@ export interface operations {
                 page_size?: number;
                 /** @description Filter by project ID */
                 project_id?: string | null;
+                /** @description Filter to posts from this client's projects */
+                client_id?: string | null;
                 /** @description Filter by run ID */
                 run_id?: string | null;
                 /** @description Filter by status (approved, flagged) */

@@ -56,7 +56,13 @@ export const projectsApi = {
    * @returns Paginated response with projects and metadata
    */
   async list(params?: ProjectFilters): Promise<PaginatedResponse<Project>> {
-    const { data } = await apiClient.get('/api/projects/', { params });
+    // The backend reads `client_id`; sending `clientId` was silently ignored, so the
+    // Projects page's client filter and Client Detail both got everyone's projects
+    // (BUGS #267).
+    const { clientId, ...rest } = params ?? {};
+    const query: Record<string, unknown> = { ...rest };
+    if (clientId !== undefined) query.client_id = clientId;
+    const { data } = await apiClient.get('/api/projects/', { params: query });
     const schema = createPaginatedResponseSchema(ProjectSchema);
     return schema.parse(data);
   },

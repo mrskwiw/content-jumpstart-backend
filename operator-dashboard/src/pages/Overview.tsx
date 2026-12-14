@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { buildRecentActivity } from '@/utils/recentActivity';
 import { useNavigate } from 'react-router-dom';
 import { projectsApi } from '@/api/projects';
 import { deliverablesApi } from '@/api/deliverables';
@@ -93,7 +94,8 @@ export default function Overview() {
   // Calculate metrics
   const deliverables: Deliverable[] = deliverablesResponse ?? [];
   const runs: Run[] = runsResponse ?? [];
-  const totalProjects = projects.length;
+  // Page 1 holds at most 20 projects; the server's total is the real count (BUGS #267).
+  const totalProjects = projectsResponse?.metadata?.total ?? projects.length;
   const activeProjects = projects.filter(p =>
     p.status === 'generating' || p.status === 'qa' || p.status === 'ready'
   );
@@ -159,33 +161,9 @@ export default function Overview() {
     return priorityOrder[a.priority] - priorityOrder[b.priority];
   }).slice(0, 5);
 
-  // Enhanced recent activity with more context
-  const recentActivity = [
-    ...projects
-      .filter(p => p.updatedAt)
-      .map(p => ({
-        type: 'project' as const,
-        id: p.id,
-        name: p.name,
-        action: p.status === 'delivered' ? 'delivered' : `moved to ${p.status}`,
-        timestamp: new Date(p.updatedAt!),
-        user: 'System', // Would come from audit log
-        target: p.name
-      })),
-    ...deliverables
-      .filter(d => d.deliveredAt)
-      .map(d => ({
-        type: 'deliverable' as const,
-        id: d.id,
-        name: d.projectId,
-        action: 'marked delivered',
-        timestamp: new Date(d.deliveredAt!),
-        user: 'Operator', // Would come from audit log
-        target: d.projectId
-      })),
-  ]
-    .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
-    .slice(0, 10); // Show last 10 instead of 5
+  // BUGS #267: built from the events the backend records (runs, deliverable
+  // creation, project creation), not just fields generation never writes.
+  const recentActivity = buildRecentActivity({ projects, runs, deliverables, limit: 10 });
 
   return (
     <div className="space-y-6">

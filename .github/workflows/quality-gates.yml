@@ -86,7 +86,9 @@ jobs:
       # a false negative costs a fortnight.
       - name: Schema drift (models vs schema.sql)
         run: |
-          python scripts/check_schema_drift.py
+          # --require: the vendored backend/schema/schema.sql is always present, so a
+          # skip here would mean the gate silently stopped working.
+          python scripts/check_schema_drift.py --require
         continue-on-error: false
 
       - name: Run pre-commit hooks

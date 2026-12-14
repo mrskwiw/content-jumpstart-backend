@@ -116,6 +116,21 @@ repos:
         language: system
         pass_filenames: false
         files: ^backend/.*\.py$
+      # Bug #239: CI checks drift against the vendored schema copy, which is only
+      # worth anything while it matches ../scripts/schema.sql (outside this repo,
+      # so no file filter can see it change — always run; it is a file compare).
+      - id: schema-vendored-sync
+        name: Vendored schema.sql matches ../scripts/schema.sql
+        entry: python scripts/check_schema_vendored.py
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: schema-drift
+        name: Models match the provisioning schema
+        entry: python scripts/check_schema_drift.py --require
+        language: system
+        pass_filenames: false
+        files: ^backend/(models/.*\.py|schema/schema\.sql)$
 
   # Security scanning
   - repo: https://github.com/PyCQA/bandit

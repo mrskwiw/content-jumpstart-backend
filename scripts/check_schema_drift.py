@@ -64,15 +64,20 @@ os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(32))
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 #: The authoritative provisioning schema — the file provision_customer.py applies
-#: to a new customer database. It lives at the *repo root*, which is outside this
-#: git repo, so it is absent in a plain CI checkout and the run skips.
+#: to a new customer database — lives at the *repo root*, outside this git repo, so
+#: a CI checkout falls back to the vendored copy at backend/schema/schema.sql.
 #:
 #: Deliberately the only candidate. ``src/database/schema.sql`` is tracked and
 #: looks like an alternative, but it is a stale 12-table fragment (the real schema
 #: has 41 tables); falling back to it would fail this gate on every run for reasons
 #: that have nothing to do with the commit under test, and a gate that cries wolf
 #: gets switched off. Pass --schema explicitly to check any other file.
-_SCHEMA_CANDIDATES = (_PROJECT_ROOT.parent / "scripts" / "schema.sql",)
+_SCHEMA_CANDIDATES = (
+    _PROJECT_ROOT.parent / "scripts" / "schema.sql",
+    # Tracked copy for checkouts without the repo root (CI). Kept identical to the
+    # file above by scripts/check_schema_vendored.py (pre-commit). Bug #239.
+    _PROJECT_ROOT / "backend" / "schema" / "schema.sql",
+)
 
 _CREATE_TABLE_RE = re.compile(
     # The body is terminated by a ");" that closes the statement. Anchoring to a

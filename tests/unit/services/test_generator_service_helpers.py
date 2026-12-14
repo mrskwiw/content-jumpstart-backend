@@ -314,3 +314,42 @@ def test_legacy_commit_failure_rolls_back_before_reraising_bug_264():
             db=db, project_id="proj-1", posts_data=[{"content": "x"}], run_id="run-1"
         )
     db.rollback.assert_called_once()
+
+
+# ---- BUGS #271: a run where every post errored was "succeeded" and kept the credits --
+#
+# Since the configured model was retired (2026-11-30), every generation produced only
+# "[ERROR: Failed to generate post …]" placeholders. Placeholders are saved as posts,
+# so the #264 guard (posts_created == 0) never fired: the run reported success, the
+# error text became the client's content, and the router's refund never ran.
+
+_ERR = "[ERROR: Failed to generate post - Error code: 404 - model was not found]"
+
+
+def test_legacy_mode_where_every_post_errored_fails_the_run_bug_271():
+    import pytest
+
+    with pytest.raises(Exception, match="every post failed"):
+        _legacy_mode_service_call([{"content": _ERR}, {"content": _ERR}])
+
+
+def test_legacy_mode_with_some_errored_posts_still_succeeds_bug_271():
+    result, _ = _legacy_mode_service_call([{"content": "A real post."}, {"content": _ERR}])
+    assert result["posts_created"] == 2
+
+
+def test_every_post_failed_helper_bug_271():
+    from backend.services.generator_service import _every_post_failed
+
+    assert _every_post_failed(posts_created=3, placeholder_count=3) is True
+    assert _every_post_failed(posts_created=3, placeholder_count=2) is False
+    assert _every_post_failed(posts_created=0, placeholder_count=0) is False  # #264 covers 0
+
+
+def test_template_quantities_path_applies_the_all_failed_guard_bug_271():
+    import inspect
+
+    from backend.services import generator_service as gs
+
+    src = inspect.getsource(gs.GeneratorService._generate_with_template_quantities)
+    assert "_every_post_failed(" in src

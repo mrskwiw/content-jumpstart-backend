@@ -4,6 +4,8 @@ import type { PaginatedResponse, PaginationParams } from '@/types/pagination';
 
 export interface PostFilters extends PaginationParams {
   projectId?: string;
+  /** Posts from this client's projects (server-side; BUGS #267) */
+  clientId?: string;
   runId?: string;
   status?: string;
 }
@@ -28,8 +30,9 @@ export const postsApi = {
     // Convert camelCase filter keys to snake_case for backend compatibility
     const params: Record<string, unknown> = {};
     if (filters) {
-      const { projectId, runId, ...rest } = filters;
+      const { projectId, clientId, runId, ...rest } = filters;
       if (projectId !== undefined) params['project_id'] = projectId;
+      if (clientId !== undefined) params['client_id'] = clientId;
       if (runId !== undefined) params['run_id'] = runId;
       Object.assign(params, rest);
     }

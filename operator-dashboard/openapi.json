@@ -3325,7 +3325,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
+              "type": "string",
               "title": "Client Id"
             }
           }
@@ -3424,7 +3424,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
+              "type": "string",
               "title": "Client Id"
             }
           }
@@ -4894,6 +4894,24 @@
               "title": "Project Id"
             },
             "description": "Filter by project ID"
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to posts from this client's projects",
+              "title": "Client Id"
+            },
+            "description": "Filter to posts from this client's projects"
           },
           {
             "name": "run_id",
@@ -13234,7 +13252,7 @@
       "CommunicationCreate": {
         "properties": {
           "client_id": {
-            "type": "integer",
+            "type": "string",
             "title": "Client Id"
           },
           "type": {
@@ -13277,11 +13295,11 @@
             "title": "Id"
           },
           "client_id": {
-            "type": "integer",
+            "type": "string",
             "title": "Client Id"
           },
           "user_id": {
-            "type": "integer",
+            "type": "string",
             "title": "User Id"
           },
           "type": {
@@ -13306,6 +13324,7 @@
           },
           "created_at": {
             "type": "string",
+            "format": "date-time",
             "title": "Created At"
           }
         },

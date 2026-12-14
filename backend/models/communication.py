@@ -14,9 +14,10 @@ class Communication(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     client_id = Column(
-        Integer, ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True
+        String, ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)  # Who logged it
+    # String to match users.id (BUGS #269); schema.sql already has TEXT
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)  # Who logged it
     type = Column(String, nullable=False)  # email, call, meeting, note
     subject = Column(String, nullable=False)
     content = Column(Text)  # Email body, call notes, etc.

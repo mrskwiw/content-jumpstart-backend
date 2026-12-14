@@ -45,6 +45,14 @@ describe('Login Page', () => {
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
 
+  it('has a single page-level h1 (QA runs #4/#6: heading order)', () => {
+    renderWithRouter(<Login />);
+
+    const h1s = screen.getAllByRole('heading', { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]).toHaveTextContent('Operator Dashboard');
+  });
+
   it('should handle successful login and go to the splash screen', async () => {
     authState.login.mockResolvedValue(undefined);
 

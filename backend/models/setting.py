@@ -19,7 +19,8 @@ class Setting(Base):
     __tablename__ = "settings"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    # String to match users.id (BUGS #269); schema.sql already has TEXT
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
 
     # Setting identification
     key = Column(

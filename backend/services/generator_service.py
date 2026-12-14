@@ -111,6 +111,29 @@ def _calculate_readability(content: str) -> float:
     return max(0.0, min(100.0, round(score, 1)))
 
 
+#: Content the generator writes when a post fails (src/agents/content_generator.py).
+PLACEHOLDER_PREFIX = "[ERROR:"
+
+
+def _every_post_failed(posts_created: int, placeholder_count: int) -> bool:
+    """True when posts exist but every one is an error placeholder (BUGS #271).
+
+    Placeholders keep a batch's count intact, so the Bug #264 guard
+    (``posts_created == 0``) never sees a run where generation failed outright,
+    e.g. a retired model id 404ing every call. Such a run must fail, so the
+    router refunds it, instead of reporting success with error text as content.
+
+    Args:
+        posts_created: Posts that would be saved for the run.
+        placeholder_count: How many of them are error placeholders.
+
+    Returns:
+        Whether the run produced nothing but placeholders. False for an empty
+        run, which the #264 guard handles.
+    """
+    return posts_created > 0 and placeholder_count >= posts_created
+
+
 class GeneratorService:
     """Service for content generation operations"""
 
@@ -233,10 +256,23 @@ class GeneratorService:
             raise Exception(f"Content generation failed: {error_details}")
 
         # Create Post records in database
+        cli_posts = result.get("posts") or []
+        cli_dicts = [p for p in cli_posts if isinstance(p, dict)]
+        cli_placeholders = sum(
+            1 for p in cli_dicts if str(p.get("content", "")).startswith(PLACEHOLDER_PREFIX)
+        )
+        if _every_post_failed(len(cli_dicts), cli_placeholders):
+            # BUGS #271: fail before saving, so the error text never becomes the
+            # client's content and the router refunds the run.
+            raise Exception(
+                f"Content generation failed: every post failed ({cli_placeholders} of "
+                f"{len(cli_dicts)}). First error: {cli_dicts[0].get('content', '')[:300]}"
+            )
+
         posts_created, posts_failed = self._create_post_records(
             db=db,
             project_id=project_id,
-            posts_data=result.get("posts") or [],
+            posts_data=cli_posts,
             run_id=run_id,
             default_platform=platform,
         )
@@ -703,6 +739,15 @@ class GeneratorService:
                 logger.error(
                     f"⚠️ {posts_failed} of {len(posts)} posts failed to save — "
                     f"only {posts_created} will appear in the deliverable."
+                )
+
+            if _every_post_failed(posts_created, placeholder_count):
+                # BUGS #271: don't commit error placeholders as the client's content;
+                # failing here makes the router mark the run failed and refund it.
+                db.rollback()
+                raise Exception(
+                    f"Content generation failed: every post failed "
+                    f"({placeholder_count} of {posts_created} are error placeholders)"
                 )
 
             # Commit all posts

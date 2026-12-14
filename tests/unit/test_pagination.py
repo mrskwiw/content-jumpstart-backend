@@ -1,7 +1,6 @@
 """Unit tests for backend.utils.pagination."""
 
 import pytest
-from unittest.mock import MagicMock
 from sqlalchemy import create_engine, Column, String, DateTime
 from sqlalchemy.orm import sessionmaker, declarative_base
 from sqlalchemy.pool import StaticPool
@@ -15,7 +14,6 @@ from backend.utils.pagination import (
     get_pagination_params,
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
-    OFFSET_THRESHOLD,
 )
 
 
@@ -185,3 +183,61 @@ class TestGetPaginationParams:
     def test_cursor_passed_through(self):
         params = get_pagination_params(cursor="some-cursor")
         assert params["cursor"] == "some-cursor"
+
+
+# ---- BUGS #272: offset pagination applied no ORDER BY --------------------------------
+#
+# paginate_hybrid serves pages 1-5 with paginate_offset, which ignored order_by_field /
+# order_direction entirely. PostgreSQL then returns rows in arbitrary order, so "page 1"
+# of projects was not the newest 20, pages could overlap or skip rows, and every screen
+# that filtered page 1 in the browser (Client Detail, BUGS #267) silently lost data.
+# These tests insert rows out of order so insertion order can't mask a missing sort.
+
+
+@pytest.fixture
+def db_shuffled():
+    import random
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    _Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    days = list(range(1, 26))
+    random.Random(272).shuffle(days)
+    for day in days:
+        session.add(Item(id=f"item-{day:03d}", created_at=datetime(2025, 1, day)))
+    session.commit()
+    yield session
+    session.close()
+
+
+def _days(items):
+    return [i.created_at.day for i in items]
+
+
+class TestOffsetOrderingBug272:
+    def test_hybrid_first_page_is_newest_first(self, db_shuffled):
+        result = paginate_hybrid(db_shuffled.query(Item), page=1, page_size=10)
+        assert result["metadata"].strategy == "offset"
+        assert _days(result["items"]) == list(range(25, 15, -1))
+
+    def test_hybrid_pages_partition_the_rows_without_overlap(self, db_shuffled):
+        seen = []
+        for page in (1, 2, 3):
+            seen += _days(
+                paginate_hybrid(db_shuffled.query(Item), page=page, page_size=10)["items"]
+            )
+        assert seen == list(range(25, 0, -1))
+
+    def test_offset_honours_ascending(self, db_shuffled):
+        result = paginate_offset(
+            db_shuffled.query(Item),
+            page=1,
+            page_size=5,
+            order_by_field="created_at",
+            order_direction="asc",
+        )
+        assert _days(result["items"]) == [1, 2, 3, 4, 5]

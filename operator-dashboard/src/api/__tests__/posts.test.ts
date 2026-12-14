@@ -47,6 +47,16 @@ describe('Posts API', () => {
         params: { project_id: 'proj-1', run_id: 'run-1' },
       });
     });
+
+    it('sends clientId as client_id so Client Detail gets one client\'s posts (BUGS #267)', async () => {
+      mockedApiClient.get.mockResolvedValue({ data: { items: [], metadata: { page_size: 500, has_next: false, has_prev: false, strategy: 'offset' as const } } } as unknown as AxiosResponse);
+
+      await postsApi.list({ clientId: 'client-1', page_size: 500 });
+
+      expect(apiClient.get).toHaveBeenCalledWith('/api/posts/', {
+        params: { client_id: 'client-1', page_size: 500 },
+      });
+    });
   });
 
   describe('get', () => {

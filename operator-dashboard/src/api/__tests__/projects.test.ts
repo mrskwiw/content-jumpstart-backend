@@ -49,7 +49,7 @@ describe('Projects API', () => {
 
       const result = await projectsApi.list();
 
-      expect(apiClient.get).toHaveBeenCalledWith('/api/projects/', { params: undefined });
+      expect(apiClient.get).toHaveBeenCalledWith('/api/projects/', { params: {} });
       expect(result).toEqual(mockResponse);
     });
 
@@ -69,7 +69,8 @@ describe('Projects API', () => {
       await projectsApi.list({ clientId: 'client-1', status: 'draft', page: 2 });
 
       expect(apiClient.get).toHaveBeenCalledWith('/api/projects/', {
-        params: { clientId: 'client-1', status: 'draft', page: 2 },
+        // The backend reads client_id; clientId was silently ignored (BUGS #267)
+        params: { client_id: 'client-1', status: 'draft', page: 2 },
       });
     });
   });

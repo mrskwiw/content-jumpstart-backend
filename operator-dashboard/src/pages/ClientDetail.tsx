@@ -111,24 +111,29 @@ export default function ClientDetail() {
     enabled: !!clientId,
   });
 
-  // Fetch client projects
+  // BUGS #267: ask the server for THIS client's projects, posts and deliverables.
+  // These used to fetch page 1 of everyone's data and filter it here, so a client
+  // whose projects fell off that page (20 by default) showed 0 posts/deliverables.
+  // Keys keep their root ('projects', 'posts', 'deliverables') so existing
+  // invalidations still refresh them.
   const { data: projectsResponse } = useQuery<PaginatedResponse<Project>>({
-    queryKey: ['projects'],
-    queryFn: () => projectsApi.list(),
+    queryKey: ['projects', 'client', clientId],
+    queryFn: () => projectsApi.list({ clientId, page_size: 100 }),
+    enabled: !!clientId,
   });
 
-  // Fetch all posts
   const { data: postsResponse } = useQuery<PaginatedResponse<PostDraft>>({
-    queryKey: ['posts'],
-    queryFn: () => postsApi.list({ page_size: 500 }),
+    queryKey: ['posts', 'client', clientId],
+    queryFn: () => postsApi.list({ clientId, page_size: 500 }),
+    enabled: !!clientId,
     staleTime: 0,
     gcTime: 0, // Disable caching entirely
   });
 
-  // Fetch deliverables
   const { data: deliverablesResponse } = useQuery<Deliverable[]>({
-    queryKey: ['deliverables'],
-    queryFn: () => deliverablesApi.list(),
+    queryKey: ['deliverables', 'client', clientId],
+    queryFn: () => deliverablesApi.list({ clientId }),
+    enabled: !!clientId,
   });
 
   // Fetch research history
@@ -523,7 +528,7 @@ export default function ClientDetail() {
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Posts Generated</p>
-            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{clientPosts.length}</p>
+            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{postsResponse?.metadata?.total ?? clientPosts.length}</p>
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Deliverables</p>

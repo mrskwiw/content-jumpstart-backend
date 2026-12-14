@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from backend.utils.pagination import paginate_hybrid, get_pagination_params
 
 from backend.database import get_db
-from backend.models import Post, User
+from backend.models import Post, Project, User
 from backend.utils.http_rate_limiter import lenient_limiter
 
 router = APIRouter()
@@ -58,6 +58,9 @@ async def list_posts(
     ),
     page_size: int = Query(20, ge=1, le=500, description="Number of items per page"),
     project_id: Optional[str] = Query(None, description="Filter by project ID"),
+    client_id: Optional[str] = Query(
+        None, description="Filter to posts from this client's projects"
+    ),
     run_id: Optional[str] = Query(None, description="Filter by run ID"),
     status: Optional[str] = Query(None, description="Filter by status (approved, flagged)"),
     platform: Optional[str] = Query(
@@ -133,6 +136,13 @@ async def list_posts(
                     detail="Access denied: You don't own this project",
                 )
         query = query.filter(Post.project_id == project_id)
+    if client_id:
+        # BUGS #267: lets Client Detail ask for one client's posts instead of
+        # filtering page 1 of every post in the browser. The base query is already
+        # ownership-scoped, so this can only narrow it.
+        query = query.filter(
+            Post.project_id.in_(db.query(Project.id).filter(Project.client_id == client_id))
+        )
     if run_id:
         query = query.filter(Post.run_id == run_id)
     if status:

@@ -49,6 +49,8 @@ def paginate_offset(
     query: Query,
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
+    order_by_field: str = "created_at",
+    order_direction: str = "desc",
 ) -> Dict[str, Any]:
     """
     Offset-based pagination (traditional LIMIT/OFFSET).
@@ -60,6 +62,8 @@ def paginate_offset(
         query: SQLAlchemy query
         page: Page number (1-indexed)
         page_size: Number of items per page
+        order_by_field: Field to order by (default: created_at), id breaks ties
+        order_direction: "asc" or "desc"
 
     Returns:
         Dictionary with items and metadata
@@ -73,6 +77,17 @@ def paginate_offset(
 
     # Get total count (expensive but necessary)
     total = query.count()
+
+    # BUGS #272: LIMIT/OFFSET without ORDER BY returns rows in arbitrary order on
+    # PostgreSQL, so "page 1" was not the newest rows and pages could overlap or
+    # skip. Order exactly like the cursor path: the field, then id as a tiebreak.
+    model = query.column_descriptions[0]["entity"]
+    order_field = getattr(model, order_by_field, order_by_field)
+    id_field = getattr(model, "id", "id")
+    if order_direction == "desc":
+        query = query.order_by(desc(order_field), desc(id_field))
+    else:
+        query = query.order_by(asc(order_field), asc(id_field))
 
     # Get items
     items = query.offset(offset).limit(page_size).all()
@@ -255,7 +270,13 @@ def paginate_hybrid(
 
         if offset < OFFSET_THRESHOLD:
             # Small offset - use offset pagination
-            return paginate_offset(query=query, page=page, page_size=page_size)
+            return paginate_offset(
+                query=query,
+                page=page,
+                page_size=page_size,
+                order_by_field=order_by_field,
+                order_direction=order_direction,
+            )
         else:
             # Large offset - switch to cursor pagination
             # We need to convert page number to cursor
@@ -270,7 +291,13 @@ def paginate_hybrid(
             )
 
     # Default: use offset pagination for first page
-    return paginate_offset(query=query, page=1, page_size=page_size)
+    return paginate_offset(
+        query=query,
+        page=1,
+        page_size=page_size,
+        order_by_field=order_by_field,
+        order_direction=order_direction,
+    )
 
 
 def get_pagination_params(

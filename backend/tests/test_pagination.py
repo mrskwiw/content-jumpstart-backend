@@ -37,6 +37,10 @@ def mock_query():
     """Create mock SQLAlchemy query"""
     query = MagicMock()
     query.column_descriptions = [{"entity": MockModel}]
+    # Offset pagination now orders before slicing (BUGS #272); keep the chain on
+    # this mock. The ordering itself is tested against a real DB in
+    # tests/unit/test_pagination.py::TestOffsetOrderingBug272.
+    query.order_by.return_value = query
     return query
 
 

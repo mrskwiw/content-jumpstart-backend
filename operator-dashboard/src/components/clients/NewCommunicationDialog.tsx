@@ -28,7 +28,7 @@ export function NewCommunicationDialog({ clientId, onClose, onSubmit, isSubmitti
     if (!subject.trim()) return;
 
     onSubmit({
-      client_id: parseInt(clientId, 10),
+      client_id: clientId,
       type,
       subject: subject.trim(),
       content: content.trim(),

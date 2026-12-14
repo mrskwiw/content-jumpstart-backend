@@ -86,8 +86,11 @@ export default function Clients() {
   });
 
   const { data: projectsResponse } = useQuery({
-    queryKey: ['projects'],
-    queryFn: () => projectsApi.list({}),
+    // Per-client metrics are derived from this list, so fetch the server max (100)
+    // rather than the default page of 20 (BUGS #267). Past 100 projects this needs
+    // server-side per-client counts.
+    queryKey: ['projects', 'all', 100],
+    queryFn: () => projectsApi.list({ page_size: 100 }),
   });
 
   const projects = projectsResponse?.items ?? [];

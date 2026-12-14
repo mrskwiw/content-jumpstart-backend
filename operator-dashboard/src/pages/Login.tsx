@@ -64,9 +64,9 @@ export default function Login() {
           <div className="mx-auto h-12 w-12 rounded-lg bg-primary-500 text-primary-50 flex items-center justify-center font-bold text-xl mb-4">
             O
           </div>
-          <h2 className="text-center text-3xl font-bold text-neutral-900 dark:text-neutral-100">
+          <h1 className="text-center text-3xl font-bold text-neutral-900 dark:text-neutral-100">
             Operator Dashboard
-          </h2>
+          </h1>
           <p className="mt-2 text-center text-sm text-neutral-600 dark:text-neutral-400">
             {mfaRequired ? 'Enter your authenticator code' : 'Sign in to your account'}
           </p>
