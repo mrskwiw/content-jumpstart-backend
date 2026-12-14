@@ -7,7 +7,6 @@ import {
   List,
   Maximize2,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   RefreshCw,
   Download,
@@ -26,7 +25,6 @@ import type { PaginatedResponse } from '@/types/pagination';
 
 type ViewMode = 'grid' | 'list' | 'full';
 type StatusFilter = 'all' | 'pending' | 'approved' | 'flagged' | 'archived';
-type QualityFilter = 'all' | 'high' | 'medium' | 'low';
 
 interface PostWithContext {
   id: string;
@@ -37,7 +35,6 @@ interface PostWithContext {
   platform?: string;
   templateId?: string | null;
   wordCount?: number;
-  qualityScore?: number;
   status?: string;
   // Team review/approval state (COLLAB-01): 'pending' | 'approved' | 'rejected', or null when
   // the post was never submitted for review. Comes from the batched posts-list payload.
@@ -53,7 +50,6 @@ export default function ContentReview() {
   const [clientFilter, setClientFilter] = useState('all');
   const [projectFilter, setProjectFilter] = useState('all');
   const [platformFilter, setPlatformFilter] = useState('all');
-  const [qualityFilter, setQualityFilter] = useState<QualityFilter>('all');
   const [reviewFilter, setReviewFilter] = useState<'all' | 'pending'>('all');
   const [selectedPosts, setSelectedPosts] = useState<string[]>([]);
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
@@ -97,30 +93,19 @@ export default function ContentReview() {
   // Enrich posts with context
   const postsWithContext: PostWithContext[] = useMemo(() => {
     // SECURITY FIX: Use deterministic hash instead of Math.random() for React purity (TR-016)
-    const hashPostId = (id: string): number => {
-      let hash = 0;
-      for (let i = 0; i < id.length; i++) {
-        const char = id.charCodeAt(i);
-        hash = ((hash << 5) - hash) + char;
-        hash = hash & hash; // Convert to 32-bit integer
-      }
-      return Math.abs(hash);
-    };
-
     return posts.map(post => {
       const project = projects.find(p => p.id === post.projectId);
       const client = project ? clients.find(c => c.id === project.clientId) : undefined;
-
-      // Mock quality score (would come from backend) - deterministic based on post ID
-      const qualityScore = 70 + (hashPostId(post.id) % 30);
 
       return {
         ...post,
         projectName: project?.name,
         clientName: client?.name,
         wordCount: (post as { wordCount?: number }).wordCount ?? (post.content?.split(' ').length ?? 0),
-        qualityScore,
-        status: qualityScore > 85 ? 'approved' : qualityScore < 70 ? 'flagged' : 'pending',
+        // Real values (BUGS #276): status used to be derived from a hash-based fake
+        // quality score, and `platform` was never set, so its filter matched nothing.
+        status: post.status ?? 'pending',
+        platform: post.targetPlatform ?? undefined,
         // Snake_case in the batched list payload; surface it as the team-review badge.
         approvalStatus: (post as { approval_status?: string | null }).approval_status ?? null,
       };
@@ -167,17 +152,6 @@ export default function ContentReview() {
       filtered = filtered.filter(post => post.platform === platformFilter);
     }
 
-    // Quality filter
-    if (qualityFilter !== 'all') {
-      filtered = filtered.filter(post => {
-        const score = post.qualityScore || 0;
-        if (qualityFilter === 'high') return score > 85;
-        if (qualityFilter === 'medium') return score >= 70 && score <= 85;
-        if (qualityFilter === 'low') return score < 70;
-        return true;
-      });
-    }
-
     // Pending-review filter — real team-review state (COLLAB-01), distinct from the mock
     // quality `status` above. Scope is precisely `status === 'pending'`: posts an editor has
     // SUBMITTED and that now await a manager's approve/reject decision. A never-submitted post
@@ -187,7 +161,7 @@ export default function ContentReview() {
     }
 
     return filtered;
-  }, [postsWithContext, projects, searchQuery, statusFilter, clientFilter, projectFilter, platformFilter, qualityFilter, reviewFilter]);
+  }, [postsWithContext, projects, searchQuery, statusFilter, clientFilter, projectFilter, platformFilter, reviewFilter]);
 
   // Count of posts pending a review decision (same QA-project gating as the grid), for the
   // toggle badge — independent of the currently-applied filters.
@@ -270,34 +244,6 @@ export default function ContentReview() {
   };
 
   const handleBulkExport = () => {
-  };
-
-  // Get quality badge
-  const getQualityBadge = (score?: number) => {
-    if (!score) return null;
-
-    if (score > 85) {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/20 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
-          <CheckCircle2 className="h-3 w-3" />
-          {score}%
-        </span>
-      );
-    }
-    if (score >= 70) {
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/20 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
-          <AlertCircle className="h-3 w-3" />
-          {score}%
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 dark:bg-red-900/20 px-2 py-0.5 text-xs font-medium text-red-800 dark:text-red-300">
-        <XCircle className="h-3 w-3" />
-        {score}%
-      </span>
-    );
   };
 
   return (
@@ -439,17 +385,6 @@ export default function ContentReview() {
             <option value="blog">Blog</option>
           </select>
 
-          {/* Quality Filter */}
-          <select
-            value={qualityFilter}
-            onChange={(e) => setQualityFilter(e.target.value as QualityFilter)}
-            className="rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
-          >
-            <option value="all">All Quality</option>
-            <option value="high">High (&gt;85%)</option>
-            <option value="medium">Medium (70-85%)</option>
-            <option value="low">Low (&lt;70%)</option>
-          </select>
         </div>
       </div>
 
@@ -546,7 +481,6 @@ export default function ContentReview() {
                     )}
                   </div>
                 </div>
-                {getQualityBadge(post.qualityScore)}
               </div>
 
               {/* Content */}
@@ -707,7 +641,6 @@ export default function ContentReview() {
                       {post.wordCount}
                     </td>
                     <td className="whitespace-nowrap px-6 py-4">
-                      {getQualityBadge(post.qualityScore)}
                     </td>
                     <td className="whitespace-nowrap px-6 py-4">
                       <span
@@ -795,7 +728,6 @@ export default function ContentReview() {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  {getQualityBadge(post.qualityScore)}
                   <span
                     className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
                       post.status === 'approved'

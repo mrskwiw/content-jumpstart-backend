@@ -112,4 +112,27 @@ describe('ProjectDetail Page', () => {
       );
     });
   });
+
+  it('shows real project data, not the old hardcoded mock (BUGS #276)', async () => {
+    jest.mocked(clientsApi.clientsApi.list).mockResolvedValue([
+      {
+        id: 'client-1',
+        name: 'Acme Corp',
+        email: 'contact@acme.com',
+        businessDescription: 'Small-batch coffee roaster in Portland',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+
+    renderWithProviders(<ProjectDetail />);
+
+    expect(await screen.findByText('Small-batch coffee roaster in Portland')).toBeInTheDocument();
+    expect(screen.queryByText(/B2B SaaS company providing marketing automation/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Sarah Martinez')).not.toBeInTheDocument();
+    expect(screen.queryByText('87%')).not.toBeInTheDocument();
+    // No run has a QA score, so the page says so instead of inventing one.
+    expect(screen.getAllByText(/not scored/i).length).toBeGreaterThan(0);
+    // The fixture's platforms come through instead of a fixed "LinkedIn, Microblog".
+    expect(screen.getAllByText('twitter').length).toBeGreaterThan(0);
+  });
 });

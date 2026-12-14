@@ -16,7 +16,6 @@ import {
   BarChart3,
   Clock,
   User,
-  TrendingUp,
   RefreshCw,
   Eye,
   Flag,
@@ -33,10 +32,19 @@ import { ProjectCostSummary, RunCostBreakdown } from '@/components/costs';
 import type { PostDraft, Project, Run, ProjectStatus } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
+import { downloadHint } from '@/utils/deliverableDownload';
+import {
+  buildActivity,
+  buildTimeline,
+  latestQaScore,
+  projectPlatforms,
+  summarizePostQuality,
+} from '@/utils/projectDetailData';
+import type { Deliverable } from '@/types/domain';
 
 type PostWithMeta = PostDraft & { templateId?: string | number; wordCount?: number; createdAt?: string };
 
-type TabType = 'overview' | 'content' | 'quality' | 'deliverables' | 'revisions' | 'activity';
+type TabType = 'overview' | 'content' | 'quality' | 'deliverables' | 'activity';
 type ContentView = 'grid' | 'list';
 
 export default function ProjectDetail() {
@@ -70,7 +78,10 @@ export default function ProjectDetail() {
     gcTime: 0, // Disable caching entirely
   });
 
-  const allPosts: PostWithMeta[] = (postsResponse?.items ?? []) as PostWithMeta[];
+  const allPosts = useMemo<PostWithMeta[]>(
+    () => (postsResponse?.items ?? []) as PostWithMeta[],
+    [postsResponse]
+  );
 
   // Fetch deliverables
   const { data: allDeliverables = [], isError: deliverablesError } = useQuery({
@@ -137,41 +148,33 @@ export default function ProjectDetail() {
   const safeFormatDate = (value?: string | null, fallback = 'Not available') =>
     value ? format(new Date(value), 'MMM d, yyyy') : fallback;
 
-  // Calculate quality metrics (mock data)
-  const qualityScore = 87;
-  const hookScore = 92;
-  const ctaScore = 85;
-  const lengthScore = 88;
-  const headlineScore = 84;
+  // Everything below is derived from real records (BUGS #276: this block used to be
+  // hardcoded mock data: a fixed 87% score, fake validators, revisions and activity).
+  const qualityScore = latestQaScore(projectRuns);
+  const postQuality = summarizePostQuality(projectPosts);
+  const timeline = buildTimeline(project, projectRuns, projectDeliverables);
+  const platforms = projectPlatforms(project, projectPosts);
+  const activityLog = buildActivity(project, projectRuns, projectDeliverables);
 
-  // Mock data
-  const mockTimeline = {
-    created: project.createdAt,
-    started: project.createdAt,
-    completed: project.updatedAt,
-    delivered: project.status === 'delivered' ? project.updatedAt : null,
+  const handleDownload = async (deliverable: Deliverable) => {
+    try {
+      const { blob, filename } = await deliverablesApi.download(
+        deliverable.id,
+        downloadHint(deliverable.format, deliverable.path)
+      );
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Download failed:', error);
+      alert('Failed to download file. Please try again.');
+    }
   };
-
-  const mockRevisions = [
-    { id: '1', date: '2024-01-20', requestedBy: 'Client', changes: 'Adjusted tone to be more casual', posts: 3 },
-    { id: '2', date: '2024-01-22', requestedBy: 'Operator', changes: 'Fixed CTA inconsistencies', posts: 5 },
-  ];
-
-  const mockActivityLog = [
-    { id: '1', action: 'Project created', user: 'Sarah Martinez', timestamp: project.createdAt, details: '' },
-    { id: '2', action: 'Content generated', user: 'System', timestamp: project.createdAt, details: `${project.numPosts ?? '?'} posts created` },
-    { id: '3', action: 'QA completed', user: 'System', timestamp: project.updatedAt || project.createdAt, details: 'Quality score: 87%' },
-    { id: '4', action: 'Deliverable created', user: 'System', timestamp: project.updatedAt || project.createdAt, details: 'TXT format' },
-  ];
-
-  const mockDeliverableFiles = [
-    { name: 'Deliverable.md', status: 'generated', format: 'MD', size: '45 KB' },
-    { name: 'Posts.txt', status: 'delivered', format: 'TXT', size: '28 KB' },
-    { name: 'Posts.json', status: 'generated', format: 'JSON', size: '52 KB' },
-    { name: 'Brand_Voice_Guide.md', status: 'delivered', format: 'MD', size: '12 KB' },
-    { name: 'QA_Report.md', status: 'generated', format: 'MD', size: '8 KB' },
-    { name: 'Posting_Schedule.csv', status: 'generated', format: 'CSV', size: '3 KB' },
-  ];
 
   const statusColors: Record<Project['status'], string> = {
     draft: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-300',
@@ -193,7 +196,6 @@ export default function ProjectDetail() {
     { id: 'content', label: 'Content', icon: LayoutGrid, count: projectPosts.length },
     { id: 'quality', label: 'Quality Report', icon: BarChart3 },
     { id: 'deliverables', label: 'Deliverables', icon: Download, count: projectDeliverables.length },
-    { id: 'revisions', label: 'Revisions', icon: RefreshCw, count: mockRevisions.length },
     { id: 'activity', label: 'Activity Log', icon: Clock },
   ];
 
@@ -245,9 +247,11 @@ export default function ProjectDetail() {
                 >
                   {project.status}
                 </span>
-                <span className="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/20 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
-                  {qualityScore}% Quality
-                </span>
+                {qualityScore != null && (
+                  <span className="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/20 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                    {qualityScore}% Quality
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -281,15 +285,17 @@ export default function ProjectDetail() {
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Quality Score</p>
-            <p className="mt-1 text-2xl font-semibold text-emerald-600 dark:text-emerald-400">{qualityScore}%</p>
+            <p className="mt-1 text-2xl font-semibold text-emerald-600 dark:text-emerald-400">
+              {qualityScore != null ? `${qualityScore}%` : 'Not scored'}
+            </p>
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Deliverables</p>
             <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{projectDeliverables.length}</p>
           </div>
           <div>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">Revisions</p>
-            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{mockRevisions.length}</p>
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">Generation Runs</p>
+            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{projectRuns.length}</p>
           </div>
         </div>
       </div>
@@ -369,20 +375,17 @@ export default function ProjectDetail() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400">Package Tier</p>
-                    <span className="mt-1 inline-flex items-center rounded-full bg-primary-100 dark:bg-primary-900/20 px-3 py-1 text-sm font-medium text-primary-800 dark:text-primary-300">
-                      Professional
-                    </span>
-                  </div>
-                  <div>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400">Platforms</p>
                     <div className="mt-1 flex flex-wrap gap-2">
-                      <span className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-medium text-neutral-800 dark:text-neutral-300">
-                        LinkedIn
-                      </span>
-                      <span className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-medium text-neutral-800 dark:text-neutral-300">
-                        Microblog
-                      </span>
+                      {platforms.length === 0 ? (
+                        <span className="text-sm text-neutral-500 dark:text-neutral-400">Not set</span>
+                      ) : (
+                        platforms.map((platform) => (
+                          <span key={platform} className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-medium text-neutral-800 dark:text-neutral-300 capitalize">
+                            {platform}
+                          </span>
+                        ))
+                      )}
                     </div>
                   </div>
                   <div>
@@ -401,34 +404,21 @@ export default function ProjectDetail() {
                   Timeline
                 </h3>
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-neutral-600 dark:text-neutral-400">Created</span>
-                    <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                      {safeFormatDate(mockTimeline.created)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-neutral-600 dark:text-neutral-400">Started</span>
-                    <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                      {safeFormatDate(mockTimeline.started)}
-                    </span>
-                  </div>
-                  {mockTimeline.completed && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-neutral-600 dark:text-neutral-400">Completed</span>
+                  {(
+                    [
+                      ['Created', timeline.created],
+                      ['First generation run', timeline.firstRun],
+                      ['Last successful run', timeline.lastCompletedRun],
+                      ['Delivered', timeline.delivered],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <div key={label} className="flex items-center justify-between">
+                      <span className="text-sm text-neutral-600 dark:text-neutral-400">{label}</span>
                       <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                      {safeFormatDate(mockTimeline.completed)}
+                        {safeFormatDate(value, 'Not yet')}
                       </span>
                     </div>
-                  )}
-                  {mockTimeline.delivered && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-neutral-600 dark:text-neutral-400">Delivered</span>
-                      <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                        {safeFormatDate(mockTimeline.delivered)}
-                      </span>
-                    </div>
-                  )}
+                  ))}
                 </div>
               </div>
 
@@ -441,70 +431,41 @@ export default function ProjectDetail() {
                 <div className="space-y-3">
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="text-sm text-neutral-600 dark:text-neutral-400">Overall Score</span>
-                      <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">{qualityScore}%</span>
+                      <span className="text-sm text-neutral-600 dark:text-neutral-400">Latest QA Score</span>
+                      <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                        {qualityScore != null ? `${qualityScore}%` : 'Not scored yet'}
+                      </span>
                     </div>
-                    <div className="mt-2 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
-                      <div
-                        className="h-2 rounded-full bg-emerald-600 dark:bg-emerald-500"
-                        style={{ width: `${qualityScore}%` }}
-                      />
-                    </div>
+                    {qualityScore != null && (
+                      <div className="mt-2 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
+                        <div
+                          className="h-2 rounded-full bg-emerald-600 dark:bg-emerald-500"
+                          style={{ width: `${qualityScore}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-700 pt-3">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-neutral-600 dark:text-neutral-400">Hook Uniqueness</span>
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100">{hookScore}%</span>
-                    </div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-neutral-600 dark:text-neutral-400">CTA Variety</span>
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100">{ctaScore}%</span>
-                    </div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-neutral-600 dark:text-neutral-400">Post Length</span>
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100">{lengthScore}%</span>
-                    </div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-neutral-600 dark:text-neutral-400">Headline Engagement</span>
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100">{headlineScore}%</span>
-                    </div>
+                    {(
+                      [
+                        ['Posts flagged for review', postQuality.flagged],
+                        ['Posts missing a CTA', postQuality.missingCta],
+                        ['Failed posts (placeholders)', postQuality.placeholders],
+                        [
+                          'Average length',
+                          postQuality.averageWords != null ? `${postQuality.averageWords} words` : 'n/a',
+                        ],
+                      ] as const
+                    ).map(([label, value]) => (
+                      <div key={label} className="flex items-center justify-between text-sm">
+                        <span className="text-neutral-600 dark:text-neutral-400">{label}</span>
+                        <span className="font-medium text-neutral-900 dark:text-neutral-100">{value}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
 
-              {/* Team Assignment */}
-              <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                  <User className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
-                  Team Assignment
-                </h3>
-                <div className="space-y-4">
-                  <div>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400">Assigned To</p>
-                    <div className="mt-2 flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-purple-600 dark:bg-purple-500 text-sm font-semibold text-white">
-                        SM
-                      </div>
-                      <div>
-                        <p className="font-medium text-neutral-900 dark:text-neutral-100">Sarah Martinez</p>
-                        <p className="text-sm text-neutral-600 dark:text-neutral-400">Content Operator</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div>
-                    <p className="text-sm text-neutral-600 dark:text-neutral-400">Reviewed By</p>
-                    <div className="mt-2 flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-600 dark:bg-primary-500 text-sm font-semibold text-white">
-                        JD
-                      </div>
-                      <div>
-                        <p className="font-medium text-neutral-900 dark:text-neutral-100">John Doe</p>
-                        <p className="text-sm text-neutral-600 dark:text-neutral-400">QA Lead</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
             </div>
 
             {/* Brief Summary */}
@@ -514,24 +475,20 @@ export default function ProjectDetail() {
                 Brief Summary
               </h3>
               <div className="space-y-4">
-                <div>
-                  <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">Business Description</p>
-                  <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                    B2B SaaS company providing marketing automation tools for small businesses.
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">Target Audience</p>
-                  <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                    Small business owners, marketing managers, startup founders
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">Content Goals</p>
-                  <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                    Build thought leadership, drive website traffic, generate qualified leads
-                  </p>
-                </div>
+                {(
+                  [
+                    ['Business Description', client?.businessDescription],
+                    ['Target Audience', client?.idealCustomer],
+                    ['Main Problem Solved', client?.mainProblemSolved],
+                  ] as const
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</p>
+                    <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+                      {value || 'Not provided'}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -577,9 +534,11 @@ export default function ProjectDetail() {
                   className="rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
                 >
                   <option value="all">All Platforms</option>
-                  <option value="linkedin">LinkedIn</option>
-                  <option value="twitter">Microblog</option>
-                  <option value="facebook">Facebook</option>
+                  {platforms.map((platform) => (
+                    <option key={platform} value={platform} className="capitalize">
+                      {platform}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -629,8 +588,15 @@ export default function ProjectDetail() {
                       <p className="line-clamp-6 text-sm text-neutral-900 dark:text-neutral-100">{post.content}</p>
                       <div className="mt-4 flex items-center justify-between border-t border-neutral-200 dark:border-neutral-700 pt-3">
                         <div className="flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                          <span className="text-xs text-neutral-600 dark:text-neutral-400">Quality: 92%</span>
+                          {post.status === 'flagged' ? (
+                            <Flag className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                          ) : (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          )}
+                          <span className="text-xs text-neutral-600 dark:text-neutral-400 capitalize">
+                            {post.status ?? 'pending'}
+                            {post.flags?.length ? ` · ${post.flags.join(', ')}` : ''}
+                          </span>
                         </div>
                         <div className="flex items-center gap-2">
                           <button className="text-xs text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">
@@ -667,7 +633,7 @@ export default function ProjectDetail() {
                           Words
                         </th>
                         <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-600 dark:text-neutral-400">
-                          Quality
+                          Status
                         </th>
                         <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-neutral-600 dark:text-neutral-400">
                           Actions
@@ -697,7 +663,15 @@ export default function ProjectDetail() {
                             {post.wordCount}
                           </td>
                           <td className="whitespace-nowrap px-6 py-4">
-                            <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">92%</span>
+                            <span
+                              className={`text-sm font-medium capitalize ${
+                                post.status === 'flagged'
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              {post.status ?? 'pending'}
+                            </span>
                           </td>
                           <td className="whitespace-nowrap px-6 py-4 text-right text-sm">
                             <button className="text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">View</button>
@@ -712,178 +686,71 @@ export default function ProjectDetail() {
           </div>
         )}
 
-        {/* Tab 3: Quality Report */}
+        {/* Tab 3: Quality Report (real QA score + saved post flags; BUGS #276) */}
         {activeTab === 'quality' && (
           <div className="space-y-6">
-            {/* Overall Score Card */}
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Overall Quality Score</h3>
-                  <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">Aggregated score across all validators</p>
+                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Latest QA Score</h3>
+                  <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+                    Batch QA (hooks, CTAs, length, SEO, headlines) from the most recent scored run
+                  </p>
                 </div>
-                <div className="text-right">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-4xl font-bold text-emerald-600 dark:text-emerald-400">{qualityScore}%</span>
-                    <TrendingUp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                  </div>
-                  <p className="mt-1 text-sm text-emerald-600 dark:text-emerald-400">+3% from last project</p>
-                </div>
+                <span className="text-4xl font-bold text-emerald-600 dark:text-emerald-400">
+                  {qualityScore != null ? `${qualityScore}%` : 'Not scored yet'}
+                </span>
               </div>
             </div>
 
-            {/* Validation Results */}
-            <div className="grid gap-6 md:grid-cols-2">
-              {/* Hook Uniqueness */}
-              <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">Hook Uniqueness</h4>
-                  <span className="flex items-center gap-1 text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Pass
-                  </span>
+            <div className="grid gap-6 md:grid-cols-4">
+              {(
+                [
+                  ['Posts', postQuality.total],
+                  ['Flagged for review', postQuality.flagged],
+                  ['Missing a CTA', postQuality.missingCta],
+                  ['Failed (placeholders)', postQuality.placeholders],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+                  <p className="text-sm text-neutral-600 dark:text-neutral-400">{label}</p>
+                  <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{value}</p>
                 </div>
-                <div className="mt-4">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-neutral-600 dark:text-neutral-400">Score</span>
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">{hookScore}%</span>
-                  </div>
-                  <div className="mt-2 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
-                    <div
-                      className="h-2 rounded-full bg-emerald-600 dark:bg-emerald-500"
-                      style={{ width: `${hookScore}%` }}
-                    />
-                  </div>
-                </div>
-                <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400">
-                  28 of 30 posts have unique opening hooks (93% uniqueness)
-                </p>
-              </div>
-
-              {/* CTA Variety */}
-              <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">CTA Variety</h4>
-                  <span className="flex items-center gap-1 text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Pass
-                  </span>
-                </div>
-                <div className="mt-4">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-neutral-600 dark:text-neutral-400">Score</span>
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">{ctaScore}%</span>
-                  </div>
-                  <div className="mt-2 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
-                    <div
-                      className="h-2 rounded-full bg-emerald-600 dark:bg-emerald-500"
-                      style={{ width: `${ctaScore}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="mt-3 space-y-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  <div className="flex items-center justify-between">
-                    <span>Questions</span>
-                    <span className="font-medium">45%</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Engagement</span>
-                    <span className="font-medium">35%</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Direct</span>
-                    <span className="font-medium">20%</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Post Length */}
-              <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">Post Length</h4>
-                  <span className="flex items-center gap-1 text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Pass
-                  </span>
-                </div>
-                <div className="mt-4">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-neutral-600 dark:text-neutral-400">Score</span>
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">{lengthScore}%</span>
-                  </div>
-                  <div className="mt-2 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
-                    <div
-                      className="h-2 rounded-full bg-emerald-600 dark:bg-emerald-500"
-                      style={{ width: `${lengthScore}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="mt-3 space-y-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  <div className="flex items-center justify-between">
-                    <span>Average Length</span>
-                    <span className="font-medium">215 words</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span>Optimal Range</span>
-                    <span className="font-medium">26 of 30</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Headline Engagement */}
-              <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">Headline Engagement</h4>
-                  <span className="flex items-center gap-1 text-sm font-medium text-amber-600 dark:text-amber-400">
-                    <AlertCircle className="h-4 w-4" />
-                    Review
-                  </span>
-                </div>
-                <div className="mt-4">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-neutral-600 dark:text-neutral-400">Score</span>
-                    <span className="font-semibold text-neutral-900 dark:text-neutral-100">{headlineScore}%</span>
-                  </div>
-                  <div className="mt-2 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
-                    <div
-                      className="h-2 rounded-full bg-amber-500 dark:bg-amber-600"
-                      style={{ width: `${headlineScore}%` }}
-                    />
-                  </div>
-                </div>
-                <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400">
-                  4 posts have weak headlines (below 3 engagement elements)
-                </p>
-              </div>
+              ))}
             </div>
 
-            {/* Flagged Posts */}
             <div className="rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-6">
               <h4 className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-300">
                 <Flag className="h-5 w-5" />
-                Flagged Posts (4)
+                Flagged Posts ({postQuality.flagged})
               </h4>
               <div className="mt-4 space-y-2">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="flex items-center justify-between rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 p-3">
-                    <div>
-                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">Post #{i} - Weak headline</p>
-                      <p className="text-xs text-neutral-600 dark:text-neutral-400">Only 2 engagement elements detected</p>
+                {postQuality.flagged === 0 ? (
+                  <p className="text-sm text-amber-800 dark:text-amber-300">No posts are flagged.</p>
+                ) : (
+                  projectPosts.filter((p) => p.status === 'flagged').map((post) => (
+                    <div
+                      key={post.id}
+                      className="flex items-center justify-between rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                          {post.content.substring(0, 90)}
+                        </p>
+                        <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                          {post.flags?.length ? post.flags.join(', ') : 'Flagged for review'}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => navigate(`${ROUTES.CONTENT_REVIEW}?projectId=${project.id}`)}
+                        className="ml-4 shrink-0 text-sm text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300"
+                      >
+                        Review
+                      </button>
                     </div>
-                    <button className="text-sm text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">
-                      View & Fix
-                    </button>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
-            </div>
-
-            {/* Export Button */}
-            <div className="flex justify-end">
-              <button className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
-                <Download className="h-4 w-4" />
-                Export QA Report
-              </button>
             </div>
           </div>
         )}
@@ -923,111 +790,57 @@ export default function ProjectDetail() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700 bg-white dark:bg-neutral-900">
-                    {mockDeliverableFiles.map((file, index) => (
-                      <tr key={index} className="hover:bg-neutral-50 dark:hover:bg-neutral-800">
-                        <td className="whitespace-nowrap px-6 py-4">
-                          <div className="flex items-center gap-2">
-                            <FileText className="h-4 w-4 text-neutral-400 dark:text-neutral-600" />
-                            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{file.name}</span>
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-4">
-                          <span className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-medium text-neutral-800 dark:text-neutral-300">
-                            {file.format}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-4 text-sm text-neutral-600 dark:text-neutral-400">
-                          {file.size}
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-4">
-                          <span
-                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                              file.status === 'delivered'
-                                ? 'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300'
-                                : 'bg-primary-100 dark:bg-primary-900/20 text-primary-800 dark:text-primary-300'
-                            }`}
-                          >
-                            {file.status}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-3">
-                            <button className="text-sm text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">
-                              <Download className="inline h-4 w-4" />
-                            </button>
-                            {file.status === 'generated' && (
-                              <button className="text-sm text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
-                                Send to Client
-                              </button>
-                            )}
-                          </div>
+                    {projectDeliverables.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-6 py-8 text-center text-sm text-neutral-600 dark:text-neutral-400">
+                          No deliverables exported for this project yet.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      projectDeliverables.map((file) => (
+                        <tr key={file.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800">
+                          <td className="whitespace-nowrap px-6 py-4">
+                            <div className="flex items-center gap-2">
+                              <FileText className="h-4 w-4 text-neutral-400 dark:text-neutral-600" />
+                              <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                                {file.path.split(/[\\/]/).pop()}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4">
+                            <span className="inline-flex items-center rounded-full bg-neutral-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-medium uppercase text-neutral-800 dark:text-neutral-300">
+                              {file.format}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4 text-sm text-neutral-600 dark:text-neutral-400">
+                            {file.fileSizeBytes != null ? `${Math.max(1, Math.round(file.fileSizeBytes / 1024))} KB` : 'n/a'}
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4">
+                            <span
+                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                                file.status === 'delivered'
+                                  ? 'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-primary-100 dark:bg-primary-900/20 text-primary-800 dark:text-primary-300'
+                              }`}
+                            >
+                              {file.status}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4 text-right">
+                            <button
+                              onClick={() => handleDownload(file)}
+                              aria-label={`Download ${file.format} deliverable`}
+                              className="text-sm text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300"
+                            >
+                              <Download className="inline h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* Tab 5: Revisions */}
-        {activeTab === 'revisions' && (
-          <div className="space-y-6">
-            {/* Revision Counter */}
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Revision Status</h3>
-                  <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                    {mockRevisions.length} of 5 revisions used
-                  </p>
-                </div>
-                <button className="rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
-                  Request New Revision
-                </button>
-              </div>
-              <div className="mt-4 h-2 w-full rounded-full bg-neutral-200 dark:bg-neutral-700">
-                <div
-                  className="h-2 rounded-full bg-primary-600 dark:bg-primary-500"
-                  style={{ width: `${(mockRevisions.length / 5) * 100}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Revision History */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Revision History</h3>
-              {mockRevisions.map((revision, index) => (
-                <div key={revision.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-start gap-4">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/20 text-sm font-semibold text-primary-600 dark:text-primary-400">
-                        R{index + 1}
-                      </div>
-                      <div>
-                        <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">Revision {index + 1}</h4>
-                        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{revision.changes}</p>
-                        <div className="mt-2 flex items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400">
-                          <span>Requested by: {revision.requestedBy}</span>
-                          <span>•</span>
-                          <span>{format(new Date(revision.date), 'MMM d, yyyy')}</span>
-                          <span>•</span>
-                          <span>{revision.posts} posts affected</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button className="text-sm text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">
-                        View Changes
-                      </button>
-                      <button className="text-sm text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
-                        Rollback
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         )}
@@ -1062,17 +875,14 @@ export default function ProjectDetail() {
 
             {/* Activity Log */}
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Project Activity</h3>
-              <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
-                <Download className="h-4 w-4" />
-                Export Log
-              </button>
-            </div>
+              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Project Activity</h3>
 
             <div className="space-y-3">
-              {mockActivityLog.map((activity) => {
-                const activityTimestamp = activity.timestamp ?? project.createdAt ?? new Date().toISOString();
+              {activityLog.length === 0 && (
+                <p className="text-sm text-neutral-600 dark:text-neutral-400">No activity recorded yet.</p>
+              )}
+              {activityLog.map((activity) => {
+                const activityTimestamp = activity.timestamp;
                 return (
                 <div key={activity.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4">
                   <div className="flex items-start gap-4">
@@ -1091,7 +901,6 @@ export default function ProjectDetail() {
                           {formatDistanceToNow(new Date(activityTimestamp), { addSuffix: true })}
                         </span>
                       </div>
-                      <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">By: {activity.user}</p>
                     </div>
                   </div>
                 </div>

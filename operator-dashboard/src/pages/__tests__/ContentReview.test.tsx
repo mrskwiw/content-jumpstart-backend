@@ -73,6 +73,29 @@ describe('ContentReview Page', () => {
   });
 });
 
+describe('ContentReview uses real post data (BUGS #276)', () => {
+  it('filters on the saved post status, not a status derived from a fake score', async () => {
+    mockedPosts.mockResolvedValue({
+      items: [
+        { id: 'p-flag', content: 'REALLY FLAGGED POST', projectId: 'proj1', status: 'flagged' },
+        { id: 'p-ok', content: 'REALLY APPROVED POST', projectId: 'proj1', status: 'approved' },
+      ],
+      metadata: {},
+    });
+    mockedProjects.mockResolvedValue({
+      items: [{ id: 'proj1', name: 'Proj', clientId: 'c1', status: 'qa' }],
+    });
+    mockedClients.mockResolvedValue([{ id: 'c1', name: 'Client' }]);
+
+    renderWithProviders(<ContentReview />);
+    await waitFor(() => expect(screen.getByText('REALLY FLAGGED POST')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /^flagged$/i }));
+    expect(screen.getByText('REALLY FLAGGED POST')).toBeInTheDocument();
+    expect(screen.queryByText('REALLY APPROVED POST')).not.toBeInTheDocument();
+  });
+});
+
 describe('approvalBadge (COLLAB-01 team-review status)', () => {
   it('labels each review state distinctly', () => {
     expect(approvalBadge('approved')?.label).toBe('Review: approved');
