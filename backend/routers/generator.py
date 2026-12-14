@@ -858,18 +858,27 @@ async def regenerate(
             detail="Access denied: You don't own this project",
         )
 
+    # Bill only posts that exist in this project: billing len(input.post_ids) charged
+    # for stale, foreign or duplicate ids that regenerate_posts then skips.
+    selected_posts = (
+        db.query(Post)
+        .filter(Post.id.in_(input.post_ids), Post.project_id == input.project_id)
+        .all()
+    )
+    if not selected_posts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="None of the selected posts belong to this project",
+        )
+    valid_post_ids = [p.id for p in selected_posts]
+
     # Create Run record for regeneration
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)
 
     # CREDIT DEDUCTION: Calculate and deduct credits for regeneration
     # Bill the platform regenerate_posts will actually generate on (the selected posts',
     # not project.target_platform, which is NULL on legacy projects).
-    num_posts_to_regenerate = len(input.post_ids)
-    selected_posts = (
-        db.query(Post)
-        .filter(Post.id.in_(input.post_ids), Post.project_id == input.project_id)
-        .all()
-    )
+    num_posts_to_regenerate = len(valid_post_ids)
     regenerate_target_platform = _regeneration_platform(selected_posts)
     credit_cost = _generation_credit_cost(num_posts_to_regenerate, regenerate_target_platform)
     try:
@@ -900,13 +909,13 @@ async def regenerate(
 
     try:
         logger.info(
-            f"Starting regeneration for {len(input.post_ids)} posts in project {input.project_id}"
+            f"Starting regeneration for {num_posts_to_regenerate} posts in project {input.project_id}"
         )
 
         result = await generator_service.regenerate_posts(
             db=db,
             project_id=input.project_id,
-            post_ids=input.post_ids,
+            post_ids=valid_post_ids,
         )
 
         # Update run status to succeeded (use LogEntry format)

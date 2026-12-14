@@ -660,6 +660,58 @@ class TestRegenerateEndpoint:
         # May return 200 for async, or 400/404 for sync validation
         assert response.status_code in [200, 400, 404]
 
+    def test_regenerate_with_no_valid_posts_charges_nothing(
+        self, client, auth_headers_user_a, project_with_brief, db_session, test_user_a
+    ):
+        """Codex review of 0fe5790: billing used len(post_ids) before validation, so a
+        selection of stale ids was charged in full for work that never happened."""
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ["stale-1", "stale-2"]},
+        )
+
+        assert response.status_code == 400
+        db_session.refresh(test_user_a)
+        assert test_user_a.credit_balance == 1000
+
+    def test_regenerate_bills_only_posts_that_belong_to_the_project(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        mock_anthropic_client,
+        db_session,
+        test_user_a,
+    ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+
+        db_session.add(
+            Post(
+                id="post-real-1",
+                project_id=project_with_brief.id,
+                run_id="run-real-1",
+                content="Original content",
+                template_id=1,
+                target_platform="linkedin",
+                status="flagged",
+            )
+        )
+        db_session.commit()
+
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={
+                "project_id": project_with_brief.id,
+                "post_ids": ["post-real-1", "post-real-1", "stale-1"],
+            },
+        )
+
+        assert response.status_code in [200, 201, 202]
+        db_session.refresh(test_user_a)
+        assert 1000 - test_user_a.credit_balance == CONTENT_COSTS["social_post"]
+
 
 class TestExportEndpoint:
     """Test GET /api/generator/export"""

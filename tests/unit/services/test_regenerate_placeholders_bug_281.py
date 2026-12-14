@@ -11,7 +11,6 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from backend.services import generator_service as gs
 
