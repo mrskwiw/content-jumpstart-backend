@@ -83,10 +83,12 @@ export default function ProjectDetail() {
     [postsResponse]
   );
 
-  // Fetch deliverables
+  // Fetch this project's deliverables (server-scoped: the unscoped list caps at 100
+  // across every project, which undercounted older projects)
   const { data: allDeliverables = [], isError: deliverablesError } = useQuery({
-    queryKey: ['deliverables'],
-    queryFn: () => deliverablesApi.list(),
+    queryKey: ['deliverables', 'project', projectId],
+    queryFn: () => deliverablesApi.list({ projectId: projectId! }),
+    enabled: !!projectId,
   });
 
   // Fetch runs for this project

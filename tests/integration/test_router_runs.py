@@ -410,6 +410,35 @@ class TestListRuns:
         assert "run-mine-278" in ids
         assert "run-other-278" not in ids
 
+    def test_list_runs_is_newest_first_so_limit_keeps_the_latest(
+        self, client, auth_headers_user_a, db_session, project_for_user_a
+    ):
+        """Codex review of c3f43cc: Project Detail reads the latest QA score from the
+        first page of runs; without ORDER BY that page was arbitrary."""
+        from datetime import datetime, timedelta, timezone
+
+        base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        db_session.add_all(
+            [
+                Run(
+                    id=f"run-order-{i}",
+                    project_id=project_for_user_a.id,
+                    status="succeeded",
+                    started_at=base + timedelta(hours=i),
+                )
+                for i in (3, 1, 4, 2)
+            ]
+        )
+        db_session.commit()
+
+        response = client.get(
+            f"/api/runs/?project_id={project_for_user_a.id}&limit=2",
+            headers=auth_headers_user_a,
+        )
+
+        assert response.status_code == 200
+        assert [r["id"] for r in response.json()] == ["run-order-4", "run-order-3"]
+
     def test_list_runs_pagination(self, client, auth_headers_user_a):
         """Test pagination parameters"""
         response = client.get("/api/runs/?page=1&per_page=10", headers=auth_headers_user_a)

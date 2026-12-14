@@ -135,4 +135,12 @@ describe('ProjectDetail Page', () => {
     // The fixture's platforms come through instead of a fixed "LinkedIn, Microblog".
     expect(screen.getAllByText('twitter').length).toBeGreaterThan(0);
   });
+
+  it('asks the server for only this project deliverables (Codex review of c3f43cc)', async () => {
+    renderWithProviders(<ProjectDetail />);
+
+    await waitFor(() => {
+      expect(deliverablesApi.deliverablesApi.list).toHaveBeenCalledWith({ projectId: 'project-123' });
+    });
+  });
 });
