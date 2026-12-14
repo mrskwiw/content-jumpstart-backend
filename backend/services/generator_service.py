@@ -290,6 +290,9 @@ class GeneratorService:
         return {
             "posts_created": posts_created,
             "posts_failed": posts_failed,
+            # The router derives succeeded_count and the "partial" status from this
+            # (Codex review of 8955f72); the template path already reported it.
+            "placeholder_count": cli_placeholders,
             "output_dir": result.get("output_dir"),
             "files": result.get("files", {}),
         }

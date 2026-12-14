@@ -366,3 +366,11 @@ def test_legacy_mode_flags_partial_error_placeholders_codex_a5d01d4():
     assert err.is_placeholder is True
     assert err.status == "flagged"
     assert "placeholder" in err.flags
+
+
+def test_legacy_mode_reports_placeholder_count_to_the_router_codex_8955f72():
+    # The router derives succeeded_count and the "partial" run status from
+    # result["placeholder_count"]; the legacy result never carried it, so a partial
+    # legacy run was labelled "succeeded" (Codex review of 8955f72).
+    result, _ = _legacy_mode_service_call([{"content": "A real post."}, {"content": _ERR}])
+    assert result["placeholder_count"] == 1
