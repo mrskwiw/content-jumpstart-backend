@@ -60,10 +60,12 @@ export default function ProjectDetail() {
     queryFn: () => clientsApi.list(),
   });
 
-  // Fetch posts for this project
+  // Fetch this project's posts (server-filtered, so projects past the first 500 posts
+  // still count; BUGS #275)
   const { data: postsResponse, isError: postsError } = useQuery<PaginatedResponse<PostDraft>>({
-    queryKey: ['posts'],
-    queryFn: () => postsApi.list({ page_size: 500 }),
+    queryKey: ['posts', 'project', projectId],
+    queryFn: () => postsApi.list({ projectId: projectId!, page_size: 500 }),
+    enabled: !!projectId,
     staleTime: 0,
     gcTime: 0, // Disable caching entirely
   });
@@ -275,7 +277,7 @@ export default function ProjectDetail() {
         <div className="mt-6 grid grid-cols-4 gap-6 border-t border-neutral-200 dark:border-neutral-700 pt-6">
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Posts Generated</p>
-            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{projectPosts.length}</p>
+            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{postsResponse?.metadata?.total ?? projectPosts.length}</p>
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Quality Score</p>

@@ -10,6 +10,68 @@ export interface PostFilters extends PaginationParams {
   status?: string;
 }
 
+/** A post as `GET /api/posts/` sends it: snake_case by design (BUGS.md Decision #231). */
+interface PostListWire {
+  id: string;
+  project_id: string;
+  run_id: string;
+  content: string;
+  template_id?: string | null;
+  template_name?: string | null;
+  variant?: number | null;
+  target_platform?: PostDraft['targetPlatform'];
+  word_count?: number | null;
+  readability_score?: number | null;
+  has_cta?: boolean | null;
+  status?: PostDraft['status'];
+  flags?: string[] | null;
+  created_at: string;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_tokens?: number | null;
+  cost_usd?: number | null;
+  twitter_share_copy?: string | null;
+  approval_status?: string | null;
+}
+
+/** A list item: the camelCase PostDraft plus the snake_case team-review state. */
+export type PostListItem = PostDraft & { approval_status?: string | null };
+
+/**
+ * Map one snake_case list item to the camelCase `PostDraft` every consumer reads.
+ *
+ * Without this, `post.projectId` was always undefined and every per-project and
+ * per-client post count read 0 (BUGS #275). `approval_status` stays snake_case
+ * because ContentReview and PostReviewPanel's optimistic cache update use it.
+ *
+ * @param wire - One item from the list payload
+ * @returns The same post with camelCase fields
+ */
+export function fromPostListWire(wire: PostListWire): PostListItem {
+  return {
+    id: wire.id,
+    projectId: wire.project_id,
+    runId: wire.run_id,
+    content: wire.content,
+    templateId: wire.template_id,
+    templateName: wire.template_name,
+    variant: wire.variant,
+    targetPlatform: wire.target_platform,
+    wordCount: wire.word_count,
+    readabilityScore: wire.readability_score,
+    hasCta: wire.has_cta,
+    status: wire.status,
+    flags: wire.flags ?? undefined,
+    createdAt: wire.created_at,
+    inputTokens: wire.input_tokens,
+    outputTokens: wire.output_tokens,
+    cacheReadTokens: wire.cache_read_tokens,
+    costUsd: wire.cost_usd,
+    twitterShareCopy: wire.twitter_share_copy,
+    approval_status: wire.approval_status,
+  };
+}
+
 export interface UpdatePostInput {
   content: string;
   approve_override?: boolean;
@@ -26,7 +88,7 @@ export const postsApi = {
    * @param filters - Filter and pagination parameters
    * @returns Paginated response with posts and metadata
    */
-  async list(filters?: PostFilters): Promise<PaginatedResponse<PostDraft>> {
+  async list(filters?: PostFilters): Promise<PaginatedResponse<PostListItem>> {
     // Convert camelCase filter keys to snake_case for backend compatibility
     const params: Record<string, unknown> = {};
     if (filters) {
@@ -36,8 +98,8 @@ export const postsApi = {
       if (runId !== undefined) params['run_id'] = runId;
       Object.assign(params, rest);
     }
-    const { data } = await apiClient.get<PaginatedResponse<PostDraft>>('/api/posts/', { params });
-    return data;
+    const { data } = await apiClient.get<PaginatedResponse<PostListWire>>('/api/posts/', { params });
+    return { ...data, items: (data.items ?? []).map(fromPostListWire) };
   },
 
   /**

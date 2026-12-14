@@ -102,4 +102,14 @@ describe('ProjectDetail Page', () => {
     // Should show loading indicator
     expect(screen.getByText(/loading/i)).toBeInTheDocument();
   });
+
+  it('asks the server for only this project posts (BUGS #275)', async () => {
+    renderWithProviders(<ProjectDetail />);
+
+    await waitFor(() => {
+      expect(postsApi.postsApi.list).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 'project-123' })
+      );
+    });
+  });
 });
