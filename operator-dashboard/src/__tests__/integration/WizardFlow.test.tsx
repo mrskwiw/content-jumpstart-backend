@@ -87,16 +87,18 @@ describe('Wizard Flow Integration Tests', () => {
     // "Save Profile" the wizard re-fetches the client and re-hydrates its brief from it
     // (Wizard.tsx sync effect), so a `get` that drops the saved keywords makes the
     // research step report "0 keywords" and blocks the templates step (BUGS #274).
+    // Every boundary crossing is a JSON round-trip, like a real API: no shared references.
+    const wire = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
     let savedClient: Record<string, unknown> = { id: 'client-new', name: 'Test Company' };
     mockClientsApi.list.mockResolvedValue([]);
     mockClientsApi.create.mockImplementation(async (input) => {
-      savedClient = { ...input, id: 'client-new' };
-      return savedClient as never;
+      savedClient = wire({ ...input, id: 'client-new' });
+      return wire(savedClient) as never;
     });
-    mockClientsApi.get.mockImplementation(async () => savedClient as never);
+    mockClientsApi.get.mockImplementation(async () => wire(savedClient) as never);
     mockClientsApi.update.mockImplementation(async (_id, input) => {
-      savedClient = { ...savedClient, ...input };
-      return savedClient as never;
+      savedClient = wire({ ...savedClient, ...input });
+      return wire(savedClient) as never;
     });
     mockProjectsApi.create.mockResolvedValue({
       id: 'proj-new',
