@@ -884,6 +884,12 @@ Client ID: {client.id}
             try:
                 content = post_data.get("content", "")
                 review_reasons = list(post_data.get("review_reasons") or [])
+                # An error placeholder is stored as one, flagged for review, the same
+                # way the template path stores it; never as approved client content
+                # (Codex review of a5d01d4).
+                is_placeholder = str(content).startswith(PLACEHOLDER_PREFIX)
+                if is_placeholder and "placeholder" not in review_reasons:
+                    review_reasons.append("placeholder")
                 post = Post(
                     id=f"post-{uuid.uuid4().hex[:12]}",
                     project_id=project_id,
@@ -897,8 +903,11 @@ Client ID: {client.id}
                     word_count=post_data.get("word_count", 0),
                     has_cta=post_data.get("has_cta", False),
                     readability_score=_calculate_readability(content),
-                    status="flagged" if post_data.get("needs_review") else "approved",
+                    status=(
+                        "flagged" if post_data.get("needs_review") or is_placeholder else "approved"
+                    ),
                     flags=review_reasons,
+                    is_placeholder=is_placeholder,
                     created_at=datetime.utcnow(),
                 )
                 _set_ai_draft(post, content)  # COMPLIANCE-01 draft snapshot

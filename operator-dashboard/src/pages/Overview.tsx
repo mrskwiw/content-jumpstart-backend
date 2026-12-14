@@ -63,8 +63,11 @@ function StatCard({
 export default function Overview() {
   const navigate = useNavigate();
   const { data: projectsResponse } = useQuery<PaginatedResponse<Project>>({
-    queryKey: ['projects'],
-    queryFn: () => projectsApi.list({}),
+    // Every metric below (active, in review, tasks, activity) is derived from this
+    // list, so fetch the server max (100), not the default page of 20 (Codex review
+    // of a5d01d4; BUGS #267). Past 100 projects these need server-side aggregates.
+    queryKey: ['projects', 'all', 100],
+    queryFn: () => projectsApi.list({ page_size: 100 }),
   });
 
   // Extract projects from paginated response

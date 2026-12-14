@@ -353,3 +353,16 @@ def test_template_quantities_path_applies_the_all_failed_guard_bug_271():
 
     src = inspect.getsource(gs.GeneratorService._generate_with_template_quantities)
     assert "_every_post_failed(" in src
+
+
+def test_legacy_mode_flags_partial_error_placeholders_codex_a5d01d4():
+    # Codex review of a5d01d4: a mixed run succeeds (by policy), but the error post
+    # was saved as an "approved" post — provider error text shown as client content.
+    # It must be stored like the template path stores it: a flagged placeholder.
+    result, db = _legacy_mode_service_call([{"content": "A real post."}, {"content": _ERR}])
+    assert result["posts_created"] == 2
+    real, err = db.added
+    assert real.status == "approved" and not real.is_placeholder
+    assert err.is_placeholder is True
+    assert err.status == "flagged"
+    assert "placeholder" in err.flags

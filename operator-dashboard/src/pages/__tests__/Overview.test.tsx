@@ -23,6 +23,11 @@ describe('Overview Page', () => {
     jest.mocked(clientsApi.list).mockResolvedValue([]);
   });
 
+  it('derives its metrics from up to 100 projects, not the default page of 20 (BUGS #267)', () => {
+    renderWithProviders(<Overview />);
+    expect(projectsApi.list).toHaveBeenCalledWith({ page_size: 100 });
+  });
+
   it('should render without crashing', () => {
     const { container } = renderWithProviders(<Overview />);
     expect(container).toBeInTheDocument();
