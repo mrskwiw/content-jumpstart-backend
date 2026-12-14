@@ -83,10 +83,21 @@ describe('Wizard Flow Integration Tests', () => {
   beforeEach(() => {
     localStorage.clear();
     jest.clearAllMocks();
+    // Behave like the server: `get` returns what `create`/`update` persisted. After
+    // "Save Profile" the wizard re-fetches the client and re-hydrates its brief from it
+    // (Wizard.tsx sync effect), so a `get` that drops the saved keywords makes the
+    // research step report "0 keywords" and blocks the templates step (BUGS #274).
+    let savedClient: Record<string, unknown> = { id: 'client-new', name: 'Test Company' };
     mockClientsApi.list.mockResolvedValue([]);
-    mockClientsApi.create.mockResolvedValue({ id: 'client-new', name: 'Test Company' } as never);
-    mockClientsApi.get.mockResolvedValue({ id: 'client-new', name: 'Test Company' } as never);
-    mockClientsApi.update.mockResolvedValue({ id: 'client-new', name: 'Test Company' } as never);
+    mockClientsApi.create.mockImplementation(async (input) => {
+      savedClient = { ...input, id: 'client-new' };
+      return savedClient as never;
+    });
+    mockClientsApi.get.mockImplementation(async () => savedClient as never);
+    mockClientsApi.update.mockImplementation(async (_id, input) => {
+      savedClient = { ...savedClient, ...input };
+      return savedClient as never;
+    });
     mockProjectsApi.create.mockResolvedValue({
       id: 'proj-new',
       name: 'Test Company - Content Project',
