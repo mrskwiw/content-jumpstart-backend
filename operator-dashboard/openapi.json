@@ -4092,7 +4092,7 @@
           "Runs"
         ],
         "summary": "List Runs",
-        "description": "List all runs with optional filters.\n\nAuthorization: TR-021 - Users can only see runs from their own projects",
+        "description": "List all runs with optional filters.\n\nAuthorization: TR-021 - Users can only see runs from their own projects\n\n``project_id`` is the filter (snake_case, like every other list endpoint).\n``projectId`` is still accepted: the filter used to read only that spelling, so\n``?project_id=`` silently returned every project's runs (BUGS #278).",
         "operationId": "list_runs_api_runs__get",
         "security": [
           {
@@ -4124,7 +4124,7 @@
             }
           },
           {
-            "name": "projectId",
+            "name": "project_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -4136,7 +4136,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Projectid"
+              "title": "Project Id"
             }
           },
           {

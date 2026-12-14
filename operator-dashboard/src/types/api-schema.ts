@@ -1893,6 +1893,10 @@ export interface paths {
          * @description List all runs with optional filters.
          *
          *     Authorization: TR-021 - Users can only see runs from their own projects
+         *
+         *     ``project_id`` is the filter (snake_case, like every other list endpoint).
+         *     ``projectId`` is still accepted: the filter used to read only that spelling, so
+         *     ``?project_id=`` silently returned every project's runs (BUGS #278).
          */
         get: operations["list_runs_api_runs__get"];
         put?: never;
@@ -11366,7 +11370,7 @@ export interface operations {
             query?: {
                 skip?: number;
                 limit?: number;
-                projectId?: string | null;
+                project_id?: string | null;
                 status?: string | null;
             };
             header?: never;

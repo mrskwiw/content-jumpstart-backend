@@ -195,7 +195,7 @@ export default function Wizard() {
 
   const { data: runs } = useQuery({
     queryKey: ['runs', { projectId }],
-    queryFn: () => runsApi.list({ projectId: projectId! }),
+    queryFn: () => runsApi.listByProject(projectId!),
     enabled: !!projectId,
   });
 

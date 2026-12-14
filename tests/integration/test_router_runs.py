@@ -377,6 +377,39 @@ class TestListRuns:
             for r in items
         )
 
+    @pytest.mark.parametrize("param", ["project_id", "projectId"])
+    def test_list_runs_project_filter_excludes_other_projects_bug_278(
+        self, client, auth_headers_user_a, db_session, test_user_a, project_for_user_a, param
+    ):
+        """BUGS #278: the filter only read ?projectId=, but Project Detail sends
+        ?project_id= (the convention every other list endpoint uses), so it got every
+        project's runs. Both spellings must filter."""
+        other = Project(
+            **create_test_project(
+                name="User A Other Project",
+                client_id=project_for_user_a.client_id,
+                user_id=test_user_a.id,
+            )
+        )
+        db_session.add(other)
+        db_session.commit()
+        db_session.add_all(
+            [
+                Run(id="run-mine-278", project_id=project_for_user_a.id, status="succeeded"),
+                Run(id="run-other-278", project_id=other.id, status="succeeded"),
+            ]
+        )
+        db_session.commit()
+
+        response = client.get(
+            f"/api/runs/?{param}={project_for_user_a.id}", headers=auth_headers_user_a
+        )
+
+        assert response.status_code == 200
+        ids = {r["id"] for r in response.json()}
+        assert "run-mine-278" in ids
+        assert "run-other-278" not in ids
+
     def test_list_runs_pagination(self, client, auth_headers_user_a):
         """Test pagination parameters"""
         response = client.get("/api/runs/?page=1&per_page=10", headers=auth_headers_user_a)

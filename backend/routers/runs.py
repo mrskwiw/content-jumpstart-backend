@@ -24,7 +24,8 @@ router = APIRouter()
 async def list_runs(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
-    project_id: Optional[str] = Query(None, alias="projectId"),
+    project_id: Optional[str] = Query(None),
+    project_id_legacy: Optional[str] = Query(None, alias="projectId", include_in_schema=False),
     status: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -33,7 +34,12 @@ async def list_runs(
     List all runs with optional filters.
 
     Authorization: TR-021 - Users can only see runs from their own projects
+
+    ``project_id`` is the filter (snake_case, like every other list endpoint).
+    ``projectId`` is still accepted: the filter used to read only that spelling, so
+    ``?project_id=`` silently returned every project's runs (BUGS #278).
     """
+    project_id = project_id or project_id_legacy
     # TR-021: Filter to user's runs only (via project ownership)
     from backend.models import Run
 
