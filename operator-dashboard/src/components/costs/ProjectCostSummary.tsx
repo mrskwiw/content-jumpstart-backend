@@ -6,6 +6,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { DollarSign, TrendingUp, Zap, FlaskConical, AlertCircle } from 'lucide-react';
 import { costsApi } from '../../api/costs';
+import { cacheHitPercent } from '@/utils/cacheRatio';
 
 interface ProjectCostSummaryProps {
   projectId: string;
@@ -60,7 +61,11 @@ export function ProjectCostSummary({ projectId }: ProjectCostSummaryProps) {
   };
 
   const totalTokens = costs.totalInputTokens + costs.totalOutputTokens;
-  const cacheRatio = totalTokens > 0 ? (costs.totalCacheReadTokens / totalTokens) * 100 : 0;
+  const cacheRatio = cacheHitPercent(
+    costs.totalInputTokens,
+    costs.totalCacheCreationTokens ?? 0,
+    costs.totalCacheReadTokens
+  );
 
   return (
     <div className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-6">
