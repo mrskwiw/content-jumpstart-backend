@@ -13,13 +13,12 @@ import uuid
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
 from backend.models import Post, Project, Run
 from backend.services import crud
-from backend.utils.cli_executor import cli_executor
 from backend.utils.logger import logger
 
 # Patterns for Bug #143 (contradictory stats) and Bug #139 (duplicate book sources)
@@ -233,69 +232,25 @@ class GeneratorService:
                 run_id=run_id,
             )
 
-        # Legacy mode: use num_posts parameter
+        # Legacy mode: no template quantities, just a post count. It runs in-process
+        # like the template path (the generator spreads num_posts across
+        # intelligently selected templates), so it gets research context, batch QA,
+        # token sync and the same failure guards. BUGS #242: it used to shell out to
+        # run_jumpstart.py, which has no database session and so never saw research.
         if num_posts is None:
             num_posts = project.num_posts or 30
         logger.info(f"Using legacy num_posts mode: {num_posts} posts")
 
-        # Create brief file from project data
-        brief_path = self._create_brief_file(project, client)
-
-        # Execute CLI
-        result = await cli_executor.run_content_generation(
-            brief_path=str(brief_path),
-            client_name=client.name,
+        return await self._generate_with_template_quantities(
+            db=db,
+            project=project,
+            client=client,
+            template_quantities=None,
             num_posts=num_posts,
             platform=platform,
-        )
-
-        if not result["success"]:
-            error_details = result.get("error", "Unknown error - CLI execution failed")
-            logger.error(f"CLI generation failed: {error_details}")
-            logger.error(f"Full result: {result}")
-            raise Exception(f"Content generation failed: {error_details}")
-
-        # Create Post records in database
-        cli_posts = result.get("posts") or []
-        cli_dicts = [p for p in cli_posts if isinstance(p, dict)]
-        cli_placeholders = sum(
-            1 for p in cli_dicts if str(p.get("content", "")).startswith(PLACEHOLDER_PREFIX)
-        )
-        if _every_post_failed(len(cli_dicts), cli_placeholders):
-            # BUGS #271: fail before saving, so the error text never becomes the
-            # client's content and the router refunds the run.
-            raise Exception(
-                f"Content generation failed: every post failed ({cli_placeholders} of "
-                f"{len(cli_dicts)}). First error: {cli_dicts[0].get('content', '')[:300]}"
-            )
-
-        posts_created, posts_failed, placeholders_saved = self._create_post_records(
-            db=db,
-            project_id=project_id,
-            posts_data=cli_posts,
+            custom_topics=custom_topics,
             run_id=run_id,
-            default_platform=platform,
         )
-
-        # Bug #264: a run that saved nothing must fail (so the router refunds it),
-        # not report success with zero posts.
-        if posts_created == 0:
-            raise Exception(
-                f"Content generation saved no posts "
-                f"({posts_failed} failed to save, {num_posts} requested)"
-            )
-
-        logger.info(f"Successfully created {posts_created} post records")
-
-        return {
-            "posts_created": posts_created,
-            "posts_failed": posts_failed,
-            # The router derives succeeded_count and the "partial" status from this
-            # (Codex review of 8955f72); the template path already reported it.
-            "placeholder_count": placeholders_saved,
-            "output_dir": result.get("output_dir"),
-            "files": result.get("files", {}),
-        }
 
     async def regenerate_posts(
         self,
@@ -457,13 +412,14 @@ class GeneratorService:
         db: Session,
         project: Project,
         client: Any,
-        template_quantities: Dict[int, int],
+        template_quantities: Optional[Dict[int, int]],
         platform: Optional[str] = None,
         custom_topics: Optional[List[str]] = None,  # NEW: topic override for generation
         run_id: Optional[str] = None,
+        num_posts: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
-        Generate posts using template quantities (direct content generator call)
+        Generate posts in-process (direct content generator call)
 
         This method bypasses the CLI executor and calls the content generator directly
         when template quantities are provided, allowing for precise control over
@@ -473,8 +429,12 @@ class GeneratorService:
             db: Database session
             project: Project model
             client: Client model
-            template_quantities: Dict mapping template_id -> quantity
+            template_quantities: Dict mapping template_id -> quantity, or None for
+                legacy mode (the generator spreads ``num_posts`` over templates it
+                selects for the client)
             platform: Target platform (optional)
+            num_posts: Post count for legacy mode; ignored when template_quantities
+                is given (default 30)
 
         Returns:
             Dict with generation results
@@ -579,8 +539,11 @@ class GeneratorService:
             )
 
             skipped_tasks = 0  # posts whose template ID was not found in the library
+            legacy_count = num_posts or 30
             try:
-                expected_posts = sum(template_quantities.values()) if template_quantities else 0
+                expected_posts = (
+                    sum(template_quantities.values()) if template_quantities else legacy_count
+                )
                 # No outer asyncio.wait_for timeout. Individual API calls are bounded by
                 # the 120s httpx read timeout set on AnthropicClient, and each post caps
                 # at MAX_ATTEMPTS=10 quality retries. An outer timeout caused zombie tasks:
@@ -593,6 +556,7 @@ class GeneratorService:
                 posts = await generator.generate_posts_async(
                     client_brief=brief,
                     template_quantities=template_quantities,
+                    num_posts=legacy_count,
                     platform=platform_enum,
                     randomize=True,
                     max_concurrent=DEFAULT_MAX_CONCURRENT_CALLS,
@@ -610,9 +574,7 @@ class GeneratorService:
 
                 if len(posts) == 0:
                     logger.warning("⚠️ CRITICAL: generate_posts_async returned 0 posts!")
-                    logger.warning(
-                        f"Expected posts based on template_quantities: {sum(template_quantities.values())}"
-                    )
+                    logger.warning(f"Expected posts: {expected_posts}")
 
             except Exception as e:
                 logger.error(f"Failed to generate posts: {str(e)}", exc_info=True)
@@ -690,7 +652,7 @@ class GeneratorService:
                         f"Creating post {idx+1}/{len(posts)}: {post_id} (template: {post.template_name})"
                     )
 
-                    is_placeholder = post.content.startswith("[ERROR:")
+                    is_placeholder = post.content.startswith(PLACEHOLDER_PREFIX)
                     # Flag only posts that genuinely have no CTA of any kind.
                     # Engagement questions are a valid CTA type and must not be flagged.
                     post_has_no_cta = _cta_types[idx] == "no_cta"
@@ -742,6 +704,15 @@ class GeneratorService:
                 logger.error(
                     f"⚠️ {posts_failed} of {len(posts)} posts failed to save — "
                     f"only {posts_created} will appear in the deliverable."
+                )
+
+            if posts_created == 0:
+                # BUGS #264 (now on the in-process path too): a run that saved nothing
+                # must fail so the router refunds it, not report success with 0 posts.
+                db.rollback()
+                raise Exception(
+                    f"Content generation saved no posts "
+                    f"({posts_failed} failed to save, {expected_posts} requested)"
                 )
 
             if _every_post_failed(posts_created, placeholder_count):
@@ -818,126 +789,5 @@ class GeneratorService:
             # Re-raise with more context
             raise Exception(f"Template-based generation failed ({error_type}): {str(e)}") from e
 
-    def _create_brief_file(self, project: Project, client: Any) -> Path:
-        """
-        Create a brief file from project/client data
 
-        Args:
-            project: Project model
-            client: Client model
-
-        Returns:
-            Path to created brief file
-        """
-        # Generate brief filename
-        timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        brief_filename = f"{client.name}_{timestamp}_brief.txt"
-        brief_path = self.briefs_dir / brief_filename
-
-        # Build brief content from client and project data
-        # Client has the business profile fields from the wizard
-        brief_content = f"""Company Name: {client.name}
-
-Business Description: {client.business_description or 'Content creation project'}
-
-Ideal Customer: {client.ideal_customer or 'General audience'}
-
-Main Problem Solved: {client.main_problem_solved or 'Communication challenges'}
-
-Target Platforms: {', '.join(project.platforms or ['LinkedIn'])}
-
-Tone Preference: {project.tone or client.tone_preference or 'Professional'}
-
-Generated from project: {project.id}
-Client ID: {client.id}
-"""
-
-        # Write brief file
-        brief_path.write_text(brief_content, encoding="utf-8")
-        logger.info(f"Created brief file: {brief_path}")
-
-        return brief_path
-
-    def _create_post_records(
-        self,
-        db: Session,
-        project_id: str,
-        posts_data: List[Dict],
-        run_id: Optional[str] = None,
-        default_platform: Optional[str] = None,
-    ) -> Tuple[int, int, int]:
-        """
-        Create Post records in database from generated posts (legacy num_posts mode)
-
-        Args:
-            db: Database session
-            project_id: Project ID
-            posts_data: List of post data dicts from CLI
-            run_id: Run the posts belong to (generated if absent — the column is NOT NULL)
-            default_platform: Platform used when a post dict doesn't name one
-
-        Returns:
-            (posts_created, posts_failed, placeholders_saved): placeholders are
-            counted only once saved, so the router's succeeded_count stays exact.
-        """
-        posts_created = 0
-        posts_failed = 0
-        placeholders_saved = 0  # counted as saved, so it never exceeds posts_created
-        run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
-
-        for post_data in posts_data:
-            try:
-                content = post_data.get("content", "")
-                review_reasons = list(post_data.get("review_reasons") or [])
-                # An error placeholder is stored as one, flagged for review, the same
-                # way the template path stores it; never as approved client content
-                # (Codex review of a5d01d4).
-                is_placeholder = str(content).startswith(PLACEHOLDER_PREFIX)
-                if is_placeholder and "placeholder" not in review_reasons:
-                    review_reasons.append("placeholder")
-                post = Post(
-                    id=f"post-{uuid.uuid4().hex[:12]}",
-                    project_id=project_id,
-                    run_id=run_id,
-                    target_platform=str(
-                        post_data.get("target_platform") or default_platform or "linkedin"
-                    ).lower(),
-                    template_id=str(post_data.get("template_id", "")),
-                    template_name=post_data.get("template_name", ""),
-                    variant=post_data.get("variant", 1),
-                    word_count=post_data.get("word_count", 0),
-                    has_cta=post_data.get("has_cta", False),
-                    readability_score=_calculate_readability(content),
-                    status=(
-                        "flagged" if post_data.get("needs_review") or is_placeholder else "approved"
-                    ),
-                    flags=review_reasons,
-                    is_placeholder=is_placeholder,
-                    created_at=datetime.utcnow(),
-                )
-                _set_ai_draft(post, content)  # COMPLIANCE-01 draft snapshot
-
-                db.add(post)
-                posts_created += 1
-                if is_placeholder:
-                    placeholders_saved += 1
-
-            except Exception as e:
-                posts_failed += 1
-                logger.error(f"Failed to create post record: {str(e)}", exc_info=True)
-                continue
-
-        # Commit all posts — roll back on failure so the caller's refund/run-status
-        # writes on this same session still work.
-        try:
-            db.commit()
-        except Exception as e:
-            logger.error(f"Failed to commit posts to database: {str(e)}", exc_info=True)
-            db.rollback()
-            raise
-
-        return posts_created, posts_failed, placeholders_saved
-
-
-# Global instance
 generator_service = GeneratorService()

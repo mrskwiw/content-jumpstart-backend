@@ -185,7 +185,7 @@ async def run_generation_background(
         timestamp = datetime.now().isoformat()
         logs = [
             LogEntry(timestamp=timestamp, message="Generation started"),
-            LogEntry(timestamp=timestamp, message="CLI execution completed"),
+            LogEntry(timestamp=timestamp, message="Generation completed"),
             LogEntry(
                 timestamp=timestamp,
                 message=f"Created {posts_created} post records",
