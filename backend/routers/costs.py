@@ -226,7 +226,8 @@ def get_user_cost_summary(
     )
 
     top_projects_list = [
-        {"project_id": p.id, "project_name": p.name, "cost_usd": float(p.project_cost or 0)}
+        # camelCase: free-form dicts bypass the schema's alias generator (BUGS #253)
+        {"projectId": p.id, "projectName": p.name, "costUsd": float(p.project_cost or 0)}
         for p in top_projects
     ]
 
@@ -297,23 +298,24 @@ def get_research_costs(
     tools_summary = {}
     for r in research_results:
         if r.tool_name not in tools_summary:
+            # camelCase: free-form dicts bypass the schema's alias generator (BUGS #253)
             tools_summary[r.tool_name] = {
-                "tool_name": r.tool_name,
-                "tool_label": r.tool_label,
-                "execution_count": 0,
-                "total_business_price": 0.0,
-                "total_actual_cost": 0.0,
-                "total_tokens": 0,
+                "toolName": r.tool_name,
+                "toolLabel": r.tool_label,
+                "executionCount": 0,
+                "totalBusinessPrice": None,  # untracked since Bug #51
+                "totalActualCost": 0.0,
+                "totalTokens": 0,
             }
 
-        tools_summary[r.tool_name]["execution_count"] += 1
-        # tools_summary[r.tool_name]["total_business_price"] removed (Bug #51)
-        tools_summary[r.tool_name]["total_actual_cost"] += r.actual_cost_usd or 0
-        tools_summary[r.tool_name]["total_tokens"] += (r.input_tokens or 0) + (r.output_tokens or 0)
+        tools_summary[r.tool_name]["executionCount"] += 1
+        tools_summary[r.tool_name]["totalActualCost"] += r.actual_cost_usd or 0
+        tools_summary[r.tool_name]["totalTokens"] += (r.input_tokens or 0) + (r.output_tokens or 0)
 
     return ResearchCostSummary(
         client_id=client_id,
         client_name=client.name,
         total_research_tools=len(research_results),
+        total_actual_cost_usd=sum(r.actual_cost_usd or 0 for r in research_results),
         tools_breakdown=list(tools_summary.values()),
     )

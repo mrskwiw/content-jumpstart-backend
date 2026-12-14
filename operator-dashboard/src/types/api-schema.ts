@@ -6033,8 +6033,8 @@ export interface components {
         CostTrend: {
             /** Date */
             date: string;
-            /** Cost Usd */
-            cost_usd: number;
+            /** Costusd */
+            costUsd: number;
         };
         /** CreateCommentRequest */
         CreateCommentRequest: {
@@ -7262,20 +7262,20 @@ export interface components {
             totalInputTokens: number;
             /** Totaloutputtokens */
             totalOutputTokens: number;
-            /** Total Cache Creation Tokens */
-            total_cache_creation_tokens: number;
-            /** Total Cache Read Tokens */
-            total_cache_read_tokens: number;
-            /** Total Generation Cost Usd */
-            total_generation_cost_usd: number;
-            /** Total Research Tools */
-            total_research_tools: number;
-            /** Total Research Cost Usd */
-            total_research_cost_usd: number;
-            /** Total Cost Usd */
-            total_cost_usd: number;
-            /** Cost Per Post */
-            cost_per_post?: number | null;
+            /** Totalcachecreationtokens */
+            totalCacheCreationTokens: number;
+            /** Totalcachereadtokens */
+            totalCacheReadTokens: number;
+            /** Totalgenerationcostusd */
+            totalGenerationCostUsd: number;
+            /** Totalresearchtools */
+            totalResearchTools: number;
+            /** Totalresearchcostusd */
+            totalResearchCostUsd: number;
+            /** Totalcostusd */
+            totalCostUsd: number;
+            /** Costperpost */
+            costPerPost?: number | null;
         };
         /**
          * ProjectCreate
@@ -7613,30 +7613,30 @@ export interface components {
             /** Clientname */
             clientName: string;
             /**
-             * Total Research Tools
+             * Totalresearchtools
              * @description Total number of research tools executed
              */
-            total_research_tools: number;
+            totalResearchTools: number;
             /**
-             * Total Business Price Usd
-             * @description Total business model price ($300-600 per tool)
+             * Totalbusinesspriceusd
+             * @description Total business model price; null while pricing is untracked (Bug #51)
              */
-            total_business_price_usd: number;
+            totalBusinessPriceUsd?: number | null;
             /**
-             * Total Actual Cost Usd
+             * Totalactualcostusd
              * @description Total actual API cost
              */
-            total_actual_cost_usd: number;
+            totalActualCostUsd: number;
             /**
-             * Price Difference Usd
-             * @description Business price - actual cost (profit margin)
+             * Pricedifferenceusd
+             * @description Business price - actual cost; null while pricing is untracked (Bug #51)
              */
-            price_difference_usd: number;
+            priceDifferenceUsd?: number | null;
             /**
-             * Tools Breakdown
+             * Toolsbreakdown
              * @description Per-tool cost breakdown
              */
-            tools_breakdown?: Record<string, never>[];
+            toolsBreakdown?: Record<string, never>[];
         };
         /**
          * ResearchResultListResponse
@@ -7838,35 +7838,35 @@ export interface components {
             /** Status */
             status: string;
             /**
-             * Started At
+             * Startedat
              * Format: date-time
              */
-            started_at: string;
-            /** Completed At */
-            completed_at?: string | null;
+            startedAt: string;
+            /** Completedat */
+            completedAt?: string | null;
             /** Totalinputtokens */
             totalInputTokens: number;
             /** Totaloutputtokens */
             totalOutputTokens: number;
-            /** Total Cache Creation Tokens */
-            total_cache_creation_tokens: number;
-            /** Total Cache Read Tokens */
-            total_cache_read_tokens: number;
-            /** Total Cost Usd */
-            total_cost_usd: number;
-            /** Estimated Cost Usd */
-            estimated_cost_usd?: number | null;
+            /** Totalcachecreationtokens */
+            totalCacheCreationTokens: number;
+            /** Totalcachereadtokens */
+            totalCacheReadTokens: number;
+            /** Totalcostusd */
+            totalCostUsd: number;
+            /** Estimatedcostusd */
+            estimatedCostUsd?: number | null;
             /** Totalposts */
             totalPosts: number;
-            /** Posts With Token Data */
-            posts_with_token_data: number;
-            /** Avg Cost Per Post */
-            avg_cost_per_post?: number | null;
+            /** Postswithtokendata */
+            postsWithTokenData: number;
+            /** Avgcostperpost */
+            avgCostPerPost?: number | null;
             /**
-             * Cache Savings Usd
+             * Cachesavingsusd
              * @description Estimated cost savings from prompt caching
              */
-            cache_savings_usd?: number | null;
+            cacheSavingsUsd?: number | null;
         };
         /**
          * RunCreate
@@ -8506,36 +8506,36 @@ export interface components {
             /** Userid */
             userId: string;
             /**
-             * Period Days
+             * Perioddays
              * @description Number of days analyzed
              */
-            period_days: number;
-            /** Total Projects */
-            total_projects: number;
+            periodDays: number;
+            /** Totalprojects */
+            totalProjects: number;
             /** Totalruns */
             totalRuns: number;
             /** Totalinputtokens */
             totalInputTokens: number;
             /** Totaloutputtokens */
             totalOutputTokens: number;
-            /** Total Generation Cost Usd */
-            total_generation_cost_usd: number;
-            /** Total Research Tools */
-            total_research_tools: number;
-            /** Total Research Cost Usd */
-            total_research_cost_usd: number;
-            /** Total Cost Usd */
-            total_cost_usd: number;
+            /** Totalgenerationcostusd */
+            totalGenerationCostUsd: number;
+            /** Totalresearchtools */
+            totalResearchTools: number;
+            /** Totalresearchcostusd */
+            totalResearchCostUsd: number;
+            /** Totalcostusd */
+            totalCostUsd: number;
             /**
-             * Top Projects
+             * Topprojects
              * @description Top 5 most expensive projects
              */
-            top_projects?: Record<string, never>[];
+            topProjects?: Record<string, never>[];
             /**
-             * Cost Trend
+             * Costtrend
              * @description Daily cost trend (last 7 days)
              */
-            cost_trend?: components["schemas"]["CostTrend"][];
+            costTrend?: components["schemas"]["CostTrend"][];
         };
         /**
          * UserCreate

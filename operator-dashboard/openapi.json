@@ -13581,15 +13581,15 @@
             "type": "string",
             "title": "Date"
           },
-          "cost_usd": {
+          "costUsd": {
             "type": "number",
-            "title": "Cost Usd"
+            "title": "Costusd"
           }
         },
         "type": "object",
         "required": [
           "date",
-          "cost_usd"
+          "costUsd"
         ],
         "title": "CostTrend",
         "description": "Daily cost data point for trends"
@@ -16804,31 +16804,31 @@
             "type": "integer",
             "title": "Totaloutputtokens"
           },
-          "total_cache_creation_tokens": {
+          "totalCacheCreationTokens": {
             "type": "integer",
-            "title": "Total Cache Creation Tokens"
+            "title": "Totalcachecreationtokens"
           },
-          "total_cache_read_tokens": {
+          "totalCacheReadTokens": {
             "type": "integer",
-            "title": "Total Cache Read Tokens"
+            "title": "Totalcachereadtokens"
           },
-          "total_generation_cost_usd": {
+          "totalGenerationCostUsd": {
             "type": "number",
-            "title": "Total Generation Cost Usd"
+            "title": "Totalgenerationcostusd"
           },
-          "total_research_tools": {
+          "totalResearchTools": {
             "type": "integer",
-            "title": "Total Research Tools"
+            "title": "Totalresearchtools"
           },
-          "total_research_cost_usd": {
+          "totalResearchCostUsd": {
             "type": "number",
-            "title": "Total Research Cost Usd"
+            "title": "Totalresearchcostusd"
           },
-          "total_cost_usd": {
+          "totalCostUsd": {
             "type": "number",
-            "title": "Total Cost Usd"
+            "title": "Totalcostusd"
           },
-          "cost_per_post": {
+          "costPerPost": {
             "anyOf": [
               {
                 "type": "number"
@@ -16837,7 +16837,7 @@
                 "type": "null"
               }
             ],
-            "title": "Cost Per Post"
+            "title": "Costperpost"
           }
         },
         "type": "object",
@@ -16848,12 +16848,12 @@
           "totalPosts",
           "totalInputTokens",
           "totalOutputTokens",
-          "total_cache_creation_tokens",
-          "total_cache_read_tokens",
-          "total_generation_cost_usd",
-          "total_research_tools",
-          "total_research_cost_usd",
-          "total_cost_usd"
+          "totalCacheCreationTokens",
+          "totalCacheReadTokens",
+          "totalGenerationCostUsd",
+          "totalResearchTools",
+          "totalResearchCostUsd",
+          "totalCostUsd"
         ],
         "title": "ProjectCostSummary",
         "description": "Cost summary for a single project"
@@ -17765,32 +17765,46 @@
             "type": "string",
             "title": "Clientname"
           },
-          "total_research_tools": {
+          "totalResearchTools": {
             "type": "integer",
-            "title": "Total Research Tools",
+            "title": "Totalresearchtools",
             "description": "Total number of research tools executed"
           },
-          "total_business_price_usd": {
-            "type": "number",
-            "title": "Total Business Price Usd",
-            "description": "Total business model price ($300-600 per tool)"
+          "totalBusinessPriceUsd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalbusinesspriceusd",
+            "description": "Total business model price; null while pricing is untracked (Bug #51)"
           },
-          "total_actual_cost_usd": {
+          "totalActualCostUsd": {
             "type": "number",
-            "title": "Total Actual Cost Usd",
+            "title": "Totalactualcostusd",
             "description": "Total actual API cost"
           },
-          "price_difference_usd": {
-            "type": "number",
-            "title": "Price Difference Usd",
-            "description": "Business price - actual cost (profit margin)"
+          "priceDifferenceUsd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricedifferenceusd",
+            "description": "Business price - actual cost; null while pricing is untracked (Bug #51)"
           },
-          "tools_breakdown": {
+          "toolsBreakdown": {
             "items": {
               "type": "object"
             },
             "type": "array",
-            "title": "Tools Breakdown",
+            "title": "Toolsbreakdown",
             "description": "Per-tool cost breakdown"
           }
         },
@@ -17798,10 +17812,8 @@
         "required": [
           "clientId",
           "clientName",
-          "total_research_tools",
-          "total_business_price_usd",
-          "total_actual_cost_usd",
-          "price_difference_usd"
+          "totalResearchTools",
+          "totalActualCostUsd"
         ],
         "title": "ResearchCostSummary",
         "description": "Research tool cost summary for a client"
@@ -18371,12 +18383,12 @@
             "type": "string",
             "title": "Status"
           },
-          "started_at": {
+          "startedAt": {
             "type": "string",
             "format": "date-time",
-            "title": "Started At"
+            "title": "Startedat"
           },
-          "completed_at": {
+          "completedAt": {
             "anyOf": [
               {
                 "type": "string",
@@ -18386,7 +18398,7 @@
                 "type": "null"
               }
             ],
-            "title": "Completed At"
+            "title": "Completedat"
           },
           "totalInputTokens": {
             "type": "integer",
@@ -18396,19 +18408,19 @@
             "type": "integer",
             "title": "Totaloutputtokens"
           },
-          "total_cache_creation_tokens": {
+          "totalCacheCreationTokens": {
             "type": "integer",
-            "title": "Total Cache Creation Tokens"
+            "title": "Totalcachecreationtokens"
           },
-          "total_cache_read_tokens": {
+          "totalCacheReadTokens": {
             "type": "integer",
-            "title": "Total Cache Read Tokens"
+            "title": "Totalcachereadtokens"
           },
-          "total_cost_usd": {
+          "totalCostUsd": {
             "type": "number",
-            "title": "Total Cost Usd"
+            "title": "Totalcostusd"
           },
-          "estimated_cost_usd": {
+          "estimatedCostUsd": {
             "anyOf": [
               {
                 "type": "number"
@@ -18417,17 +18429,17 @@
                 "type": "null"
               }
             ],
-            "title": "Estimated Cost Usd"
+            "title": "Estimatedcostusd"
           },
           "totalPosts": {
             "type": "integer",
             "title": "Totalposts"
           },
-          "posts_with_token_data": {
+          "postsWithTokenData": {
             "type": "integer",
-            "title": "Posts With Token Data"
+            "title": "Postswithtokendata"
           },
-          "avg_cost_per_post": {
+          "avgCostPerPost": {
             "anyOf": [
               {
                 "type": "number"
@@ -18436,9 +18448,9 @@
                 "type": "null"
               }
             ],
-            "title": "Avg Cost Per Post"
+            "title": "Avgcostperpost"
           },
-          "cache_savings_usd": {
+          "cacheSavingsUsd": {
             "anyOf": [
               {
                 "type": "number"
@@ -18447,7 +18459,7 @@
                 "type": "null"
               }
             ],
-            "title": "Cache Savings Usd",
+            "title": "Cachesavingsusd",
             "description": "Estimated cost savings from prompt caching"
           }
         },
@@ -18456,14 +18468,14 @@
           "runId",
           "projectId",
           "status",
-          "started_at",
+          "startedAt",
           "totalInputTokens",
           "totalOutputTokens",
-          "total_cache_creation_tokens",
-          "total_cache_read_tokens",
-          "total_cost_usd",
+          "totalCacheCreationTokens",
+          "totalCacheReadTokens",
+          "totalCostUsd",
           "totalPosts",
-          "posts_with_token_data"
+          "postsWithTokenData"
         ],
         "title": "RunCostBreakdown",
         "description": "Detailed cost breakdown for a single run"
@@ -20034,14 +20046,14 @@
             "type": "string",
             "title": "Userid"
           },
-          "period_days": {
+          "periodDays": {
             "type": "integer",
-            "title": "Period Days",
+            "title": "Perioddays",
             "description": "Number of days analyzed"
           },
-          "total_projects": {
+          "totalProjects": {
             "type": "integer",
-            "title": "Total Projects"
+            "title": "Totalprojects"
           },
           "totalRuns": {
             "type": "integer",
@@ -20055,51 +20067,51 @@
             "type": "integer",
             "title": "Totaloutputtokens"
           },
-          "total_generation_cost_usd": {
+          "totalGenerationCostUsd": {
             "type": "number",
-            "title": "Total Generation Cost Usd"
+            "title": "Totalgenerationcostusd"
           },
-          "total_research_tools": {
+          "totalResearchTools": {
             "type": "integer",
-            "title": "Total Research Tools"
+            "title": "Totalresearchtools"
           },
-          "total_research_cost_usd": {
+          "totalResearchCostUsd": {
             "type": "number",
-            "title": "Total Research Cost Usd"
+            "title": "Totalresearchcostusd"
           },
-          "total_cost_usd": {
+          "totalCostUsd": {
             "type": "number",
-            "title": "Total Cost Usd"
+            "title": "Totalcostusd"
           },
-          "top_projects": {
+          "topProjects": {
             "items": {
               "type": "object"
             },
             "type": "array",
-            "title": "Top Projects",
+            "title": "Topprojects",
             "description": "Top 5 most expensive projects"
           },
-          "cost_trend": {
+          "costTrend": {
             "items": {
               "$ref": "#/components/schemas/CostTrend"
             },
             "type": "array",
-            "title": "Cost Trend",
+            "title": "Costtrend",
             "description": "Daily cost trend (last 7 days)"
           }
         },
         "type": "object",
         "required": [
           "userId",
-          "period_days",
-          "total_projects",
+          "periodDays",
+          "totalProjects",
           "totalRuns",
           "totalInputTokens",
           "totalOutputTokens",
-          "total_generation_cost_usd",
-          "total_research_tools",
-          "total_research_cost_usd",
-          "total_cost_usd"
+          "totalGenerationCostUsd",
+          "totalResearchTools",
+          "totalResearchCostUsd",
+          "totalCostUsd"
         ],
         "title": "UserCostSummary",
         "description": "Cost summary across all user's projects"

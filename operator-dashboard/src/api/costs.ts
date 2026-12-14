@@ -67,14 +67,14 @@ export interface ResearchCostSummary {
   clientId: string;
   clientName: string;
   totalResearchTools: number;
-  totalBusinessPriceUsd: number;
+  totalBusinessPriceUsd: number | null; // untracked since Bug #51
   totalActualCostUsd: number;
-  priceDifferenceUsd: number;
+  priceDifferenceUsd: number | null; // untracked since Bug #51
   toolsBreakdown: Array<{
     toolName: string;
     toolLabel: string;
     executionCount: number;
-    totalBusinessPrice: number;
+    totalBusinessPrice: number | null;
     totalActualCost: number;
     totalTokens: number;
   }>;

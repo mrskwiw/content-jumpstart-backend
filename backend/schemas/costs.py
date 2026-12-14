@@ -8,6 +8,13 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
+
+# Every cost response is read by the frontend in camelCase (src/api/costs.ts).
+# Aliasing only some fields by hand left the rest snake_case on the wire, so the
+# frontend read undefined and Project Detail crashed (BUGS #253). Generate the
+# alias for every field instead; populate_by_name keeps snake_case construction.
+_CAMEL_CONFIG = ConfigDict(from_attributes=True, populate_by_name=True, alias_generator=to_camel)
 
 
 class ProjectCostSummary(BaseModel):
@@ -27,7 +34,7 @@ class ProjectCostSummary(BaseModel):
     total_cost_usd: float
     cost_per_post: Optional[float] = None
 
-    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+    model_config = _CAMEL_CONFIG
 
 
 class RunCostBreakdown(BaseModel):
@@ -51,7 +58,7 @@ class RunCostBreakdown(BaseModel):
         None, description="Estimated cost savings from prompt caching"
     )
 
-    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+    model_config = _CAMEL_CONFIG
 
 
 class CostTrend(BaseModel):
@@ -59,6 +66,8 @@ class CostTrend(BaseModel):
 
     date: str  # ISO date string (YYYY-MM-DD)
     cost_usd: float
+
+    model_config = _CAMEL_CONFIG
 
 
 class UserCostSummary(BaseModel):
@@ -83,7 +92,7 @@ class UserCostSummary(BaseModel):
         default_factory=list,
     )
 
-    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+    model_config = _CAMEL_CONFIG
 
 
 class ResearchCostSummary(BaseModel):
@@ -92,14 +101,19 @@ class ResearchCostSummary(BaseModel):
     client_id: str = Field(..., serialization_alias="clientId")
     client_name: str = Field(..., serialization_alias="clientName")
     total_research_tools: int = Field(description="Total number of research tools executed")
-    total_business_price_usd: float = Field(
-        description="Total business model price ($300-600 per tool)"
+    # Business pricing was withdrawn as outdated (Bug #51) and is no longer tracked per
+    # result, so these two are null. They used to be required with nothing supplying
+    # them, which made every call to this endpoint a 500.
+    total_business_price_usd: Optional[float] = Field(
+        None, description="Total business model price; null while pricing is untracked (Bug #51)"
     )
     total_actual_cost_usd: float = Field(description="Total actual API cost")
-    price_difference_usd: float = Field(description="Business price - actual cost (profit margin)")
+    price_difference_usd: Optional[float] = Field(
+        None, description="Business price - actual cost; null while pricing is untracked (Bug #51)"
+    )
     tools_breakdown: List[Dict[str, Any]] = Field(
         description="Per-tool cost breakdown",
         default_factory=list,
     )
 
-    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+    model_config = _CAMEL_CONFIG
