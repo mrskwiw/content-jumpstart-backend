@@ -269,7 +269,7 @@ class GeneratorService:
                 f"{len(cli_dicts)}). First error: {cli_dicts[0].get('content', '')[:300]}"
             )
 
-        posts_created, posts_failed = self._create_post_records(
+        posts_created, posts_failed, placeholders_saved = self._create_post_records(
             db=db,
             project_id=project_id,
             posts_data=cli_posts,
@@ -292,7 +292,7 @@ class GeneratorService:
             "posts_failed": posts_failed,
             # The router derives succeeded_count and the "partial" status from this
             # (Codex review of 8955f72); the template path already reported it.
-            "placeholder_count": cli_placeholders,
+            "placeholder_count": placeholders_saved,
             "output_dir": result.get("output_dir"),
             "files": result.get("files", {}),
         }
@@ -865,7 +865,7 @@ Client ID: {client.id}
         posts_data: List[Dict],
         run_id: Optional[str] = None,
         default_platform: Optional[str] = None,
-    ) -> Tuple[int, int]:
+    ) -> Tuple[int, int, int]:
         """
         Create Post records in database from generated posts (legacy num_posts mode)
 
@@ -877,10 +877,12 @@ Client ID: {client.id}
             default_platform: Platform used when a post dict doesn't name one
 
         Returns:
-            (posts_created, posts_failed)
+            (posts_created, posts_failed, placeholders_saved): placeholders are
+            counted only once saved, so the router's succeeded_count stays exact.
         """
         posts_created = 0
         posts_failed = 0
+        placeholders_saved = 0  # counted as saved, so it never exceeds posts_created
         run_id = run_id or f"run-{uuid.uuid4().hex[:12]}"
 
         for post_data in posts_data:
@@ -917,6 +919,8 @@ Client ID: {client.id}
 
                 db.add(post)
                 posts_created += 1
+                if is_placeholder:
+                    placeholders_saved += 1
 
             except Exception as e:
                 posts_failed += 1
@@ -932,7 +936,7 @@ Client ID: {client.id}
             db.rollback()
             raise
 
-        return posts_created, posts_failed
+        return posts_created, posts_failed, placeholders_saved
 
 
 # Global instance

@@ -161,7 +161,7 @@ def test_legacy_post_records_use_real_post_fields_bug_264():
     from backend.services.generator_service import GeneratorService
 
     db = _capture_db()
-    created, failed = GeneratorService()._create_post_records(
+    created, failed, _placeholders = GeneratorService()._create_post_records(
         db=db,
         project_id="proj-1",
         posts_data=[
@@ -213,7 +213,7 @@ def test_legacy_post_record_failure_is_counted_not_hidden_bug_264():
     from backend.services.generator_service import GeneratorService
 
     db = _capture_db()
-    created, failed = GeneratorService()._create_post_records(
+    created, failed, _placeholders = GeneratorService()._create_post_records(
         db=db,
         project_id="proj-1",
         posts_data=[{"content": "ok"}, "not-a-dict"],
@@ -374,3 +374,18 @@ def test_legacy_mode_reports_placeholder_count_to_the_router_codex_8955f72():
     # legacy run was labelled "succeeded" (Codex review of 8955f72).
     result, _ = _legacy_mode_service_call([{"content": "A real post."}, {"content": _ERR}])
     assert result["placeholder_count"] == 1
+
+
+def test_placeholder_count_never_exceeds_saved_posts_codex_a66dfb1():
+    # A placeholder that fails to save must not be counted (Codex review of a66dfb1).
+    from backend.services.generator_service import GeneratorService
+
+    db = _capture_db()
+    db.add.side_effect = [None, RuntimeError("insert failed")]
+    created, failed, placeholders = GeneratorService()._create_post_records(
+        db=db,
+        project_id="proj-1",
+        posts_data=[{"content": _ERR}, {"content": _ERR}],
+        run_id="run-1",
+    )
+    assert (created, failed, placeholders) == (1, 1, 1)
