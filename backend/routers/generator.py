@@ -922,6 +922,15 @@ async def regenerate(
                 message=f"Status: {result.get('status', 'completed')}",
             ),
         ]
+        if result.get("posts_failed"):
+            # BUGS #281: failed posts kept their original content
+            logs.append(
+                LogEntry(
+                    timestamp=timestamp,
+                    message=f"{result['posts_failed']} post(s) failed to regenerate; "
+                    f"their original content was kept",
+                )
+            )
 
         # Sync per-run token usage from cost_tracker.db (same approach as generation).
         # get_project_cost returns all-time project totals, not per-run, so we use

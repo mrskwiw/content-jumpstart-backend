@@ -367,11 +367,21 @@ class GeneratorService:
 
             # Update original posts with new content
             posts_updated = 0
+            posts_failed = 0
             new_posts_iter = iter(new_posts)
 
             for original_post in original_posts:
                 try:
                     new_post = next(new_posts_iter, None)
+                    if new_post is None or new_post.content.startswith(PLACEHOLDER_PREFIX):
+                        # BUGS #281: a failed regeneration must never overwrite the
+                        # original with provider error text (and mark it approved).
+                        posts_failed += 1
+                        logger.warning(
+                            f"Regeneration failed for post {original_post.id}; "
+                            f"keeping the original content"
+                        )
+                        continue
                     if new_post:
                         # Update the post record in-place; run_id intentionally
                         # preserved so the export query finds all posts via the
@@ -388,11 +398,24 @@ class GeneratorService:
                     logger.error(f"Failed to update post {original_post.id}: {str(e)}")
                     continue
 
+            if posts_updated == 0:
+                # Nothing usable came back: fail so the router marks the run failed
+                # and refunds it, instead of a "completed" run that changed nothing.
+                db.rollback()
+                raise Exception(
+                    f"Regeneration failed: every post failed ({posts_failed} of "
+                    f"{len(original_posts)})"
+                )
+
             db.commit()
-            logger.info(f"Successfully regenerated {posts_updated} posts")
+            logger.info(
+                f"Successfully regenerated {posts_updated} posts"
+                + (f" ({posts_failed} failed, originals kept)" if posts_failed else "")
+            )
 
             return {
                 "posts_regenerated": posts_updated,
+                "posts_failed": posts_failed,
                 "status": "completed",
                 "message": f"Successfully regenerated {posts_updated} posts",
                 "platform_warning": regen_platform_warning,  # Bug #110
@@ -401,11 +424,9 @@ class GeneratorService:
         except Exception as e:
             logger.error(f"Regeneration failed: {str(e)}", exc_info=True)
             db.rollback()
-            return {
-                "posts_regenerated": 0,
-                "status": "failed",
-                "message": f"Regeneration failed: {str(e)}",
-            }
+            # Re-raise: returning a "failed" dict made the router mark the run
+            # succeeded and skip the refund (BUGS #281).
+            raise
 
     async def _generate_with_template_quantities(
         self,
