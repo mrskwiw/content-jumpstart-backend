@@ -1611,3 +1611,176 @@ class TestCodexReviewEf62b85:
         db_session.expire_all()
         assert db_session.get(User, test_user_a.id).credit_balance == before
         assert db_session.query(Run).filter(Run.project_id == project_with_brief.id).count() == 0
+
+
+class TestCodexReview35923d3:
+    """Fixes from the Codex review of 35923d3 (claim atomicity, settlement, cleanup)."""
+
+    def test_a_second_claim_is_refused_once_the_first_committed(
+        self, project_with_brief, db_session
+    ):
+        """The claim and its run commit together, so the next claimer sees the run."""
+        from backend.routers.generator import _start_generation_run
+
+        first = _start_generation_run(db_session, project_with_brief.id, True)
+        assert first is not None
+        assert first[1] == "draft"
+        assert _start_generation_run(db_session, project_with_brief.id, True) is None
+        runs = db_session.query(Run).filter(Run.project_id == project_with_brief.id).all()
+        assert [r.id for r in runs] == [first[0].id]
+
+    def test_takeover_marks_the_stuck_run_superseded(self, project_with_brief, db_session):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers.generator import _run_owns_project_status, _start_generation_run
+
+        project_with_brief.status = "generating"
+        db_session.add(
+            Run(
+                id="run-hung",
+                project_id=project_with_brief.id,
+                status="running",
+                started_at=datetime.now(timezone.utc) - timedelta(hours=3),
+            )
+        )
+        db_session.commit()
+        assert _start_generation_run(db_session, project_with_brief.id, True) is not None
+        db_session.expire_all()
+        assert db_session.get(Run, "run-hung").status == "failed"
+        assert not _run_owns_project_status(db_session, "run-hung")
+
+    def test_a_superseded_worker_leaves_the_project_status_alone(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        project_with_brief.status = "generating"  # owned by the newer generation
+        run = Run(
+            id="run-superseded",
+            project_id=project_with_brief.id,
+            status="failed",
+            error_message="Superseded: no result after 60 minutes; a new generation started",
+        )
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 2, "placeholder_count": 0, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+        )
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "generating"
+
+    def test_error_after_posts_were_committed_refunds_only_the_missing_ones(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        import asyncio
+
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "generating"
+        run = Run(id="run-commit-then-fail", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+
+        async def commits_then_raises(**_):
+            db_session.add_all(
+                [
+                    Post(
+                        id=f"post-saved-{i}",
+                        project_id=project_with_brief.id,
+                        run_id=run.id,
+                        content=f"Saved {i}",
+                        template_id=1,
+                        target_platform="linkedin",
+                        status="approved",
+                    )
+                    for i in range(2)
+                ]
+            )
+            db_session.commit()
+            raise RuntimeError("verification read failed")
+
+        monkeypatch.setattr(gen_router, "SessionLocal", lambda: _KeepOpen(db_session))
+        monkeypatch.setattr(gen_router.generator_service, "generate_all_posts", commits_then_raises)
+        before = test_user_a.credit_balance
+        asyncio.run(
+            gen_router.run_generation_background(
+                run_id=run.id,
+                project_id=project_with_brief.id,
+                client_id=client_for_user_a.id,
+                user_id=test_user_a.id,
+                num_posts=3,
+                target_platform="linkedin",
+            )
+        )
+        db_session.expire_all()
+        refunded = db_session.get(User, test_user_a.id).credit_balance - before
+        assert refunded == 1 * CONTENT_COSTS["social_post"]  # 3 charged, 2 delivered
+        assert db_session.get(Project, project_with_brief.id).status == "qa"
+
+    def test_a_suspended_account_releases_the_claim(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        client_for_user_a,
+        db_session,
+        monkeypatch,
+    ):
+        from backend.routers import generator as gen_router
+        from backend.services.account_state import AccountSuspendedError
+
+        def suspended(**_k):
+            raise AccountSuspendedError("past_due")
+
+        monkeypatch.setattr(gen_router.credit_service, "deduct_credits", suspended)
+        project_with_brief.status = "qa"
+        db_session.commit()
+        response = client.post(
+            "/api/generator/generate-all",
+            headers=auth_headers_user_a,
+            json={
+                "project_id": project_with_brief.id,
+                "client_id": client_for_user_a.id,
+                "num_posts": 2,
+            },
+        )
+        assert response.status_code == 402
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "qa"
+        assert db_session.query(Run).filter(Run.project_id == project_with_brief.id).count() == 0
+
+    def test_an_unknown_refund_outcome_is_not_reported_as_owed(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        def refund_fails(**_k):
+            raise RuntimeError("db outage")
+
+        monkeypatch.setattr(gen_router.credit_service, "refund_credits", refund_fails)
+        monkeypatch.setattr(gen_router, "_partial_refund_recorded", lambda *_a: None)
+        project_with_brief.status = "generating"
+        run = Run(id="run-refund-unknown", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 2, "placeholder_count": 1, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+            target_platform="linkedin",
+        )
+        db_session.expire_all()
+        messages = [entry["message"] for entry in db_session.get(Run, run.id).logs]
+        assert any("REFUND UNCERTAIN" in m for m in messages)
+        assert not any("REFUND FAILED" in m for m in messages)

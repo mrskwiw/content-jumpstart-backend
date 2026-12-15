@@ -4,6 +4,7 @@ Generator API endpoints.
 Handles content generation, regeneration, and export operations.
 """
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, cast
 
@@ -72,9 +73,11 @@ def _restorable_status(prior_status: Optional[str]) -> str:
 
 
 # A pending/running run younger than this blocks a new generation of the same
-# project. Older ones are treated as stale (a crashed worker), so a project can't
-# be locked forever. Generation takes minutes; 30 is a wide margin.
-GENERATION_LOCK_MINUTES = 30
+# project. Older ones are treated as stuck (a crashed or hung worker): the next
+# generation marks them superseded and takes over, so a project can't be locked
+# forever. A normal 30-post run takes about a minute.
+GENERATION_LOCK_MINUTES = 60
+SUPERSEDED_MESSAGE = "Superseded: no result after {minutes} minutes; a new generation started"
 
 
 def _set_project_status(
@@ -110,28 +113,101 @@ def _set_project_status(
         return False
 
 
-def _claim_project_for_generation(db: Session, project_id: str, prior_status: str) -> bool:
-    """Atomically move a project to ``generating``; False if a generation already owns it.
+def _start_generation_run(
+    db: Session, project_id: str, is_batch: bool
+) -> Optional[tuple[Run, str]]:
+    """Claim the project (-> ``generating``) and create its pending run, atomically.
 
-    One generation per project at a time: with overlapping runs, a failure could
-    pull a finished project out of review, strand it at ``generating``, or lose
-    its original status (Codex review of 011fdf0). A recent pending/running run
-    blocks the claim; the UPDATE is conditional on the status read before it, so
-    two simultaneous requests can't both win.
+    One generation per project at a time (BUGS #273; Codex reviews of 011fdf0 and
+    35923d3). The project row is locked (``SELECT ... FOR UPDATE``) for the whole
+    check-claim-insert transaction, so a concurrent request waits, then sees this
+    request's run and is refused. A pending/running run younger than
+    ``GENERATION_LOCK_MINUTES`` blocks the claim; older ones are marked superseded
+    in the same transaction, and their worker then leaves the project status
+    alone (``_run_owns_project_status``).
+
+    Returns:
+        ``(run, prior_status)``, or None when another generation owns the project.
     """
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=GENERATION_LOCK_MINUTES)
-    active = (
-        db.query(Run.id)
-        .filter(
-            Run.project_id == project_id,
-            Run.status.in_(["pending", "running"]),
-            Run.started_at >= cutoff,
+    try:
+        locked = (
+            db.query(Project)
+            .filter(Project.id == project_id)
+            .populate_existing()
+            .with_for_update()
+            .first()
         )
-        .first()
-    )
-    if active:
-        return False
-    return _set_project_status(db, project_id, PROJECT_STATUS_GENERATING, only_if=prior_status)
+        if locked is None:
+            db.rollback()
+            return None
+        prior_status = cast(str, locked.status)
+        unfinished = db.query(Run).filter(
+            Run.project_id == project_id, Run.status.in_(["pending", "running"])
+        )
+        if unfinished.filter(Run.started_at >= cutoff).first():
+            db.rollback()
+            return None
+        unfinished.filter(Run.started_at < cutoff).update(
+            {
+                Run.status: "failed",
+                Run.error_message: SUPERSEDED_MESSAGE.format(minutes=GENERATION_LOCK_MINUTES),
+            },
+            synchronize_session=False,
+        )
+        db.query(Project).filter(Project.id == project_id).update(
+            {Project.status: PROJECT_STATUS_GENERATING, Project.updated_at: func.now()},
+            synchronize_session=False,
+        )
+        run = Run(
+            id=f"run-{uuid.uuid4().hex[:12]}",
+            project_id=project_id,
+            is_batch=is_batch,
+            status="pending",
+        )
+        db.add(run)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    invalidate_related_caches("project", "projects", "client")
+    db.refresh(run)
+    return run, prior_status
+
+
+def _run_owns_project_status(db: Session, run_id: str) -> bool:
+    """False once a newer generation superseded this run (it may still finish)."""
+    try:
+        error = db.query(Run.error_message).filter(Run.id == run_id).scalar()
+    except Exception as err:
+        logger.error(f"Could not read run {run_id} ownership: {err}")
+        db.rollback()
+        return True
+    return not (error or "").startswith("Superseded:")
+
+
+def _count_saved_posts(db: Session, run_id: str) -> Optional[int]:
+    """Usable posts this run committed, read fresh (None if the read fails).
+
+    The service commits posts and then runs more queries that can raise; a
+    failure after the commit must not be refunded as if nothing was delivered
+    (Codex review of 35923d3).
+    """
+    try:
+        db.rollback()
+        return (
+            db.query(func.count(Post.id))
+            .filter(
+                Post.run_id == run_id,
+                Post.is_deleted.is_(False),
+                Post.is_placeholder.isnot(True),
+            )
+            .scalar()
+        )
+    except Exception as err:
+        logger.error(f"Could not count saved posts for run {run_id}: {err}")
+        db.rollback()
+        return None
 
 
 def _restore_after_failed_run(db: Session, project_id: str, prior_status: Optional[str]) -> None:
@@ -187,13 +263,16 @@ def _refund_undelivered_posts(
         # refund_credits commits before it re-reads the row, so an error can come
         # after the credit landed. Check the ledger before calling it owed, or the
         # run log would ask an operator to credit the user twice.
-        if _partial_refund_recorded(db, run_id):
+        recorded = _partial_refund_recorded(db, run_id)
+        if recorded is True:
             return amount, 0
+        if recorded is None:
+            return 0, -amount  # outcome unknown: reconcile, don't credit blindly
         return 0, amount
 
 
-def _partial_refund_recorded(db: Session, run_id: str) -> bool:
-    """Whether a partial refund for this run is already in the credit ledger."""
+def _partial_refund_recorded(db: Session, run_id: str) -> Optional[bool]:
+    """Whether a partial refund for this run is in the credit ledger (None: unknown)."""
     try:
         return (
             db.query(CreditTransaction.id)
@@ -207,7 +286,7 @@ def _partial_refund_recorded(db: Session, run_id: str) -> bool:
     except Exception as err:
         logger.error(f"Could not check the ledger for run {run_id}: {err}")
         db.rollback()
-        return False
+        return None
 
 
 def _settle_failed_run(
@@ -256,9 +335,17 @@ def _settle_failed_run(
 
 
 def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
-    """The run-log line for a partial refund, or None when nothing was owed."""
+    """The run-log line for a partial refund, or None when nothing was owed.
+
+    ``owed_but_failed`` < 0 means the refund's outcome is unknown.
+    """
     if refunded:
         return f"Refunded {refunded} credits for posts that failed"
+    if owed_but_failed < 0:
+        return (
+            f"⚠️ REFUND UNCERTAIN: a refund of {-owed_but_failed} credits may not have "
+            f"been recorded; check the ledger for this run before crediting the user"
+        )
     if owed_but_failed:
         return (
             f"⚠️ REFUND FAILED: {owed_but_failed} credits are owed for posts that "
@@ -397,6 +484,7 @@ async def run_generation_background(
         skipped_tasks = result.get("skipped_tasks", 0)
         succeeded_count = posts_created - placeholder_count
         delivered_posts = succeeded_count  # saved: a later error settles against these
+        owns_status = _run_owns_project_status(db, run_id)
         expected_count = sum(template_quantities.values()) if template_quantities else num_posts
 
         timestamp = datetime.now().isoformat()
@@ -513,9 +601,10 @@ async def run_generation_background(
             crud.update_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
 
         # BUGS #273: the posts are ready for content review.
-        _set_project_status(
-            db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
-        )
+        if owns_status:
+            _set_project_status(
+                db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
+            )
 
         # Partial-failure refund: credits were charged for ``num_posts``; refund the
         # ones that failed (placeholders) or were never saved. Last step in the try,
@@ -544,6 +633,13 @@ async def run_generation_background(
     except Exception as e:
         logger.error(f"Background generation failed for run {run_id}: {str(e)}", exc_info=True)
 
+        owns_status = _run_owns_project_status(db, run_id)
+        if delivered_posts is None:
+            # The service may have committed posts before raising.
+            saved = _count_saved_posts(db, run_id)
+            if saved:
+                delivered_posts = saved
+
         # CREDIT REFUND. Must mirror the charge in /generate exactly (same
         # target_platform); settles only undelivered posts if posts were saved.
         _settle_failed_run(
@@ -559,7 +655,9 @@ async def run_generation_background(
 
         # Update run status to failed
         crud.update_run(db, run_id, status="failed", error_message=str(e))
-        if delivered_posts:
+        if not owns_status:
+            pass  # a newer generation owns the project status now
+        elif delivered_posts:
             _set_project_status(
                 db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
             )
@@ -930,15 +1028,16 @@ async def generate_all(
     Prevents HTTP timeouts by running generation asynchronously.
     """
     # TR-021: Manual authorization check (project_id comes from request body)
-    project = crud.get_project(db, input.project_id)
+    # Read directly, not via the cached crud.get_project + db.merge: merging a stale
+    # cached snapshot (with its eagerly loaded posts and delete-orphan cascade) into
+    # a session that later commits can revert the project and delete newer posts
+    # (Codex review of 35923d3; the same hazard regenerate() already avoids).
+    project = db.query(Project).filter(Project.id == input.project_id).first()
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Project {input.project_id} not found",
         )
-
-    # Reattach detached object to session for attribute access
-    project = db.merge(project)
 
     # TR-021: Verify user owns the project
     if project.user_id != current_user.id and not current_user.is_superuser:
@@ -1021,19 +1120,19 @@ async def generate_all(
                 detail=f"Custom topic rejected: {err}",
             ) from err
 
-    # BUGS #273: claim the project (draft/qa/... -> generating) before charging.
-    prior_status = cast(str, project.status)
-    if not _claim_project_for_generation(db, input.project_id, prior_status):
+    # BUGS #273: claim the project (-> generating) and create its pending run in one
+    # transaction, before charging.
+    started = _start_generation_run(db, input.project_id, input.is_batch)
+    if started is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A generation is already running for this project. "
             "Wait for it to finish, then try again.",
         )
+    db_run, prior_status = started
+    run_id = cast(str, db_run.id)
 
-    # Create Run record with status="pending"
-    db_run = crud.create_run(db, project_id=input.project_id, is_batch=input.is_batch)
-
-    logger.info(f"Created run {db_run.id} for project {input.project_id}")
+    logger.info(f"Created run {run_id} for project {input.project_id}")
 
     # BUG FIX #54: Calculate num_posts from template_quantities if provided, else use defaults
     if input.template_quantities and not input.num_posts:
@@ -1042,10 +1141,12 @@ async def generate_all(
             f"Calculated num_posts={num_posts} from template_quantities: {input.template_quantities}"
         )
     else:
-        num_posts = input.num_posts or project.num_posts or 30
+        num_posts = input.num_posts or cast(Optional[int], project.num_posts) or 30
 
     # Determine target_platform: input > project setting > default 'blog'
-    target_platform = input.target_platform or project.target_platform or "blog"
+    target_platform = (
+        input.target_platform or cast(Optional[str], project.target_platform) or "blog"
+    )
 
     # CREDIT DEDUCTION: Calculate and deduct credits before generation
     credit_cost = _generation_credit_cost(num_posts, target_platform)
@@ -1055,16 +1156,20 @@ async def generate_all(
             user_id=cast(str, current_user.id),
             amount=credit_cost,
             description=f"Post generation: {num_posts} posts",
-            reference_id=db_run.id,
+            reference_id=run_id,
             reference_type="run",
         )
         logger.info(
             f"Deducted {credit_cost} credits from user {current_user.id} for {num_posts} posts"
         )
-    except InsufficientCreditsError:
-        # Delete the run record since we're not proceeding
-        crud.delete_run(db, db_run.id)
+    except Exception as charge_err:
+        # Not proceeding (no credits, suspended account, ...): delete the run and
+        # release the claim, or the project stays generating and blocks retries.
+        db.rollback()
+        crud.delete_run(db, run_id)
         _restore_after_failed_run(db, input.project_id, prior_status)
+        if not isinstance(charge_err, InsufficientCreditsError):
+            raise
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts} posts. "
@@ -1075,7 +1180,7 @@ async def generate_all(
     # Queue background task (returns immediately)
     background_tasks.add_task(
         run_generation_background,
-        run_id=db_run.id,
+        run_id=run_id,
         project_id=input.project_id,
         client_id=input.client_id,
         user_id=cast(str, current_user.id),  # NEW: pass user_id for refund on failure
@@ -1087,9 +1192,9 @@ async def generate_all(
     )
 
     # Update run status to running (background task will update to succeeded/failed)
-    db_run = crud.update_run(db, db_run.id, status="running")
+    db_run = crud.update_run(db, run_id, status="running")
 
-    logger.info(f"Queued background generation task for run {db_run.id}")
+    logger.info(f"Queued background generation task for run {run_id}")
 
     return db_run
 
