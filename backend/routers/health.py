@@ -55,13 +55,17 @@ async def liveness_check() -> Dict[str, Any]:
 async def pytrends_health() -> Dict[str, Any]:
     """Whether the Google Trends integration can run on this instance.
 
-    Reports whether the ``pytrends`` library is installed; it does not call Google
+    Reports whether ``pytrends.request.TrendReq`` imports; it does not call Google
     (Trends allows ~30 requests/hour, and Settings polls this every 30 s). The
     Settings page used to show "Connected" while this route did not exist (BUGS #279).
     """
-    import importlib.util
+    try:
+        # The same import trends_service uses, so a broken install reads unavailable.
+        from pytrends.request import TrendReq  # noqa: F401
 
-    installed = importlib.util.find_spec("pytrends") is not None
+        installed = True
+    except Exception:  # noqa: BLE001 - any failure here means Trends can't run
+        installed = False
     return {
         "status": "available" if installed else "unavailable",
         "library_installed": installed,

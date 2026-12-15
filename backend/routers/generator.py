@@ -874,7 +874,7 @@ async def regenerate(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="None of the selected posts belong to this project",
         )
-    valid_post_ids = [p.id for p in selected_posts]
+    valid_post_ids = [str(p.id) for p in selected_posts]
 
     # Create Run record for regeneration
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)

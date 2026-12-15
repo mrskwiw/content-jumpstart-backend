@@ -1185,7 +1185,7 @@ export interface paths {
          * Pytrends Health
          * @description Whether the Google Trends integration can run on this instance.
          *
-         *     Reports whether the ``pytrends`` library is installed; it does not call Google
+         *     Reports whether ``pytrends.request.TrendReq`` imports; it does not call Google
          *     (Trends allows ~30 requests/hour, and Settings polls this every 30 s). The
          *     Settings page used to show "Connected" while this route did not exist (BUGS #279).
          */

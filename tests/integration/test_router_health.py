@@ -342,25 +342,27 @@ class TestHealthEndpointPerformance:
 # ---- BUGS #279: Settings showed Google Trends "Connected" while this route 404'd ----
 
 
-def test_pytrends_health_reports_whether_the_library_is_installed(client, test_user_headers):
-    import importlib.util
+def test_pytrends_health_reports_whether_the_client_imports(client, test_user_headers):
+    try:
+        from pytrends.request import TrendReq  # noqa: F401
+
+        expected = "available"
+    except Exception:  # noqa: BLE001
+        expected = "unavailable"
 
     resp = client.get("/api/health/pytrends", headers=test_user_headers)
 
     assert resp.status_code == 200, resp.text
-    installed = importlib.util.find_spec("pytrends") is not None
-    assert resp.json()["status"] == ("available" if installed else "unavailable")
+    assert resp.json()["status"] == expected
 
 
-def test_pytrends_health_says_unavailable_when_the_library_is_missing(
+def test_pytrends_health_says_unavailable_when_the_client_cannot_import(
     client, test_user_headers, monkeypatch
 ):
-    import importlib.util
+    # A present top-level package with a broken pytrends.request must not read "available".
+    import sys
 
-    real = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util, "find_spec", lambda name, *a: None if name == "pytrends" else real(name, *a)
-    )
+    monkeypatch.setitem(sys.modules, "pytrends.request", None)
 
     resp = client.get("/api/health/pytrends", headers=test_user_headers)
 
