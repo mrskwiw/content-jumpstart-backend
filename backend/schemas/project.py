@@ -24,6 +24,18 @@ from backend.utils.input_validators import (
 from src.config.pricing import KNOWN_TOOL_IDS, PricingConfig, calculate_tools_cost
 
 
+# Hidden research-library projects use this prefix and are excluded from the projects
+# list (BUGS #282). A user project with it would vanish from the list and could be
+# reused as a client's research library, so the namespace is reserved.
+RESERVED_PROJECT_NAME_PREFIX = "_research_library_"
+
+
+def _reject_reserved_name(name: str) -> str:
+    if name.strip().lower().startswith(RESERVED_PROJECT_NAME_PREFIX):
+        raise ValueError(f"Project names may not start with '{RESERVED_PROJECT_NAME_PREFIX}'")
+    return name
+
+
 class ProjectBase(BaseModel):
     """Base project schema"""
 
@@ -105,7 +117,9 @@ class ProjectBase(BaseModel):
     @classmethod
     def validate_name(cls, v: str) -> str:
         """Validate project name (prevent XSS, SQL injection)"""
-        return validate_string_field(v, field_name="name", min_length=3, max_length=200)
+        return _reject_reserved_name(
+            validate_string_field(v, field_name="name", min_length=3, max_length=200)
+        )
 
     @field_validator("client_id")
     @classmethod
@@ -320,7 +334,9 @@ class ProjectUpdate(BaseModel):
         """Validate project name if provided"""
         if v is None:
             return v
-        return validate_string_field(v, field_name="name", min_length=3, max_length=200)
+        return _reject_reserved_name(
+            validate_string_field(v, field_name="name", min_length=3, max_length=200)
+        )
 
     @field_validator("num_posts")
     @classmethod

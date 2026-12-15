@@ -123,3 +123,23 @@ def test_projects_list_hides_internal_research_library_projects_bug_282(
     names = [p["name"] for p in resp.json()["items"]]
     assert names, "the real project must still be listed"
     assert not any(n.startswith("_research_library_") for n in names)
+
+
+@pytest.mark.parametrize("op", ["create", "update"])
+def test_reserved_research_library_name_is_rejected_codex_9451781(
+    client, test_user_headers, db_session, test_user, test_client, op
+):
+    reserved = f"_research_library_{test_client.id}"
+    if op == "create":
+        resp = client.post(
+            "/api/projects/",
+            json={"name": reserved, "clientId": test_client.id},
+            headers=test_user_headers,
+        )
+    else:
+        project = _project_with_posts(db_session, test_user.id, test_client.id, 0)
+        resp = client.put(
+            f"/api/projects/{project.id}", json={"name": reserved}, headers=test_user_headers
+        )
+
+    assert resp.status_code == 422, resp.text
