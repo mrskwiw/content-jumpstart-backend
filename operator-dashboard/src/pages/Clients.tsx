@@ -1,3 +1,4 @@
+import { lastProjectActivity } from '@/utils/clientActivity';
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -120,7 +121,8 @@ export default function Clients() {
                         totalProjects: clientProjects.length,
         activeProjects,
         completedProjects,
-        totalRevenue
+        totalRevenue,
+        lastActivity: lastProjectActivity(clientProjects),
       };
     });
   }, [clients, projects]);
