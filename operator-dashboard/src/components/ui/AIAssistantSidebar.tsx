@@ -64,15 +64,32 @@ export default function AIAssistantSidebar() {
     }
   }, [getCurrentPage]);
 
-  // BUGS #285: the drawer overlays the page; Escape closes it from anywhere.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+
+  /**
+   * Close the drawer. If focus is inside it, hand focus back to the toggle first:
+   * the drawer is aria-hidden at once but stays visible during its slide-out, so a
+   * focused message box could otherwise still take an Enter (Codex review of e931203).
+   */
+  const closeDrawer = useCallback(() => {
+    if (drawerRef.current?.contains(document.activeElement)) {
+      toggleRef.current?.focus();
+    }
+    setIsOpen(false);
+  }, []);
+
+  // BUGS #285: the drawer overlays the page; Escape closes it from anywhere,
+  // except while an input method is composing (its Escape cancels the composition).
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsOpen(false);
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      closeDrawer();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isOpen]);
+  }, [isOpen, closeDrawer]);
 
   useEffect(() => {
     if (isOpen && suggestions.length === 0) {
@@ -217,7 +234,8 @@ export default function AIAssistantSidebar() {
     <>
       {/* Floating toggle button */}
       <button
-        onClick={() => setIsOpen(!isOpen)}
+        ref={toggleRef}
+        onClick={() => (isOpen ? closeDrawer() : setIsOpen(true))}
         className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-purple-500 to-purple-700 text-white shadow-lg transition-transform hover:scale-110 hover:shadow-xl"
         aria-label="Toggle AI Assistant"
         aria-expanded={isOpen}
@@ -230,6 +248,7 @@ export default function AIAssistantSidebar() {
       {/* BUGS #285: while closed the drawer is `invisible`, so its controls leave the
           tab order and the accessibility tree; visibility flips after the slide-out. */}
       <div
+        ref={drawerRef}
         id="ai-assistant-drawer"
         role="dialog"
         aria-label="AI Assistant"
@@ -262,7 +281,7 @@ export default function AIAssistantSidebar() {
                   <Plus className="h-4 w-4" />
                 </button>
                 <button
-                  onClick={() => setIsOpen(false)}
+                  onClick={closeDrawer}
                   className="rounded p-1 hover:bg-white/20"
                   title="Close (Esc)"
                   aria-label="Close AI Assistant"
@@ -426,7 +445,7 @@ export default function AIAssistantSidebar() {
       {isOpen && (
         <div
           className="fixed inset-0 z-20 bg-black/20 backdrop-blur-sm"
-          onClick={() => setIsOpen(false)}
+          onClick={closeDrawer}
         />
       )}
     </>

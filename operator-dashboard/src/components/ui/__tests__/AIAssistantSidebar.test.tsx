@@ -73,4 +73,24 @@ describe('AIAssistantSidebar accessibility', () => {
     fireEvent.click(screen.getByRole('button', { name: /close ai assistant/i }));
     expect(document.getElementById('ai-assistant-drawer')).toHaveAttribute('aria-hidden', 'true');
   });
+
+  it('returns focus to the toggle when Escape closes it from the message box', () => {
+    renderSidebar();
+    openDrawer();
+    const box = screen.getByRole('textbox', { name: /message the ai assistant/i });
+    box.focus();
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: /toggle ai assistant/i })
+    );
+  });
+
+  it('ignores Escape while an input method is composing', () => {
+    renderSidebar();
+    openDrawer();
+    fireEvent.keyDown(document, { key: 'Escape', isComposing: true });
+    expect(screen.getByRole('dialog', { name: /ai assistant/i })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: /ai assistant/i })).toBeNull();
+  });
 });

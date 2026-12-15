@@ -113,3 +113,16 @@ def test_a_generator_exception_propagates_so_the_router_refunds():
     assert "provider down" in str(outcome)
     db.rollback.assert_called()
     db.commit.assert_not_called()
+
+
+def test_a_regenerated_placeholder_is_no_longer_a_placeholder():
+    """Codex review of ef62b85: the post was billed but still dropped from export."""
+    placeholder = _original("post-p")
+    placeholder.is_placeholder = True
+    placeholder.status = "flagged"
+    placeholder.flags = ["placeholder"]
+    _db, result = _regen([placeholder], _agent_returning(["Real content now. Reply below."]))
+
+    assert result["posts_regenerated"] == 1
+    assert placeholder.is_placeholder is False
+    assert placeholder.flags is None

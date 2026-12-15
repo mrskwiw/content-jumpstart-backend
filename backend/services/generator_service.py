@@ -398,6 +398,9 @@ class GeneratorService:
                         original_post.has_cta = new_post.has_cta
                         original_post.status = "approved"  # Reset status after regeneration
                         original_post.flags = None  # Clear any flags
+                        # A replaced placeholder is real content now; left set, export
+                        # would still drop the post the customer just paid for.
+                        original_post.is_placeholder = False  # type: ignore[assignment]
                         posts_updated += 1
                         logger.info(f"Updated post {original_post.id} with new content")
                 except Exception as e:
