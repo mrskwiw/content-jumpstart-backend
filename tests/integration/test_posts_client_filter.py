@@ -104,3 +104,22 @@ def test_projects_client_id_filter_beyond_first_page(
     items = resp.json()["items"]
     assert len(items) >= 1
     assert {p["clientId"] for p in items} == {test_client.id}
+
+
+def test_projects_list_hides_internal_research_library_projects_bug_282(
+    client, test_user_headers, db_session, test_user, test_client
+):
+    """BUGS #282: research-only reports store deliverables under a hidden
+    `_research_library_<client>` project; it leaked into the Projects list,
+    Overview activity and project counts."""
+    from backend.services import crud
+
+    crud.get_or_create_research_project(db_session, test_client.id, test_user.id)
+    _project_with_posts(db_session, test_user.id, test_client.id, 0)
+
+    resp = client.get("/api/projects/", headers=test_user_headers)
+
+    assert resp.status_code == 200, resp.text
+    names = [p["name"] for p in resp.json()["items"]]
+    assert names, "the real project must still be listed"
+    assert not any(n.startswith("_research_library_") for n in names)

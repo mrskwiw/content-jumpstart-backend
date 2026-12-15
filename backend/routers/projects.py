@@ -66,6 +66,10 @@ async def list_projects(
     # TR-021: Filter to user's projects only (authorization)
     query = filter_user_projects(db, current_user)
 
+    # Hidden research-library projects (crud.get_or_create_research_project) only hold
+    # research-report deliverables; they are not user projects (BUGS #282).
+    query = query.filter(~Project.name.startswith("_research_library_"))
+
     # PERFORMANCE: Eager load related data, but skip posts for list view (60% faster)
     # Post count comes from num_posts field, no need to load all 30 posts
     from sqlalchemy.orm import joinedload
