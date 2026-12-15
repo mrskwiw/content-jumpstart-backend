@@ -14,4 +14,10 @@ describe('cacheHitPercent (BUGS #277)', () => {
   it('is 0 with no input at all', () => {
     expect(cacheHitPercent(0, 0, 0)).toBe(0);
   });
+
+  it('treats negative or non-finite counters as 0', () => {
+    expect(cacheHitPercent(-10, 0, 20)).toBe(100);
+    expect(cacheHitPercent(NaN, Infinity, 20)).toBe(100);
+    expect(cacheHitPercent(10, 0, -5)).toBe(0);
+  });
 });

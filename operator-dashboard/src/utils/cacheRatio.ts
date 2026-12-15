@@ -16,6 +16,9 @@ export function cacheHitPercent(
   cacheCreationTokens: number,
   cacheReadTokens: number
 ): number {
-  const totalInput = inputTokens + cacheCreationTokens + cacheReadTokens;
-  return totalInput > 0 ? (cacheReadTokens / totalInput) * 100 : 0;
+  // Malformed counters (negative, NaN, Infinity) count as 0, never an impossible %.
+  const clean = (n: number) => (Number.isFinite(n) && n > 0 ? n : 0);
+  const read = clean(cacheReadTokens);
+  const totalInput = clean(inputTokens) + clean(cacheCreationTokens) + read;
+  return totalInput > 0 ? (read / totalInput) * 100 : 0;
 }
