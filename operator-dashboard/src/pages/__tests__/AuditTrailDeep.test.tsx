@@ -166,8 +166,10 @@ describe('AuditTrail Page - Comprehensive', () => {
       renderWithProviders(<AuditTrail />);
 
       await waitFor(() => {
-        // Today events should show percentage vs average
-        const percentageChange = screen.getByText(/\+.*% vs avg/i);
+        // Today vs the daily average: a signed % or, with no average yet, a plain note.
+        // (This used to match "+NaN% vs avg"; BUGS #280.)
+        const percentageChange = screen.getByText(/(-?\d+% vs avg|no daily average yet)/i);
+        expect(percentageChange.textContent).not.toMatch(/NaN/);
         expect(percentageChange).toBeInTheDocument();
       });
     });

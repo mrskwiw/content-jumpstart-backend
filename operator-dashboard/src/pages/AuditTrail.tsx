@@ -1,3 +1,4 @@
+import { vsAverageLabel } from '@/utils/vsAverage';
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
@@ -257,7 +258,7 @@ export default function AuditTrail() {
             <Calendar className="h-5 w-5 text-primary-400 dark:text-primary-500" />
           </div>
           <p className="mt-2 text-3xl font-bold text-primary-600 dark:text-primary-400">{complianceStats.todayEvents}</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">+{Math.round((complianceStats.todayEvents / complianceStats.avgEventsPerDay - 1) * 100)}% vs avg</p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{vsAverageLabel(complianceStats.todayEvents, complianceStats.avgEventsPerDay)}</p>
         </div>
 
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
