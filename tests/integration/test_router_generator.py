@@ -452,9 +452,10 @@ class TestGenerateAllEndpoint:
             )
             responses.append(response)
 
-        # Should either succeed or be rate limited (not crash)
+        # Should succeed, be rate limited, or (one generation per project at a time,
+        # BUGS #273) be refused while an earlier one is still running — never crash.
         for response in responses:
-            assert response.status_code in [200, 201, 202, 402, 429]
+            assert response.status_code in [200, 201, 202, 402, 409, 429]
 
 
 class TestRegenerateEndpoint:
@@ -1121,6 +1122,7 @@ class TestProjectStatusLifecycleBug273:
     def test_successful_run_moves_project_to_qa(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
     ):
+        project_with_brief.status = "generating"  # claimed by generate-all
         run = Run(id="run-273-ok", project_id=project_with_brief.id, status="running")
         db_session.add(run)
         db_session.commit()
@@ -1350,30 +1352,127 @@ class TestCodexReviewEf62b85:
         db_session.expire_all()
         assert db_session.get(Project, project_with_brief.id).status == "qa"
 
-    def test_failed_run_leaves_generating_while_another_run_is_active(
+    def test_a_second_generation_is_refused_while_one_is_running(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        client_for_user_a,
+        test_user_a,
+        db_session,
+    ):
+        """Codex review of 011fdf0: overlapping runs could strand or misplace the status."""
+        project_with_brief.status = "generating"
+        db_session.add(Run(id="run-in-flight", project_id=project_with_brief.id, status="running"))
+        db_session.commit()
+        before = test_user_a.credit_balance
+        response = client.post(
+            "/api/generator/generate-all",
+            headers=auth_headers_user_a,
+            json={
+                "project_id": project_with_brief.id,
+                "client_id": client_for_user_a.id,
+                "num_posts": 2,
+            },
+        )
+        assert response.status_code == 409
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance == before
+
+    def test_a_stale_running_run_does_not_lock_the_project(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        client_for_user_a,
+        db_session,
+        monkeypatch,
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        async def no_op_background(**_kwargs):
+            return None
+
+        monkeypatch.setattr(gen_router, "run_generation_background", no_op_background)
+        project_with_brief.status = "generating"  # left behind by a crashed worker
+        db_session.add(
+            Run(
+                id="run-crashed",
+                project_id=project_with_brief.id,
+                status="running",
+                started_at=datetime.now(timezone.utc) - timedelta(hours=2),
+            )
+        )
+        db_session.commit()
+        response = client.post(
+            "/api/generator/generate-all",
+            headers=auth_headers_user_a,
+            json={
+                "project_id": project_with_brief.id,
+                "client_id": client_for_user_a.id,
+                "num_posts": 2,
+            },
+        )
+        assert response.status_code in [200, 201, 202]
+
+    def test_insufficient_credits_restores_the_status(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        client_for_user_a,
+        test_user_a,
+        db_session,
+    ):
+        project_with_brief.status = "qa"
+        test_user_a.credit_balance = 0
+        db_session.commit()
+        response = client.post(
+            "/api/generator/generate-all",
+            headers=auth_headers_user_a,
+            json={
+                "project_id": project_with_brief.id,
+                "client_id": client_for_user_a.id,
+                "num_posts": 2,
+            },
+        )
+        assert response.status_code == 402
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "qa"
+
+    def test_a_refund_that_landed_before_an_error_is_not_reported_owed(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
     ):
+        from backend.routers import generator as gen_router
+
+        real_refund = gen_router.credit_service.refund_credits
+
+        def commits_then_fails(**kwargs):
+            real_refund(**kwargs)
+            raise RuntimeError("refresh failed after commit")
+
+        monkeypatch.setattr(gen_router.credit_service, "refund_credits", commits_then_fails)
         project_with_brief.status = "generating"
-        db_session.add_all(
-            [
-                Run(id="run-still-going", project_id=project_with_brief.id, status="running"),
-                Run(id="run-fails", project_id=project_with_brief.id, status="running"),
-            ]
-        )
+        run = Run(id="run-refund-landed", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
         db_session.commit()
         _run_background(
             db_session,
             monkeypatch,
-            error=RuntimeError("provider down"),
-            run_id="run-fails",
+            result={"posts_created": 2, "placeholder_count": 1, "output_dir": "x"},
+            run_id=run.id,
             project_id=project_with_brief.id,
             client_id=client_for_user_a.id,
             user_id=test_user_a.id,
             num_posts=2,
-            prior_status="draft",
+            target_platform="linkedin",
         )
         db_session.expire_all()
-        assert db_session.get(Project, project_with_brief.id).status == "generating"
+        messages = [entry["message"] for entry in db_session.get(Run, run.id).logs]
+        assert not any("REFUND FAILED" in m for m in messages)
+        assert any(m.startswith("Refunded") for m in messages)
 
     def test_generation_failure_after_a_partial_refund_never_overrefunds(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
@@ -1402,7 +1501,8 @@ class TestCodexReviewEf62b85:
         )
         db_session.expire_all()
         refunded = db_session.get(User, test_user_a.id).credit_balance - before
-        assert refunded == 4 * CONTENT_COSTS["social_post"]  # the charge, not more
+        # 3 of 4 posts were saved before the late error: only the failed one is refunded.
+        assert refunded == 1 * CONTENT_COSTS["social_post"]
 
     def test_regeneration_failure_after_a_partial_refund_never_overrefunds(
         self,
@@ -1413,6 +1513,7 @@ class TestCodexReviewEf62b85:
         db_session,
         monkeypatch,
     ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
         from backend.routers import generator as gen_router
 
         db_session.add_all(
@@ -1447,7 +1548,9 @@ class TestCodexReviewEf62b85:
         )
         assert response.status_code == 500
         db_session.expire_all()
-        assert db_session.get(User, test_user_a.id).credit_balance == before  # net zero
+        # One replacement was committed before the late error: it stays billed.
+        charged = before - db_session.get(User, test_user_a.id).credit_balance
+        assert charged == 1 * CONTENT_COSTS["social_post"]
 
     def test_a_failed_partial_refund_is_written_to_the_run_log(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch

@@ -4,7 +4,7 @@ Generator API endpoints.
 Handles content generation, regeneration, and export operations.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -16,6 +16,7 @@ from backend.database import get_db, SessionLocal
 from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.models.project import Project
+from backend.models.credit import CreditTransaction
 from backend.models.post import Post
 from backend.models.run import Run
 from backend.models.research_result import ResearchResult
@@ -70,57 +71,78 @@ def _restorable_status(prior_status: Optional[str]) -> str:
     return prior_status
 
 
-def _set_project_status(db: Session, project_id: str, new_status: str) -> None:
+# A pending/running run younger than this blocks a new generation of the same
+# project. Older ones are treated as stale (a crashed worker), so a project can't
+# be locked forever. Generation takes minutes; 30 is a wide margin.
+GENERATION_LOCK_MINUTES = 30
+
+
+def _set_project_status(
+    db: Session, project_id: str, new_status: str, *, only_if: Optional[str] = None
+) -> bool:
     """Write a project's status (and ``updated_at``) without failing the caller.
 
     Updates the row in the caller's session, not through ``crud.update_project``:
     that mutates the object from the cross-session project cache, which can fail
     on refresh from a different session and silently drop the write (Codex review
-    of ef62b85). A status write is bookkeeping, so errors are logged, not raised:
-    it must never fail a finished run or block a refund.
+    of ef62b85). With ``only_if`` the write is a single conditional UPDATE, so a
+    status someone changed in the meantime is never overwritten (Codex review of
+    011fdf0). Errors are logged, not raised: a status write must never fail a
+    finished run or block a refund.
+
+    Returns:
+        True when a row was updated.
     """
     try:
-        db.query(Project).filter(Project.id == project_id).update(
+        query = db.query(Project).filter(Project.id == project_id)
+        if only_if is not None:
+            query = query.filter(Project.status == only_if)
+        updated = query.update(
             {Project.status: new_status, Project.updated_at: func.now()},
             synchronize_session=False,
         )
         db.commit()
         invalidate_related_caches("project", "projects", "client")
+        return bool(updated)
     except Exception as err:
         logger.error(f"Failed to set project {project_id} status to {new_status}: {err}")
         db.rollback()
+        return False
 
 
-def _restore_after_failed_run(
-    db: Session, project_id: str, run_id: str, prior_status: Optional[str]
-) -> None:
-    """Undo ``generating`` after a failed run, unless something else owns the status.
+def _claim_project_for_generation(db: Session, project_id: str, prior_status: str) -> bool:
+    """Atomically move a project to ``generating``; False if a generation already owns it.
 
-    Leaves the status alone when it is no longer ``generating`` (another run
-    finished and moved it to ``qa``, or a user changed it), or when another run
-    of the project is still pending or running. Without this, an overlapping
-    failed run could pull a finished project back out of the review queue.
+    One generation per project at a time: with overlapping runs, a failure could
+    pull a finished project out of review, strand it at ``generating``, or lose
+    its original status (Codex review of 011fdf0). A recent pending/running run
+    blocks the claim; the UPDATE is conditional on the status read before it, so
+    two simultaneous requests can't both win.
     """
-    try:
-        current = db.query(Project.status).filter(Project.id == project_id).scalar()
-        if current != PROJECT_STATUS_GENERATING:
-            return
-        other_active = (
-            db.query(Run.id)
-            .filter(
-                Run.project_id == project_id,
-                Run.id != run_id,
-                Run.status.in_(["pending", "running"]),
-            )
-            .first()
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=GENERATION_LOCK_MINUTES)
+    active = (
+        db.query(Run.id)
+        .filter(
+            Run.project_id == project_id,
+            Run.status.in_(["pending", "running"]),
+            Run.started_at >= cutoff,
         )
-        if other_active:
-            return
-    except Exception as err:
-        logger.error(f"Failed to check project {project_id} status after run {run_id}: {err}")
-        db.rollback()
-        return
-    _set_project_status(db, project_id, _restorable_status(prior_status))
+        .first()
+    )
+    if active:
+        return False
+    return _set_project_status(db, project_id, PROJECT_STATUS_GENERATING, only_if=prior_status)
+
+
+def _restore_after_failed_run(db: Session, project_id: str, prior_status: Optional[str]) -> None:
+    """Undo ``generating`` after a failed run, unless the status changed since.
+
+    The write is conditional on the project still being ``generating``, so a
+    status a user set mid-run is kept.
+    """
+    _set_project_status(
+        db, project_id, _restorable_status(prior_status), only_if=PROJECT_STATUS_GENERATING
+    )
 
 
 def _refund_undelivered_posts(
@@ -162,7 +184,75 @@ def _refund_undelivered_posts(
     except Exception as refund_err:
         logger.error(f"Failed partial refund of {amount} credits for run {run_id}: {refund_err}")
         db.rollback()
+        # refund_credits commits before it re-reads the row, so an error can come
+        # after the credit landed. Check the ledger before calling it owed, or the
+        # run log would ask an operator to credit the user twice.
+        if _partial_refund_recorded(db, run_id):
+            return amount, 0
         return 0, amount
+
+
+def _partial_refund_recorded(db: Session, run_id: str) -> bool:
+    """Whether a partial refund for this run is already in the credit ledger."""
+    try:
+        return (
+            db.query(CreditTransaction.id)
+            .filter(
+                CreditTransaction.reference_id == run_id,
+                CreditTransaction.reference_type == "run_partial_refund",
+            )
+            .first()
+            is not None
+        )
+    except Exception as err:
+        logger.error(f"Could not check the ledger for run {run_id}: {err}")
+        db.rollback()
+        return False
+
+
+def _settle_failed_run(
+    db: Session,
+    *,
+    user_id: str,
+    run_id: str,
+    charged_posts: int,
+    delivered_posts: Optional[int],
+    partial_settled: bool,
+    target_platform: Optional[str],
+    action: str,
+) -> None:
+    """Refund a run that raised.
+
+    Nothing delivered (``delivered_posts is None``): refund the whole charge.
+    Posts already saved: settle only the undelivered ones, once. A late error
+    (logging, a final read) must not refund posts the customer received
+    (Codex review of 011fdf0).
+    """
+    if delivered_posts is not None:
+        if not partial_settled:
+            _refund_undelivered_posts(
+                db,
+                user_id=user_id,
+                run_id=run_id,
+                charged_posts=charged_posts,
+                delivered_posts=delivered_posts,
+                target_platform=target_platform,
+                action=action,
+            )
+        return
+    amount = _generation_credit_cost(charged_posts, target_platform)
+    try:
+        credit_service.refund_credits(
+            db=db,
+            user_id=user_id,
+            amount=amount,
+            description=f"Refund for failed run {run_id} ({action} posts)",
+            reference_id=run_id,
+            reference_type="run_refund",
+        )
+        logger.info(f"Refunded {amount} credits to user {user_id}")
+    except Exception as refund_err:
+        logger.error(f"Failed to refund credits for run {run_id}: {refund_err}")
 
 
 def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
@@ -262,7 +352,8 @@ async def run_generation_background(
     """
     # Create new DB session for background task
     db = SessionLocal()
-    partially_refunded = 0  # credits already returned by the partial refund
+    delivered_posts: Optional[int] = None  # set once generated posts are saved
+    partial_settled = False  # the partial refund has run
 
     try:
         logger.info(f"Background generation started for run {run_id}")
@@ -297,7 +388,6 @@ async def run_generation_background(
         )
 
         # Update run status to succeeded (use LogEntry format)
-        from datetime import datetime
         from backend.schemas.run import LogEntry
         from src.utils.cost_tracker import get_default_tracker
 
@@ -306,6 +396,7 @@ async def run_generation_background(
         placeholder_count = result.get("placeholder_count", 0)
         skipped_tasks = result.get("skipped_tasks", 0)
         succeeded_count = posts_created - placeholder_count
+        delivered_posts = succeeded_count  # saved: a later error settles against these
         expected_count = sum(template_quantities.values()) if template_quantities else num_posts
 
         timestamp = datetime.now().isoformat()
@@ -422,11 +513,14 @@ async def run_generation_background(
             crud.update_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
 
         # BUGS #273: the posts are ready for content review.
-        _set_project_status(db, project_id, PROJECT_STATUS_AFTER_GENERATION)
+        _set_project_status(
+            db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
+        )
 
         # Partial-failure refund: credits were charged for ``num_posts``; refund the
         # ones that failed (placeholders) or were never saved. Last step in the try,
         # and it never raises, so the full refund below can't also fire.
+        partial_settled = True  # set first: even a failed attempt is logged as owed
         partially_refunded, refund_owed = _refund_undelivered_posts(
             db,
             user_id=user_id,
@@ -450,30 +544,27 @@ async def run_generation_background(
     except Exception as e:
         logger.error(f"Background generation failed for run {run_id}: {str(e)}", exc_info=True)
 
-        # CREDIT REFUND: Refund credits if generation failed
-        # Must mirror the charge in /generate exactly (same target_platform), or a
-        # failed run over/under-refunds relative to what was actually deducted.
-        # Minus anything the partial refund already returned, so a late failure can
-        # never refund more than was charged.
-        refund_amount = _generation_credit_cost(num_posts, target_platform) - partially_refunded
-        try:
-            if refund_amount <= 0:
-                raise ValueError("nothing left to refund")
-            credit_service.refund_credits(
-                db=db,
-                user_id=user_id,
-                amount=refund_amount,
-                description=f"Refund for failed generation (run {run_id})",
-                reference_id=run_id,
-                reference_type="run_refund",
-            )
-            logger.info(f"Refunded {refund_amount} credits to user {user_id}")
-        except Exception as refund_err:
-            logger.error(f"Failed to refund credits for run {run_id}: {refund_err}")
+        # CREDIT REFUND. Must mirror the charge in /generate exactly (same
+        # target_platform); settles only undelivered posts if posts were saved.
+        _settle_failed_run(
+            db,
+            user_id=user_id,
+            run_id=run_id,
+            charged_posts=num_posts,
+            delivered_posts=delivered_posts,
+            partial_settled=partial_settled,
+            target_platform=target_platform,
+            action="generated",
+        )
 
         # Update run status to failed
         crud.update_run(db, run_id, status="failed", error_message=str(e))
-        _restore_after_failed_run(db, project_id, run_id, prior_status)
+        if delivered_posts:
+            _set_project_status(
+                db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
+            )
+        else:
+            _restore_after_failed_run(db, project_id, prior_status)
 
     finally:
         db.close()
@@ -930,6 +1021,15 @@ async def generate_all(
                 detail=f"Custom topic rejected: {err}",
             ) from err
 
+    # BUGS #273: claim the project (draft/qa/... -> generating) before charging.
+    prior_status = cast(str, project.status)
+    if not _claim_project_for_generation(db, input.project_id, prior_status):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A generation is already running for this project. "
+            "Wait for it to finish, then try again.",
+        )
+
     # Create Run record with status="pending"
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=input.is_batch)
 
@@ -964,6 +1064,7 @@ async def generate_all(
     except InsufficientCreditsError:
         # Delete the run record since we're not proceeding
         crud.delete_run(db, db_run.id)
+        _restore_after_failed_run(db, input.project_id, prior_status)
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts} posts. "
@@ -982,12 +1083,11 @@ async def generate_all(
         template_quantities=input.template_quantities,  # Pass template quantities from frontend
         custom_topics=input.custom_topics,  # NEW: pass topic override for generation
         target_platform=target_platform,  # NEW: pass target platform for platform-specific generation
-        prior_status=cast(Optional[str], project.status),
+        prior_status=prior_status,
     )
 
     # Update run status to running (background task will update to succeeded/failed)
     db_run = crud.update_run(db, db_run.id, status="running")
-    _set_project_status(db, input.project_id, PROJECT_STATUS_GENERATING)  # BUGS #273
 
     logger.info(f"Queued background generation task for run {db_run.id}")
 
@@ -1079,7 +1179,8 @@ async def regenerate(
 
     # Update run status to running
     crud.update_run(db, db_run.id, status="running")
-    partially_refunded = 0  # credits already returned by the partial refund
+    regenerated: Optional[int] = None  # set once replacements are committed
+    partial_settled = False  # the partial refund has run
 
     try:
         logger.info(
@@ -1091,6 +1192,7 @@ async def regenerate(
             project_id=input.project_id,
             post_ids=valid_post_ids,
         )
+        regenerated = int(result.get("posts_regenerated", 0))  # committed by the service
 
         # Update run status to succeeded (use LogEntry format)
         timestamp = datetime.now().isoformat()
@@ -1144,12 +1246,13 @@ async def regenerate(
         )
 
         # Partial-failure refund: bill only the posts that were regenerated.
+        partial_settled = True  # set first: even a failed attempt is logged as owed
         partially_refunded, refund_owed = _refund_undelivered_posts(
             db,
             user_id=cast(str, current_user.id),
             run_id=db_run.id,
             charged_posts=num_posts_to_regenerate,
-            delivered_posts=int(result.get("posts_regenerated", 0)),
+            delivered_posts=regenerated,
             target_platform=regenerate_target_platform,
             action="regenerated",
         )
@@ -1169,23 +1272,18 @@ async def regenerate(
     except Exception as e:
         logger.error(f"Regeneration failed: {str(e)}", exc_info=True)
 
-        # CREDIT REFUND: Refund credits if regeneration failed, minus anything the
-        # partial refund already returned (never refund more than was charged).
-        remaining_refund = credit_cost - partially_refunded
-        try:
-            if remaining_refund <= 0:
-                raise ValueError("nothing left to refund")
-            credit_service.refund_credits(
-                db=db,
-                user_id=cast(str, current_user.id),
-                amount=remaining_refund,
-                description=f"Refund for failed regeneration (run {db_run.id})",
-                reference_id=db_run.id,
-                reference_type="run_refund",
-            )
-            logger.info(f"Refunded {remaining_refund} credits to user {current_user.id}")
-        except Exception as refund_err:
-            logger.error(f"Failed to refund credits for run {db_run.id}: {refund_err}")
+        # CREDIT REFUND: the whole charge if nothing was regenerated, otherwise
+        # only the posts that failed, once.
+        _settle_failed_run(
+            db,
+            user_id=cast(str, current_user.id),
+            run_id=db_run.id,
+            charged_posts=num_posts_to_regenerate,
+            delivered_posts=regenerated,
+            partial_settled=partial_settled,
+            target_platform=regenerate_target_platform,
+            action="regenerated",
+        )
 
         crud.update_run(db, db_run.id, status="failed", error_message=str(e))
         raise HTTPException(

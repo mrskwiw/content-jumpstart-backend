@@ -28,6 +28,16 @@ class TestHealthcareFullWorkflow:
     """Full workflow test with healthcare brief"""
 
     @pytest.fixture(autouse=True)
+    def _allow_back_to_back_generations(self, monkeypatch):
+        """Generation is one-at-a-time per project (BUGS #273: 409 while a run is
+        pending/running). Here the background task never finishes the run (it uses
+        its own session), so each run stays "running" and the next platform's
+        request would get 409. Bypass only the claim; billing and runs are real."""
+        from backend.routers import generator as gen_router
+
+        monkeypatch.setattr(gen_router, "_claim_project_for_generation", lambda *a, **k: True)
+
+    @pytest.fixture(autouse=True)
     def setup(self, db_session, test_user, mock_anthropic_client):
         """Setup test dependencies"""
         self.client = TestClient(app)
