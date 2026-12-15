@@ -337,3 +337,35 @@ class TestHealthEndpointPerformance:
 
         # All should succeed
         assert all(r.status_code == 200 for r in responses)
+
+
+# ---- BUGS #279: Settings showed Google Trends "Connected" while this route 404'd ----
+
+
+def test_pytrends_health_reports_whether_the_library_is_installed(client, test_user_headers):
+    import importlib.util
+
+    resp = client.get("/api/health/pytrends", headers=test_user_headers)
+
+    assert resp.status_code == 200, resp.text
+    installed = importlib.util.find_spec("pytrends") is not None
+    assert resp.json()["status"] == ("available" if installed else "unavailable")
+
+
+def test_pytrends_health_says_unavailable_when_the_library_is_missing(
+    client, test_user_headers, monkeypatch
+):
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "pytrends" else real(name, *a)
+    )
+
+    resp = client.get("/api/health/pytrends", headers=test_user_headers)
+
+    assert resp.json()["status"] == "unavailable"
+
+
+def test_pytrends_health_requires_auth(client):
+    assert client.get("/api/health/pytrends").status_code == 401

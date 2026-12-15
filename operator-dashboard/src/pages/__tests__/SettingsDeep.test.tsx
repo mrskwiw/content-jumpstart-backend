@@ -14,6 +14,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import { within } from '@testing-library/react';
 import { renderWithProviders, userEvent } from '@/__tests__/setup/test-utils';
 import Settings from '../Settings';
 
@@ -278,6 +279,21 @@ describe('Settings Page', () => {
       const realButtons = screen.getAllByRole('button', { name: /^(configure|connect)$/i });
       expect(realButtons.length).toBeGreaterThan(0);
       realButtons.forEach((btn) => expect(btn).not.toBeDisabled());
+    });
+  });
+
+  describe('Google Trends status (BUGS #279)', () => {
+    it('does not claim a connection when the health check fails', async () => {
+      const { default: apiClient } = await import('@/api/client');
+      const spy = jest.spyOn(apiClient, 'get').mockRejectedValue(new Error('404'));
+      renderWithProviders(<Settings />);
+
+      const title = await screen.findByRole('heading', { name: 'Google Trends (Pytrends)' });
+      const card = title.closest('.rounded-lg') as HTMLElement;
+      expect(card).not.toBeNull();
+      expect(within(card).queryByText(/last synced/i)).not.toBeInTheDocument();
+      expect(within(card).queryByText(/^connected$/i)).not.toBeInTheDocument();
+      spy.mockRestore();
     });
   });
 

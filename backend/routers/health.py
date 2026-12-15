@@ -51,6 +51,23 @@ async def liveness_check() -> Dict[str, Any]:
     return {"status": "ok"}
 
 
+@router.get("/pytrends", dependencies=[Depends(get_current_user)])
+async def pytrends_health() -> Dict[str, Any]:
+    """Whether the Google Trends integration can run on this instance.
+
+    Reports whether the ``pytrends`` library is installed; it does not call Google
+    (Trends allows ~30 requests/hour, and Settings polls this every 30 s). The
+    Settings page used to show "Connected" while this route did not exist (BUGS #279).
+    """
+    import importlib.util
+
+    installed = importlib.util.find_spec("pytrends") is not None
+    return {
+        "status": "available" if installed else "unavailable",
+        "library_installed": installed,
+    }
+
+
 @router.get("/database", dependencies=[Depends(get_current_user)])
 async def database_health() -> Dict[str, Any]:
     """Return database connection pool details."""

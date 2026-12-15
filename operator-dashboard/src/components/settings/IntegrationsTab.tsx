@@ -1,3 +1,4 @@
+import apiClient from '@/api/client';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
@@ -42,7 +43,9 @@ const mockApiKeys: ApiKey[] = [
 
 const mockIntegrations: Integration[] = [
   { id: '1', name: 'Anthropic Claude API', type: 'anthropic', status: 'connected', configured: true, lastSync: '2025-12-17T14:30:00', isMock: true },
-  { id: '2', name: 'Google Trends (Pytrends)', type: 'pytrends', status: 'connected', configured: true, lastSync: new Date().toISOString() },
+  // Status comes from GET /api/health/pytrends; until it answers, don't claim a connection
+  // (BUGS #279: this was hardcoded "connected" with a fake "synced 0m ago").
+  { id: '2', name: 'Google Trends (Pytrends)', type: 'pytrends', status: 'disconnected', configured: false },
   { id: '3', name: 'Email Service (SendGrid)', type: 'email', status: 'disconnected', configured: false, isMock: true },
   { id: '4', name: 'Cloud Storage (S3)', type: 'storage', status: 'disconnected', configured: false, isMock: true },
   { id: '5', name: 'Analytics (Google Analytics)', type: 'analytics', status: 'error', configured: true, lastSync: '2025-12-16T08:00:00', isMock: true },
@@ -256,7 +259,8 @@ export function IntegrationsTab() {
 
   const { data: pytrendsHealth } = useQuery({
     queryKey: ['health', 'pytrends'],
-    queryFn: async () => { const r = await fetch('/api/health/pytrends'); if (!r.ok) throw new Error('Failed'); return r.json(); },
+    // apiClient sends the auth header; a bare fetch() could never pass the auth check.
+    queryFn: async () => (await apiClient.get<{ status: 'available' | 'unavailable' }>('/api/health/pytrends')).data,
     refetchInterval: 30000,
   });
 
@@ -269,7 +273,8 @@ export function IntegrationsTab() {
     queryKey: ['integrations', pytrendsHealth, webSearchConfig],
     queryFn: async (): Promise<Integration[]> => mockIntegrations.map(integration => {
       if (integration.type === 'pytrends' && pytrendsHealth) {
-        return { ...integration, status: pytrendsHealth.status === 'connected' ? 'connected' : 'error', configured: pytrendsHealth.status === 'connected', lastSync: new Date().toISOString() };
+        const available = pytrendsHealth.status === 'available';
+        return { ...integration, status: available ? 'connected' : 'error', configured: available };
       }
       if (webSearchConfig) {
         if (integration.type === 'brave') return { ...integration, status: webSearchConfig.brave_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.brave_api_key_configured };
@@ -318,7 +323,7 @@ export function IntegrationsTab() {
                   <div>
                     <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{integration.name}</h3>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                      {integration.isMock ? 'Management UI not built yet' : integration.configured ? `Last synced ${formatTimeAgo(integration.lastSync)}` : 'Not configured'}
+                      {integration.isMock ? 'Management UI not built yet' : integration.configured ? (integration.lastSync ? `Last synced ${formatTimeAgo(integration.lastSync)}` : 'Ready') : 'Not configured'}
                     </p>
                   </div>
                 </div>

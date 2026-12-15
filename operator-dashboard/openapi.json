@@ -2084,6 +2084,35 @@
         }
       }
     },
+    "/api/health/pytrends": {
+      "get": {
+        "tags": [
+          "Health & Monitoring",
+          "health"
+        ],
+        "summary": "Pytrends Health",
+        "description": "Whether the Google Trends integration can run on this instance.\n\nReports whether the ``pytrends`` library is installed; it does not call Google\n(Trends allows ~30 requests/hour, and Settings polls this every 30 s). The\nSettings page used to show \"Connected\" while this route did not exist (BUGS #279).",
+        "operationId": "pytrends_health_api_health_pytrends_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "title": "Response Pytrends Health Api Health Pytrends Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
     "/api/health/database": {
       "get": {
         "tags": [

@@ -1174,6 +1174,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/health/pytrends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pytrends Health
+         * @description Whether the Google Trends integration can run on this instance.
+         *
+         *     Reports whether the ``pytrends`` library is installed; it does not call Google
+         *     (Trends allows ~30 requests/hour, and Settings polls this every 30 s). The
+         *     Settings page used to show "Connected" while this route did not exist (BUGS #279).
+         */
+        get: operations["pytrends_health_api_health_pytrends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health/database": {
         parameters: {
             query?: never;
@@ -10172,6 +10196,26 @@ export interface operations {
         };
     };
     liveness_check_api_health_live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    pytrends_health_api_health_pytrends_get: {
         parameters: {
             query?: never;
             header?: never;
