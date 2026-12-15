@@ -88,6 +88,8 @@ export default function ClientResearch() {
     queryFn: () => creditsApi.getBalance(),
   });
 
+  const missingRequired = !name.trim() || !location.trim();
+
   const insufficientCredits =
     creditData !== undefined && (creditData.balance ?? 0) < CREDIT_COST;
 
@@ -156,11 +158,17 @@ export default function ClientResearch() {
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            <label
+              htmlFor="client-research-name"
+              className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
               Business Name *
             </label>
             <input
+              id="client-research-name"
               type="text"
+              required
+              aria-required="true"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Acme Marketing Agency"
@@ -168,11 +176,17 @@ export default function ClientResearch() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            <label
+              htmlFor="client-research-location"
+              className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
               Location *
             </label>
             <input
+              id="client-research-location"
               type="text"
+              required
+              aria-required="true"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="e.g. Austin, TX"
@@ -181,10 +195,14 @@ export default function ClientResearch() {
           </div>
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          <label
+            htmlFor="client-research-website"
+            className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+          >
             Website <span className="font-normal text-neutral-400">(optional)</span>
           </label>
           <input
+            id="client-research-website"
             type="text"
             value={website}
             onChange={(e) => setWebsite(e.target.value)}
@@ -209,7 +227,8 @@ export default function ClientResearch() {
         <div className="flex items-center gap-4">
           <Button
             onClick={handleResearch}
-            disabled={isLoading || insufficientCredits || !name.trim() || !location.trim()}
+            disabled={isLoading || insufficientCredits || missingRequired}
+            aria-describedby={missingRequired ? 'client-research-required-hint' : undefined}
           >
             {isLoading ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -218,6 +237,14 @@ export default function ClientResearch() {
             )}
             {isLoading ? 'Researching…' : `Research — ${CREDIT_COST} credits`}
           </Button>
+          {missingRequired && !isLoading && (
+            <span
+              id="client-research-required-hint"
+              className="text-xs text-neutral-500 dark:text-neutral-400"
+            >
+              Enter a business name and location to run research.
+            </span>
+          )}
           {creditData && (
             <span className="text-xs text-neutral-400 dark:text-neutral-500">
               Balance: {creditData.balance.toLocaleString()} credits

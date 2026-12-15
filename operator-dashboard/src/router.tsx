@@ -1,4 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- route config module: exports the `router` object (non-component) by design (HMR/DX rule, not correctness). */
+import { pageTitle } from '@/utils/pageTitle';
 import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
 import { Suspense } from 'react';
 import ProtectedRoute from '@/components/layout/ProtectedRoute';
@@ -198,3 +199,9 @@ export const router = createBrowserRouter([
     element: <Navigate to="/" replace />,
   },
 ]);
+
+// a11y-007: give each route its own document title.
+document.title = pageTitle(router.state.location.pathname);
+router.subscribe((state) => {
+  document.title = pageTitle(state.location.pathname);
+});

@@ -2,6 +2,7 @@
 // Strips: <style> blocks (Termly !important rules), inline style="" attrs, <bdt>
 // wrappers, and empty class/data-custom-class hooks. Keeps h1-h4/p/ul/ol/li/a/strong/table.
 import fs from 'node:fs';
+import { dedupeIds, fixEmptyLinks } from './termlyLinks.mjs';
 
 const SRC = process.argv[2];
 const OUT = process.argv[3];
@@ -23,6 +24,8 @@ do {
   prev = html;
   html = html.replace(/<span>\s*<\/span>/gi, '');
 } while (html !== prev);
+// 5b. Give text-less links text or drop them (a11y-005); make ids unique (a11y-006).
+html = dedupeIds(fixEmptyLinks(html));
 // 6. Tidy whitespace.
 html = html.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
