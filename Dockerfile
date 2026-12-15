@@ -100,4 +100,8 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 #   - Frontend at /
 #   - API at /api/*
 #   - Health at /health
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+# Trust the forwarded scheme/host from Render's TLS-terminating proxy (the only ingress).
+# Without it uvicorn trusts only 127.0.0.1, so redirects (e.g. trailing-slash 307s)
+# pointed at http:// (BUGS #284). Rate limiting reads X-Forwarded-For itself
+# (backend/utils/http_rate_limiter.py), so this does not change its keying.
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
