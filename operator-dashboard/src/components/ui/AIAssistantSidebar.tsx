@@ -64,6 +64,16 @@ export default function AIAssistantSidebar() {
     }
   }, [getCurrentPage]);
 
+  // BUGS #285: the drawer overlays the page; Escape closes it from anywhere.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
+
   useEffect(() => {
     if (isOpen && suggestions.length === 0) {
       loadContextSuggestions();
@@ -210,14 +220,22 @@ export default function AIAssistantSidebar() {
         onClick={() => setIsOpen(!isOpen)}
         className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-purple-500 to-purple-700 text-white shadow-lg transition-transform hover:scale-110 hover:shadow-xl"
         aria-label="Toggle AI Assistant"
+        aria-expanded={isOpen}
+        aria-controls="ai-assistant-drawer"
       >
         {isOpen ? <X className="h-6 w-6" /> : <Sparkles className="h-6 w-6" />}
       </button>
 
       {/* Sidebar panel */}
+      {/* BUGS #285: while closed the drawer is `invisible`, so its controls leave the
+          tab order and the accessibility tree; visibility flips after the slide-out. */}
       <div
-        className={`fixed right-0 top-0 z-30 h-full w-96 transform bg-white dark:bg-neutral-900 shadow-2xl transition-transform duration-300 ${
-          isOpen ? 'translate-x-0' : 'translate-x-full'
+        id="ai-assistant-drawer"
+        role="dialog"
+        aria-label="AI Assistant"
+        aria-hidden={!isOpen}
+        className={`fixed right-0 top-0 z-30 h-full w-96 transform bg-white dark:bg-neutral-900 shadow-2xl transition-[transform,visibility] duration-300 ${
+          isOpen ? 'visible translate-x-0' : 'invisible translate-x-full'
         }`}
       >
         <div className="flex h-full flex-col">
@@ -246,7 +264,8 @@ export default function AIAssistantSidebar() {
                 <button
                   onClick={() => setIsOpen(false)}
                   className="rounded p-1 hover:bg-white/20"
-                  title="Close"
+                  title="Close (Esc)"
+                  aria-label="Close AI Assistant"
                 >
                   <X className="h-4 w-4" />
                 </button>

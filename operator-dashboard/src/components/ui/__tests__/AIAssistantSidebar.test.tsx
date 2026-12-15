@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AIAssistantSidebar from '../AIAssistantSidebar';
 
@@ -30,13 +30,47 @@ describe('AIAssistantSidebar accessibility', () => {
       </MemoryRouter>
     );
 
+  const openDrawer = () =>
+    fireEvent.click(screen.getByRole('button', { name: /toggle ai assistant/i }));
+
   it('gives the message box an accessible name', () => {
     renderSidebar();
+    openDrawer();
     expect(screen.getByRole('textbox', { name: /message the ai assistant/i })).toBeInTheDocument();
   });
 
   it('gives the icon-only send button an accessible name', () => {
     renderSidebar();
+    openDrawer();
     expect(screen.getByRole('button', { name: /send message/i })).toBeInTheDocument();
+  });
+
+  // BUGS #285: the drawer overlays page controls, so it must be easy to dismiss and
+  // must not leave its controls reachable by keyboard while it is closed.
+  it('keeps the closed drawer out of the accessibility tree and tab order', () => {
+    renderSidebar();
+    expect(screen.queryByRole('textbox', { name: /message the ai assistant/i })).toBeNull();
+    const drawer = document.getElementById('ai-assistant-drawer');
+    expect(drawer).toHaveAttribute('aria-hidden', 'true');
+    expect(drawer?.className).toContain('invisible');
+    expect(screen.getByRole('button', { name: /toggle ai assistant/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+  });
+
+  it('closes on Escape', () => {
+    renderSidebar();
+    openDrawer();
+    expect(screen.getByRole('dialog', { name: /ai assistant/i })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: /ai assistant/i })).toBeNull();
+  });
+
+  it('closes from its labelled close button', () => {
+    renderSidebar();
+    openDrawer();
+    fireEvent.click(screen.getByRole('button', { name: /close ai assistant/i }));
+    expect(document.getElementById('ai-assistant-drawer')).toHaveAttribute('aria-hidden', 'true');
   });
 });
