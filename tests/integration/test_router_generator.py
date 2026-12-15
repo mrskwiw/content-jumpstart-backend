@@ -1083,7 +1083,23 @@ def _run_background(db_session, monkeypatch, result=None, error=None, **kwargs):
 
     monkeypatch.setattr(gen_router, "SessionLocal", lambda: _KeepOpen(db_session))
     monkeypatch.setattr(gen_router.generator_service, "generate_all_posts", fake_generate_all_posts)
+    _stub_cost_tracker(monkeypatch)
     asyncio.run(gen_router.run_generation_background(**kwargs))
+
+
+def _stub_cost_tracker(monkeypatch):
+    """The real tracker opens backend.database.SessionLocal(), which the test harness
+    points at the shared test session, and closes it, detaching the test's objects."""
+    from types import SimpleNamespace
+
+    import src.utils.cost_tracker as cost_tracker
+
+    usage = SimpleNamespace(total_input_tokens=0, total_output_tokens=0, total_cost=0.0)
+    monkeypatch.setattr(
+        cost_tracker,
+        "get_default_tracker",
+        lambda: SimpleNamespace(get_project_cost=lambda _project_id: usage),
+    )
 
 
 class TestProjectStatusLifecycleBug273:
@@ -1707,6 +1723,7 @@ class TestCodexReview35923d3:
 
         monkeypatch.setattr(gen_router, "SessionLocal", lambda: _KeepOpen(db_session))
         monkeypatch.setattr(gen_router.generator_service, "generate_all_posts", commits_then_raises)
+        _stub_cost_tracker(monkeypatch)
         before = test_user_a.credit_balance
         asyncio.run(
             gen_router.run_generation_background(
@@ -1784,3 +1801,72 @@ class TestCodexReview35923d3:
         messages = [entry["message"] for entry in db_session.get(Run, run.id).logs]
         assert any("REFUND UNCERTAIN" in m for m in messages)
         assert not any("REFUND FAILED" in m for m in messages)
+
+
+class TestCodexReviewAa33813:
+    """Fixes from the Codex review of aa33813."""
+
+    def test_a_debit_that_committed_before_an_error_still_runs(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        client_for_user_a,
+        test_user_a,
+        db_session,
+        monkeypatch,
+    ):
+        from backend.routers import generator as gen_router
+
+        real_deduct = gen_router.credit_service.deduct_credits
+
+        def commits_then_fails(**kwargs):
+            real_deduct(**kwargs)
+            raise RuntimeError("refresh failed after commit")
+
+        async def no_op_background(**_kwargs):
+            return None
+
+        monkeypatch.setattr(gen_router.credit_service, "deduct_credits", commits_then_fails)
+        monkeypatch.setattr(gen_router, "run_generation_background", no_op_background)
+        before = test_user_a.credit_balance
+        response = client.post(
+            "/api/generator/generate-all",
+            headers=auth_headers_user_a,
+            json={
+                "project_id": project_with_brief.id,
+                "client_id": client_for_user_a.id,
+                "num_posts": 2,
+            },
+        )
+        assert response.status_code in [200, 201, 202]
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance < before  # paid
+        assert db_session.query(Run).filter(Run.project_id == project_with_brief.id).count() == 1
+
+    def test_an_unreadable_post_count_never_refunds_blindly(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        monkeypatch.setattr(gen_router, "_count_saved_posts", lambda *_a: None)
+        project_with_brief.status = "generating"
+        run = Run(id="run-count-unknown", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        before = test_user_a.credit_balance
+        _run_background(
+            db_session,
+            monkeypatch,
+            error=RuntimeError("read failed after commit"),
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+        )
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance == before
+        finished = db_session.get(Run, run.id)
+        assert finished.status == "failed"
+        assert "REFUND UNCERTAIN" in finished.error_message

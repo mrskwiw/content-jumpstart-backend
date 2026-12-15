@@ -31,6 +31,7 @@ from backend.utils.http_rate_limiter import strict_limiter, standard_limiter
 from src.validators.prompt_injection_defense import sanitize_prompt_input
 from src.utils.template_parser import template_parser
 from backend.services import credit_service
+from backend.services.account_state import AccountSuspendedError
 from backend.services.credit_service import InsufficientCreditsError
 from backend.pricing.credit_pricing import get_content_cost
 from backend.services.template_prerequisites import (
@@ -173,6 +174,33 @@ def _start_generation_run(
     invalidate_related_caches("project", "projects", "client")
     db.refresh(run)
     return run, prior_status
+
+
+def _debit_recorded(db: Session, run_id: str) -> bool:
+    """Whether the generation debit for this run is in the credit ledger."""
+    try:
+        return (
+            db.query(CreditTransaction.id)
+            .filter(
+                CreditTransaction.reference_id == run_id,
+                CreditTransaction.reference_type == "run",
+            )
+            .first()
+            is not None
+        )
+    except Exception as err:
+        logger.error(f"Could not check the ledger for run {run_id}'s debit: {err}")
+        db.rollback()
+        return False
+
+
+def _release_unpaid_run(
+    db: Session, run_id: str, project_id: str, prior_status: str, reason: Exception
+) -> None:
+    """Delete a run that was never paid for and release its project claim."""
+    logger.info(f"Run {run_id} not charged ({reason.__class__.__name__}); releasing the claim")
+    crud.delete_run(db, run_id)
+    _restore_after_failed_run(db, project_id, prior_status)
 
 
 def _run_owns_project_status(db: Session, run_id: str) -> bool:
@@ -549,6 +577,15 @@ async def run_generation_background(
             logger.warning(placeholder_msg)
             logs.append(LogEntry(timestamp=timestamp, message=placeholder_msg))
 
+        # BUGS #273: the posts are ready for content review. Written BEFORE the run
+        # goes terminal: while this run is still running, no new generation can
+        # claim the project, so ``only_if=generating`` can only match this run's
+        # claim (Codex review of aa33813).
+        if owns_status:
+            _set_project_status(
+                db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
+            )
+
         # Capture token usage and cost (Task #32)
         try:
             cost_tracker = get_default_tracker()
@@ -600,12 +637,6 @@ async def run_generation_background(
             )
             crud.update_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
 
-        # BUGS #273: the posts are ready for content review.
-        if owns_status:
-            _set_project_status(
-                db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
-            )
-
         # Partial-failure refund: credits were charged for ``num_posts``; refund the
         # ones that failed (placeholders) or were never saved. Last step in the try,
         # and it never raises, so the full refund below can't also fire.
@@ -634,35 +665,48 @@ async def run_generation_background(
         logger.error(f"Background generation failed for run {run_id}: {str(e)}", exc_info=True)
 
         owns_status = _run_owns_project_status(db, run_id)
+        delivery_unknown = False
         if delivered_posts is None:
             # The service may have committed posts before raising.
             saved = _count_saved_posts(db, run_id)
-            if saved:
+            if saved is None:
+                delivery_unknown = True  # can't tell: never refund blindly
+            elif saved:
                 delivered_posts = saved
 
-        # CREDIT REFUND. Must mirror the charge in /generate exactly (same
-        # target_platform); settles only undelivered posts if posts were saved.
-        _settle_failed_run(
-            db,
-            user_id=user_id,
-            run_id=run_id,
-            charged_posts=num_posts,
-            delivered_posts=delivered_posts,
-            partial_settled=partial_settled,
-            target_platform=target_platform,
-            action="generated",
-        )
+        error_message = str(e)
+        if delivery_unknown:
+            error_message += (
+                " ⚠️ REFUND UNCERTAIN: could not count this run's saved posts; check its "
+                "posts and the credit ledger before refunding"
+            )
+            logger.error(f"Run {run_id}: delivery unknown, refund skipped for manual review")
+        else:
+            # CREDIT REFUND. Must mirror the charge in /generate exactly (same
+            # target_platform); settles only undelivered posts if posts were saved.
+            _settle_failed_run(
+                db,
+                user_id=user_id,
+                run_id=run_id,
+                charged_posts=num_posts,
+                delivered_posts=delivered_posts,
+                partial_settled=partial_settled,
+                target_platform=target_platform,
+                action="generated",
+            )
 
-        # Update run status to failed
-        crud.update_run(db, run_id, status="failed", error_message=str(e))
+        # Project status first, while this run still blocks new claims (see above).
         if not owns_status:
             pass  # a newer generation owns the project status now
-        elif delivered_posts:
+        elif delivered_posts or delivery_unknown:
             _set_project_status(
                 db, project_id, PROJECT_STATUS_AFTER_GENERATION, only_if=PROJECT_STATUS_GENERATING
             )
         else:
             _restore_after_failed_run(db, project_id, prior_status)
+
+        # Update run status to failed
+        crud.update_run(db, run_id, status="failed", error_message=error_message)
 
     finally:
         db.close()
@@ -1163,19 +1207,25 @@ async def generate_all(
             f"Deducted {credit_cost} credits from user {current_user.id} for {num_posts} posts"
         )
     except Exception as charge_err:
-        # Not proceeding (no credits, suspended account, ...): delete the run and
-        # release the claim, or the project stays generating and blocks retries.
         db.rollback()
-        crud.delete_run(db, run_id)
-        _restore_after_failed_run(db, input.project_id, prior_status)
-        if not isinstance(charge_err, InsufficientCreditsError):
-            raise
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts} posts. "
-            f"Your balance: {credit_service.live_balance(db, cast(str, current_user.id))} credits. "
-            "Please purchase more credits.",
-        )
+        # deduct_credits commits before re-reading its row, so an unexpected error
+        # can come after the debit landed. If it did, the run is paid for: run it
+        # (Codex review of aa33813). Known rejections raise before any write.
+        if not isinstance(
+            charge_err, (InsufficientCreditsError, AccountSuspendedError)
+        ) and _debit_recorded(db, run_id):
+            logger.warning(f"Run {run_id}: debit committed despite {charge_err!r}; proceeding")
+        else:
+            _release_unpaid_run(db, run_id, input.project_id, prior_status, charge_err)
+            if not isinstance(charge_err, InsufficientCreditsError):
+                raise
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts} "
+                f"posts. Your balance: "
+                f"{credit_service.live_balance(db, cast(str, current_user.id))} credits. "
+                "Please purchase more credits.",
+            )
 
     # Queue background task (returns immediately)
     background_tasks.add_task(
