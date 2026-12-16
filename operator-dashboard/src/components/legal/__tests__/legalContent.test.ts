@@ -16,15 +16,24 @@ function parse(html: string): Document {
   return new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
 }
 
+/** Whether every id in an aria-labelledby list names an element with text. */
+function labelledByResolves(doc: Document, ids: string | null): boolean {
+  if (!ids?.trim()) return false;
+  return ids
+    .trim()
+    .split(/\s+/)
+    .every((id) => Boolean(doc.getElementById(id)?.textContent?.trim()));
+}
+
 /** Links a screen reader would announce without a name. */
 function namelessLinks(doc: Document): string[] {
   return [...doc.querySelectorAll('a[href]')]
     .filter(
       (a) =>
         !a.textContent?.trim() &&
-        !a.getAttribute('aria-label') &&
-        !a.getAttribute('aria-labelledby') &&
-        !a.getAttribute('title')
+        !a.getAttribute('aria-label')?.trim() &&
+        !labelledByResolves(doc, a.getAttribute('aria-labelledby')) &&
+        !a.getAttribute('title')?.trim()
     )
     .map((a) => a.outerHTML);
 }
@@ -88,6 +97,8 @@ describe('Termly cleanup (scripts/termlyLinks.mjs)', () => {
   it('handles the edge cases the parser-based checks catch (Codex review of be97934)', () => {
     const named = '<a id="c1" href="/choices" aria-label="Manage privacy choices"></a>';
     expect(clean(named)).toBe(named);
+    // A dangling aria-labelledby names nothing, so the page check flags it (3c2adbf).
+    expect(namelessLinks(parse('<a href="/x" aria-labelledby="missing"></a>'))).toHaveLength(1);
 
     const out = parse(
       clean(

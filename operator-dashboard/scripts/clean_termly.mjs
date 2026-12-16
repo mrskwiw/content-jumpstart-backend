@@ -9,6 +9,9 @@ const OUT = process.argv[3];
 
 let html = fs.readFileSync(SRC, 'utf8');
 
+// 0. Drop HTML comments: they carry nothing for readers, and a commented-out id
+//    must not count when ids are deduplicated (Codex review of 3c2adbf).
+html = html.replace(/<!--[\s\S]*?-->/g, '');
 // 1. Drop Termly's leading <style> blocks (their !important rules fight our theme).
 html = html.replace(/<style[\s\S]*?<\/style>/gi, '');
 // 2. Strip all inline style attributes (Arial/colors/mso-* Word cruft).
