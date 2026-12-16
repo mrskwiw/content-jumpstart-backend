@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import Post, Project, Run
 from backend.services import crud
+from backend.services.run_guard import lock_active_run, record_delivery
 from backend.utils.logger import logger
 
 # Patterns for Bug #143 (contradictory stats) and Bug #139 (duplicate book sources)
@@ -754,9 +755,15 @@ class GeneratorService:
                     f"({placeholder_count} of {posts_created} are error placeholders)"
                 )
 
-            # Commit all posts
+            # Commit all posts — only while this worker still owns an active run.
+            # The run row lock makes the reconciler's claim wait for this commit (or
+            # land first and stop it), and the delivered count goes into the run log
+            # in the same transaction (BUGS #286; Codex review of f3014e6).
             logger.info(f"Committing {posts_created} posts to database...")
             try:
+                if run_id:
+                    lock_active_run(db, run_id)
+                    record_delivery(db, run_id, posts_created - placeholder_count)
                 db.commit()
                 logger.info(f"✅ Successfully committed {posts_created} post records to database")
             except Exception as e:

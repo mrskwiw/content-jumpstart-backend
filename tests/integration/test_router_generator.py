@@ -2263,9 +2263,9 @@ class TestCodexReview9138460:
         db_session.add(run)
         db_session.commit()
         refunds_when_terminal = []
-        real_update_run = gen_router.crud.update_run
+        real_finish_run = gen_router._finish_run
 
-        def recording_update_run(db, run_id, **fields):
+        def recording_finish_run(db, run_id, **fields):
             if fields.get("status") in ("succeeded", "partial"):
                 refunds_when_terminal.append(
                     db.query(CreditTransaction)
@@ -2275,9 +2275,9 @@ class TestCodexReview9138460:
                     )
                     .count()
                 )
-            return real_update_run(db, run_id, **fields)
+            return real_finish_run(db, run_id, **fields)
 
-        monkeypatch.setattr(gen_router.crud, "update_run", recording_update_run)
+        monkeypatch.setattr(gen_router, "_finish_run", recording_finish_run)
         _run_background(
             db_session,
             monkeypatch,
@@ -2324,3 +2324,254 @@ class TestCodexReview9138460:
         assert finished.status == "failed"
         assert "timed out" in finished.error_message
         assert _balance(db_session, test_user_a) > before  # refunded
+
+
+class TestCodexReviewF3014e6:
+    """Codex review of f3014e6: late workers, lock failures, regenerated placeholders,
+    interrupted restores and takeovers."""
+
+    def test_the_service_checks_ownership_in_the_transaction_that_saves_posts(self):
+        import inspect
+
+        from backend.services import generator_service as gs
+
+        src = inspect.getsource(gs.GeneratorService._generate_with_template_quantities)
+        lock = src.index("lock_active_run(db, run_id)")
+        record = src.index("record_delivery(db, run_id")
+        commit = src.index("db.commit()", lock)
+        assert lock < record < commit
+
+    def test_lock_active_run_refuses_a_closed_run(self, project_with_brief, db_session):
+        from backend.services.run_guard import RunNoLongerActive, lock_active_run
+
+        db_session.add(Run(id="run-open", project_id=project_with_brief.id, status="running"))
+        db_session.add(
+            Run(
+                id="run-closed",
+                project_id=project_with_brief.id,
+                status="failed",
+                error_message="Reconciled: settlement in progress (stalled)",
+            )
+        )
+        db_session.commit()
+        lock_active_run(db_session, "run-open")
+        db_session.rollback()
+        with pytest.raises(RunNoLongerActive):
+            lock_active_run(db_session, "run-closed")
+        with pytest.raises(RunNoLongerActive):
+            lock_active_run(db_session, "run-missing")
+
+    def test_a_worker_stopped_by_reconciliation_does_not_refund_again_or_rewrite_the_run(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers.generator import reconcile_stale_runs
+        from backend.services.run_guard import RunNoLongerActive
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-late-1")
+        before = _balance(db_session, test_user_a)
+        reconcile_stale_runs(db_session)
+        assert _balance(db_session, test_user_a) == before + 20
+
+        _run_background(
+            db_session,
+            monkeypatch,
+            error=RunNoLongerActive("Run run-late-1 was closed"),
+            run_id="run-late-1",
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=4,
+        )
+        assert _balance(db_session, test_user_a) == before + 20
+        run = db_session.get(Run, "run-late-1")
+        assert run.status == "failed"
+        assert run.error_message.startswith("Reconciled:")
+
+    def test_a_late_worker_cannot_mark_a_reconciled_run_succeeded(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers.generator import reconcile_stale_runs
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-late-2")
+        before = _balance(db_session, test_user_a)
+        reconcile_stale_runs(db_session)
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 4, "placeholder_count": 1, "output_dir": "x"},
+            run_id="run-late-2",
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=4,
+        )
+        assert _balance(db_session, test_user_a) == before + 20  # no second refund
+        run = db_session.get(Run, "run-late-2")
+        assert run.status == "failed"
+        assert run.error_message.startswith("Reconciled:")
+
+    def test_a_failed_settlement_lock_defers_instead_of_refunding(
+        self, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-lock-1")
+        before = _balance(db_session, test_user_a)
+        monkeypatch.setattr(gen_router, "_lock_run_for_settlement", lambda db, run_id: False)
+        summary = gen_router.reconcile_stale_runs(db_session)
+        assert summary["deferred"] == 1 and summary["closed"] == 0
+        assert _balance(db_session, test_user_a) == before
+        assert db_session.get(Run, "run-lock-1").error_message.startswith(
+            "Reconciled: settlement in progress"
+        )
+
+        monkeypatch.undo()
+        later = datetime.now(timezone.utc) + timedelta(
+            minutes=gen_router.RECONCILE_LEASE_MINUTES + 1
+        )
+        summary = gen_router.reconcile_stale_runs(db_session, now=later)
+        assert summary["closed"] == 1 and summary["refunded"] == 1
+        assert _balance(db_session, test_user_a) == before + 20
+
+    def test_worker_refunds_need_the_lock_and_a_readable_ledger(
+        self, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-lock-2", minutes_ago=1)
+        before = _balance(db_session, test_user_a)
+        common = dict(
+            user_id=test_user_a.id,
+            run_id="run-lock-2",
+            charged_posts=4,
+            target_platform="linkedin",
+            action="generated",
+        )
+        monkeypatch.setattr(gen_router, "_lock_run_for_settlement", lambda db, run_id: False)
+        assert gen_router._refund_undelivered_posts(db_session, delivered_posts=1, **common) == (
+            0,
+            -15,
+        )
+        warning = gen_router._settle_failed_run(
+            db_session, delivered_posts=None, partial_settled=False, **common
+        )
+        assert warning and "REFUND UNCERTAIN" in warning
+
+        monkeypatch.undo()
+        monkeypatch.setattr(gen_router, "_refund_recorded", lambda db, run_id: None)
+        assert gen_router._refund_undelivered_posts(db_session, delivered_posts=1, **common) == (
+            0,
+            -15,
+        )
+        warning = gen_router._settle_failed_run(
+            db_session, delivered_posts=None, partial_settled=False, **common
+        )
+        assert warning and "REFUND UNCERTAIN" in warning
+        assert _balance(db_session, test_user_a) == before
+
+    def test_the_ledger_allows_one_refund_per_run(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from sqlalchemy.exc import IntegrityError
+
+        from backend.services import credit_service
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-dup", minutes_ago=1)
+        credit_service.refund_credits(
+            db=db_session,
+            user_id=test_user_a.id,
+            amount=5,
+            description="first",
+            reference_id="run-dup",
+            reference_type="run_partial_refund",
+        )
+        before = _balance(db_session, test_user_a)
+        with pytest.raises(IntegrityError):
+            credit_service.refund_credits(
+                db=db_session,
+                user_id=test_user_a.id,
+                amount=20,
+                description="second",
+                reference_id="run-dup",
+                reference_type="run_reconcile_refund",
+            )
+        db_session.rollback()
+        assert _balance(db_session, test_user_a) == before
+
+    def test_a_regenerated_placeholder_does_not_erase_the_refund(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from backend.routers.generator import reconcile_stale_runs
+        from backend.services.run_guard import record_delivery
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-regen-1")
+        record_delivery(db_session, "run-regen-1", 1)  # saved: 1 real post, 3 placeholders
+        db_session.commit()
+        _saved_posts(db_session, project_with_brief, "run-regen-1", 4)  # 3 repaired later
+        before = _balance(db_session, test_user_a)
+        reconcile_stale_runs(db_session)
+        assert _balance(db_session, test_user_a) == before + 15
+
+    def test_delivered_from_logs(self):
+        from backend.services.run_guard import delivered_from_logs
+
+        assert delivered_from_logs(None) is None
+        assert delivered_from_logs([{"message": "Project status before generation: qa"}]) is None
+        assert delivered_from_logs([{"message": "Delivered at save: 7 posts"}]) == 7
+        assert delivered_from_logs([{"message": "Delivered at save: x posts"}]) is None
+
+    def test_an_interrupted_restore_is_retried(
+        self, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "generating"
+        db_session.commit()
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-restore")
+        before = _balance(db_session, test_user_a)
+        monkeypatch.setattr(gen_router, "_finish_reconciliation", lambda *a, **k: False)
+        summary = gen_router.reconcile_stale_runs(db_session)
+        assert summary["deferred"] == 1
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "generating"
+
+        monkeypatch.undo()
+        later = datetime.now(timezone.utc) + timedelta(
+            minutes=gen_router.RECONCILE_LEASE_MINUTES + 1
+        )
+        summary = gen_router.reconcile_stale_runs(db_session, now=later)
+        assert summary["closed"] == 1
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "draft"
+        run = db_session.get(Run, "run-restore")
+        assert run.error_message.startswith("Reconciled: no result")
+        assert _balance(db_session, test_user_a) == before + 20  # refunded once
+
+    def test_a_takeover_carries_the_recorded_prior_status_forward(
+        self, project_with_brief, db_session
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "delivered"
+        db_session.commit()
+        first, prior = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert prior == "delivered"
+        db_session.query(Run).filter(Run.id == first.id).update(
+            {Run.started_at: datetime.now(timezone.utc) - timedelta(minutes=90)}
+        )
+        db_session.commit()
+
+        second, prior = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert prior == "delivered"  # not the dead run's "generating"
+        assert gen_router._prior_status_from_logs(second.logs) == "delivered"
+        gen_router._release_unpaid_run(
+            db_session, second.id, project_with_brief.id, prior, RuntimeError("402")
+        )
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "delivered"

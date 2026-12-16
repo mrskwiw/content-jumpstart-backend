@@ -163,6 +163,13 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+RUN_REFUND_UNIQUE_INDEX_DDL = (
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_tx_run_refund "
+    "ON credit_transactions (reference_id) "
+    "WHERE reference_type IN ('run_refund', 'run_partial_refund', 'run_reconcile_refund')"
+)
+
+
 def init_db():
     """
     Initialize database by creating all tables.
@@ -689,6 +696,18 @@ def init_db():
                         print(f">> Migration for {_tbl}.team_id completed")
                     except Exception as e:
                         print(f">> Migration for {_tbl}.team_id failed: {e}")
+
+        # BUGS #286 backstop: at most one refund per generation run, whichever path
+        # (worker partial, worker failure, reconciler) records it first. Idempotent,
+        # so no version gate. If existing duplicates block it, startup continues:
+        # the run-row lock still serializes refunds (Codex review of f3014e6).
+        if "credit_transactions" in inspector.get_table_names():
+            try:
+                conn.execute(text(RUN_REFUND_UNIQUE_INDEX_DDL))
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f">> Unique run-refund index not created (check for duplicates): {e}")
 
         # Seed credit packages (only if table is empty)
         # CreditPackage table is auto-created by Base.metadata.create_all()

@@ -470,6 +470,9 @@ CREATE TABLE IF NOT EXISTS credit_transactions (
 CREATE INDEX IF NOT EXISTS idx_credit_tx_user_id      ON credit_transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_credit_tx_created_at   ON credit_transactions(created_at);
 CREATE INDEX IF NOT EXISTS idx_credit_tx_reference_id ON credit_transactions(reference_id);
+-- One refund per generation run (BUGS #286).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_tx_run_refund ON credit_transactions(reference_id)
+    WHERE reference_type IN ('run_refund', 'run_partial_refund', 'run_reconcile_refund');
 
 -- Credit lots (S-01.4b): per-grant credits with expiry, drawn down FEFO.
 -- Subscription allowance rolls over 30 days then expires; top-ups never expire.

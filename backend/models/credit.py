@@ -14,19 +14,34 @@ from sqlalchemy import (
     Integer,
     Float,
     Boolean,
+    Index,
     Text,
+    text,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from backend.database import Base
 
+_RUN_REFUND_WHERE = "reference_type IN ('run_refund', 'run_partial_refund', 'run_reconcile_refund')"
+
 
 class CreditTransaction(Base):
     """Credit transaction record"""
 
     __tablename__ = "credit_transactions"
-    __table_args__ = {"extend_existing": True}
+    # One refund per generation run, whichever settlement path records it first
+    # (BUGS #286; Codex review of f3014e6). Existing databases get it from init_db.
+    __table_args__ = (
+        Index(
+            "uq_credit_tx_run_refund",
+            "reference_id",
+            unique=True,
+            postgresql_where=text(_RUN_REFUND_WHERE),
+            sqlite_where=text(_RUN_REFUND_WHERE),
+        ),
+        {"extend_existing": True},
+    )
 
     id = Column(String, primary_key=True)
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)

@@ -35,6 +35,7 @@ from src.utils.template_parser import template_parser
 from backend.services import credit_service
 from backend.services.account_state import AccountSuspendedError
 from backend.services.credit_service import InsufficientCreditsError
+from backend.services.run_guard import ACTIVE_RUN_STATUSES, delivered_from_logs
 from backend.pricing.credit_pricing import get_content_cost
 from backend.services.template_prerequisites import (
     check_template_prerequisites,
@@ -196,6 +197,20 @@ def _start_generation_run(
         if unfinished.filter(Run.started_at >= cutoff).first():
             db.rollback()
             return None
+        if prior_status == PROJECT_STATUS_GENERATING:
+            # Taking over a stalled run: ``generating`` is that run's claim, not the
+            # project's real status. Carry forward the status it recorded, so the
+            # cleanup of this claim restores it (Codex review of f3014e6).
+            for (stale_logs,) in (
+                unfinished.filter(Run.started_at < cutoff)
+                .with_entities(Run.logs)
+                .order_by(Run.started_at.desc())
+                .all()
+            ):
+                carried = _prior_status_from_logs(stale_logs)
+                if carried:
+                    prior_status = carried
+                    break
         unfinished.filter(Run.started_at < cutoff).update(
             {
                 Run.status: "failed",
@@ -353,11 +368,15 @@ def _refund_undelivered_posts(
     amount = _generation_credit_cost(undelivered, target_platform) if undelivered else 0
     if amount <= 0:
         return 0, 0
-    _lock_run_for_settlement(db, run_id)
-    if _refund_recorded(db, run_id) is True:  # the reconciler settled it (BUGS #286)
+    if not _lock_run_for_settlement(db, run_id):
+        return 0, -amount  # can't serialize with other settlers: don't credit blindly
+    already = _refund_recorded(db, run_id)
+    if already is True:  # the reconciler settled it (BUGS #286)
         db.rollback()
         logger.info(f"Run {run_id} already refunded; skipping the partial refund")
         return 0, 0
+    if already is None:
+        return 0, -amount  # ledger unreadable (Codex review of f3014e6)
     try:
         credit_service.refund_credits(
             db=db,
@@ -380,10 +399,15 @@ def _refund_undelivered_posts(
             return amount, 0
         if recorded is None:
             return 0, -amount  # outcome unknown: reconcile, don't credit blindly
+        other = _refund_recorded(db, run_id)
+        if other is True:
+            return 0, 0  # another settler refunded it (the unique index rejected ours)
+        if other is None:
+            return 0, -amount
         return 0, amount
 
 
-def _lock_run_for_settlement(db: Session, run_id: str) -> None:
+def _lock_run_for_settlement(db: Session, run_id: str) -> bool:
     """Lock the run row until the next commit (``SELECT ... FOR UPDATE``).
 
     Every refund path (worker partial, worker failure, reconciler) takes this
@@ -391,12 +415,20 @@ def _lock_run_for_settlement(db: Session, run_id: str) -> None:
     releases it. A second path waits, then sees the first refund, so one charge
     is never refunded twice (Codex review of 9138460). The caller must not
     commit or roll back between the lock and the refund.
+
+    Returns:
+        False when the lock failed (e.g. a lock timeout while another settler
+        holds it). The caller must not refund then: the other settler's refund
+        may be uncommitted (Codex review of f3014e6). The ledger's unique index
+        on run refunds is the backstop.
     """
     try:
         db.query(Run.id).filter(Run.id == run_id).with_for_update().first()
+        return True
     except Exception as err:
         logger.error(f"Could not lock run {run_id} for settlement: {err}")
         db.rollback()
+        return False
 
 
 def _refund_recorded(db: Session, run_id: str) -> Optional[bool]:
@@ -449,32 +481,47 @@ def _settle_failed_run(
     partial_settled: bool,
     target_platform: Optional[str],
     action: str,
-) -> None:
+) -> Optional[str]:
     """Refund a run that raised.
 
     Nothing delivered (``delivered_posts is None``): refund the whole charge.
     Posts already saved: settle only the undelivered ones, once. A late error
     (logging, a final read) must not refund posts the customer received
     (Codex review of 011fdf0).
+
+    Returns:
+        A warning for the run's error message when the refund failed or its
+        outcome is unknown (an operator settles it), else None. A refund is
+        never issued without the run lock and a readable ledger (Codex review
+        of f3014e6).
     """
     if delivered_posts is not None:
-        if not partial_settled:
-            _refund_undelivered_posts(
-                db,
-                user_id=user_id,
-                run_id=run_id,
-                charged_posts=charged_posts,
-                delivered_posts=delivered_posts,
-                target_platform=target_platform,
-                action=action,
-            )
-        return
-    _lock_run_for_settlement(db, run_id)
-    if _refund_recorded(db, run_id) is True:  # the reconciler settled it (BUGS #286)
+        if partial_settled:
+            return None
+        refunded, owed = _refund_undelivered_posts(
+            db,
+            user_id=user_id,
+            run_id=run_id,
+            charged_posts=charged_posts,
+            delivered_posts=delivered_posts,
+            target_platform=target_platform,
+            action=action,
+        )
+        return _partial_refund_log(0, owed) if owed else None
+    amount = _generation_credit_cost(charged_posts, target_platform)
+    uncertain = (
+        f"⚠️ REFUND UNCERTAIN: a refund of {amount} credits may be owed; check the "
+        f"ledger for this run before crediting the user"
+    )
+    if not _lock_run_for_settlement(db, run_id):
+        return uncertain
+    already = _refund_recorded(db, run_id)
+    if already is True:  # the reconciler settled it (BUGS #286)
         db.rollback()
         logger.info(f"Run {run_id} already refunded; skipping the failure refund")
-        return
-    amount = _generation_credit_cost(charged_posts, target_platform)
+        return None
+    if already is None:
+        return uncertain
     try:
         credit_service.refund_credits(
             db=db,
@@ -485,9 +532,47 @@ def _settle_failed_run(
             reference_type="run_refund",
         )
         logger.info(f"Refunded {amount} credits to user {user_id}")
+        return None
     except Exception as refund_err:
         logger.error(f"Failed to refund credits for run {run_id}: {refund_err}")
         db.rollback()  # release the settlement lock
+        recorded = _refund_recorded(db, run_id)
+        if recorded is True:
+            return None  # it landed (or another settler's did)
+        if recorded is None:
+            return uncertain
+        return (
+            f"⚠️ REFUND FAILED: {amount} credits are owed for this failed run; "
+            f"credit the user manually"
+        )
+
+
+def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
+    """Write a worker's terminal run update, only while the run is still active.
+
+    Once the reconciler or a newer generation closed the run, its record (status,
+    settlement note) is theirs; a late worker must not flip it back to
+    ``succeeded`` or overwrite the note (Codex review of f3014e6). ``None``
+    values are skipped, as in ``crud.update_run``. Errors are logged, not raised.
+
+    Returns:
+        True when the run was updated.
+    """
+    values = {getattr(Run, key): value for key, value in fields.items() if value is not None}
+    try:
+        updated = (
+            db.query(Run)
+            .filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES))
+            .update(values, synchronize_session=False)
+        )
+        db.commit()
+    except Exception as err:
+        logger.error(f"Could not finish run {run_id}: {err}")
+        db.rollback()
+        return False
+    if not updated:
+        logger.warning(f"Run {run_id} was closed before its worker finished; leaving it")
+    return bool(updated)
 
 
 def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
@@ -510,11 +595,15 @@ def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
     return None
 
 
-def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool, bool]:
+def _reconcile_note(db: Session, run_id: str) -> Optional[tuple[str, Optional[int], bool, bool]]:
     """Settle one claimed run against the ledger.
 
     Returns:
-        ``(note, delivered_posts, refunded, needs_review)``.
+        ``(note, delivered_posts, refunded, needs_review)``, or None when the
+        settlement can't be decided safely right now (a lock, ledger or post
+        read failed, or the refund write failed). The claim's lease is then left
+        to expire so a later pass retries; nothing is credited on a guess
+        (Codex review of f3014e6).
     """
     try:
         debit = (
@@ -525,28 +614,28 @@ def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool,
             )
             .first()
         )
+        logs = db.query(Run.logs).filter(Run.id == run_id).scalar()
     except Exception as err:
         logger.error(f"Reconcile: could not read run {run_id}'s debit: {err}")
         db.rollback()
-        return "⚠️ REFUND NEEDS REVIEW: the ledger could not be read", None, False, True
+        return None
     debit_amount = cast(int, debit.amount) if debit is not None else 0
     debit_description = cast(str, debit.description or "") if debit is not None else ""
     debit_user_id = cast(str, debit.user_id) if debit is not None else ""
-    # Count first: the count starts a fresh transaction, which would drop the lock.
-    delivered = _count_saved_posts(db, run_id, include_deleted=True)
+    # The count recorded in the same commit as the posts: a later paid regeneration
+    # rewrites placeholders under this run_id and can't change it (Codex review of
+    # f3014e6). Runs saved before that record existed fall back to counting posts.
+    delivered = delivered_from_logs(logs)
+    if delivered is None:
+        # Count before locking: the count starts a fresh transaction.
+        delivered = _count_saved_posts(db, run_id, include_deleted=True)
     if debit is None:
         return "No charge was recorded, so nothing was refunded", delivered, False, False
-    _lock_run_for_settlement(db, run_id)
-    already = _refund_recorded(db, run_id)
-    if already is True:
-        db.rollback()
-        return "Already refunded", delivered, False, False
     charged_credits = abs(debit_amount)
     match = _GENERATION_DEBIT.match(debit_description)
-    if already is None or match is None or delivered is None:
-        db.rollback()
+    if match is None:
         # Regeneration replaces existing posts, so its deliveries can't be counted
-        # by run; an unreadable ledger or post count can't be settled safely.
+        # by run; an unrecognised debit can't be settled automatically either.
         return (
             f"⚠️ REFUND NEEDS REVIEW: {charged_credits} credits were charged and the "
             f"delivered posts can't be counted; check this run before crediting the user",
@@ -554,6 +643,16 @@ def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool,
             False,
             True,
         )
+    if delivered is None:
+        return None
+    if not _lock_run_for_settlement(db, run_id):
+        return None
+    already = _refund_recorded(db, run_id)
+    if already is True:
+        db.rollback()
+        return "Already refunded", delivered, False, False
+    if already is None:
+        return None
     charged_posts = int(match.group(1))
     per_post = charged_credits // charged_posts if charged_posts else 0
     amount = max(0, min(charged_credits, charged_credits - delivered * per_post))
@@ -576,14 +675,10 @@ def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool,
     except Exception as err:
         logger.error(f"Reconcile: refund of {amount} credits for run {run_id} failed: {err}")
         db.rollback()
+        # refund_credits commits before it re-reads, so the credit may have landed;
+        # if not, a later pass retries (the unique index stops a double refund).
         if _refund_recorded(db, run_id) is not True:
-            return (
-                f"⚠️ REFUND NEEDS REVIEW: a refund of {amount} credits may not have been "
-                f"recorded; check the ledger before crediting the user",
-                delivered,
-                False,
-                True,
-            )
+            return None
     logger.info(f"Reconcile: refunded {amount} credits for run {run_id}")
     return (
         f"Refunded {amount} credits for {undelivered} undelivered post(s)",
@@ -621,16 +716,60 @@ def _prior_status_from_logs(logs: Any) -> Optional[str]:
     return None
 
 
+def _finish_reconciliation(
+    db: Session, run_id: str, project_id: str, message: str, restore: Optional[str]
+) -> bool:
+    """Record a reconciled run's outcome and release its project, in one transaction.
+
+    Committing the outcome first would end the settlement lease; a crash before
+    the project restore would then leave the project at ``generating`` with no
+    pass left to fix it (Codex review of f3014e6). On failure nothing commits and
+    the lease expires, so a later pass retries.
+
+    ``restore``: the status to put back if the project is still ``generating``
+    and no other run of it is active; None leaves the project alone.
+    """
+    try:
+        if restore is not None:
+            db.query(Project).filter(
+                Project.id == project_id
+            ).populate_existing().with_for_update().first()
+            active = (
+                db.query(Run.id)
+                .filter(Run.project_id == project_id, Run.status.in_(ACTIVE_RUN_STATUSES))
+                .first()
+            )
+            if active is None:
+                db.query(Project).filter(
+                    Project.id == project_id, Project.status == PROJECT_STATUS_GENERATING
+                ).update(
+                    {Project.status: restore, Project.updated_at: func.now()},
+                    synchronize_session=False,
+                )
+        db.query(Run).filter(Run.id == run_id).update(
+            {Run.error_message: message}, synchronize_session=False
+        )
+        db.commit()
+    except Exception as err:
+        logger.error(f"Reconcile: could not record the outcome for run {run_id}: {err}")
+        db.rollback()
+        return False
+    invalidate_related_caches("project", "projects", "client")
+    return True
+
+
 def _reconcile_run(
     db: Session, run_id: str, cutoff: datetime, now: datetime
-) -> Optional[tuple[bool, bool]]:
+) -> Optional[tuple[bool, bool, bool]]:
     """Claim, settle and close one stale run.
 
     The claim is a conditional UPDATE, so of several reconcilers (or app
     instances) only one settles a given run.
 
     Returns:
-        ``(refunded, needs_review)``, or None when another reconciler claimed it.
+        ``(settled, refunded, needs_review)``, or None when another reconciler
+        claimed it. ``settled`` is False when the settlement was deferred: the
+        claim's lease expires and a later pass retries.
     """
     row = (
         db.query(Run.project_id, Run.status, Run.error_message, Run.logs)
@@ -670,32 +809,28 @@ def _reconcile_run(
     if not claimed:
         return None
 
-    note, delivered, refunded, needs_review = _reconcile_note(db, run_id)
+    settlement = _reconcile_note(db, run_id)
+    if settlement is None:
+        logger.warning(f"Reconcile: run {run_id} deferred; a later pass retries it")
+        return False, False, False
+    note, delivered, refunded, needs_review = settlement
     reason = (
         "superseded by a newer generation"
         if superseded
         else f"no result after {GENERATION_LOCK_MINUTES} minutes (the worker stopped)"
     )
-    try:
-        db.query(Run).filter(Run.id == run_id).update(
-            {Run.error_message: f"{RECONCILED_PREFIX} {reason}. {note}"},
-            synchronize_session=False,
-        )
-        db.commit()
-    except Exception as err:
-        logger.error(f"Reconcile: could not record the outcome for run {run_id}: {err}")
-        db.rollback()
-
-    if not superseded:
-        # The dead run still holds the project at ``generating`` unless a newer
-        # generation took over. Review opens only for posts known to exist.
-        restored = (
-            PROJECT_STATUS_AFTER_GENERATION if delivered else _restorable_status(prior_status)
-        )
-        _set_project_status(
-            db, project_id, restored, only_if=PROJECT_STATUS_GENERATING, unless_active_run=True
-        )
-    return refunded, needs_review
+    # The dead run still holds the project at ``generating`` unless a newer
+    # generation took over. Review opens only for posts known to exist.
+    restore = (
+        None
+        if superseded
+        else PROJECT_STATUS_AFTER_GENERATION if delivered else _restorable_status(prior_status)
+    )
+    if not _finish_reconciliation(
+        db, run_id, project_id, f"{RECONCILED_PREFIX} {reason}. {note}", restore
+    ):
+        return False, refunded, needs_review
+    return True, refunded, needs_review
 
 
 def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[str, int]:
@@ -705,17 +840,19 @@ def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[st
     newer generation superseded, never reached its worker's own settlement (a
     deploy, restart or crash killed it). Each is closed and refunded for the
     posts it charged for but didn't deliver, at most once across every path:
-    runs already refunded are only closed. Regeneration runs and anything the
-    ledger can't settle are flagged ``REFUND NEEDS REVIEW`` instead. Runs older
-    than ``RECONCILE_LOOKBACK_DAYS`` are left alone.
+    runs already refunded are only closed. Regeneration runs are flagged
+    ``REFUND NEEDS REVIEW`` instead. A run whose settlement can't be decided
+    safely (a lock or read failed) is deferred to a later pass. Runs older than
+    ``RECONCILE_LOOKBACK_DAYS`` are left alone.
 
     Returns:
-        Counts: ``closed``, ``refunded`` and ``manual`` (needs review).
+        Counts: ``closed``, ``refunded``, ``manual`` (needs review) and
+        ``deferred`` (retried on a later pass).
     """
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=GENERATION_LOCK_MINUTES)
     floor = now - timedelta(days=RECONCILE_LOOKBACK_DAYS)
-    summary = {"closed": 0, "refunded": 0, "manual": 0}
+    summary = {"closed": 0, "refunded": 0, "manual": 0, "deferred": 0}
     try:
         run_ids = [
             cast(str, r[0])
@@ -731,9 +868,12 @@ def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[st
         outcome = _reconcile_run(db, run_id, cutoff, now)
         if outcome is None:
             continue
-        refunded, needs_review = outcome
-        summary["closed"] += 1
+        settled, refunded, needs_review = outcome
         summary["refunded"] += int(refunded)
+        if not settled:
+            summary["deferred"] += 1
+            continue
+        summary["closed"] += 1
         summary["manual"] += int(needs_review)
     return summary
 
@@ -1001,7 +1141,7 @@ async def run_generation_background(
             # Token fields are already set per-run by sync_run_token_usage inside
             # _generate_with_template_quantities.  get_project_cost returns all-time
             # project totals, not per-run, so we must not overwrite them here.
-            crud.update_run(
+            _finish_run(
                 db,
                 run_id,
                 status=run_status,
@@ -1024,7 +1164,7 @@ async def run_generation_background(
                 if (placeholder_count > 0 or posts_created < expected_count)
                 else "succeeded"
             )
-            crud.update_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
+            _finish_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
 
         logger.info(f"Background generation completed successfully for run {run_id}")
 
@@ -1051,7 +1191,7 @@ async def run_generation_background(
         else:
             # CREDIT REFUND. Must mirror the charge in /generate exactly (same
             # target_platform); settles only undelivered posts if posts were saved.
-            _settle_failed_run(
+            refund_warning = _settle_failed_run(
                 db,
                 user_id=user_id,
                 run_id=run_id,
@@ -1061,6 +1201,8 @@ async def run_generation_background(
                 target_platform=target_platform,
                 action="generated",
             )
+            if refund_warning:
+                error_message += f" {refund_warning}"
 
         # Project status first, while this run still blocks new claims (see above).
         # An unknown delivery restores the prior status: content review only opens
@@ -1079,7 +1221,7 @@ async def run_generation_background(
             _restore_after_failed_run(db, project_id, prior_status, run_id)
 
         # Update run status to failed
-        crud.update_run(db, run_id, status="failed", error_message=error_message)
+        _finish_run(db, run_id, status="failed", error_message=error_message)
 
     finally:
         db.close()
@@ -1798,7 +1940,7 @@ async def regenerate(
         if refund_message:
             logs.append(LogEntry(timestamp=timestamp, message=refund_message))
 
-        crud.update_run(
+        _finish_run(
             db,
             db_run.id,
             status="succeeded",
@@ -1814,7 +1956,7 @@ async def regenerate(
 
         # CREDIT REFUND: the whole charge if nothing was regenerated, otherwise
         # only the posts that failed, once.
-        _settle_failed_run(
+        refund_warning = _settle_failed_run(
             db,
             user_id=cast(str, current_user.id),
             run_id=db_run.id,
@@ -1825,7 +1967,8 @@ async def regenerate(
             action="regenerated",
         )
 
-        crud.update_run(db, db_run.id, status="failed", error_message=str(e))
+        error_message = str(e) + (f" {refund_warning}" if refund_warning else "")
+        _finish_run(db, db_run.id, status="failed", error_message=error_message)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Regeneration failed: {str(e)}",
