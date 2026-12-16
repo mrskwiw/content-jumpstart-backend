@@ -2177,3 +2177,150 @@ class TestCodexReview891d214:
         db_session.expire_all()
         assert db_session.query(Run).filter(Run.id == run_id).count() == 0
         assert db_session.get(Project, project_with_brief.id).status == prior
+
+
+class TestCodexReview9138460:
+    """Fixes from the Codex review of 9138460 (the BUGS #286 reconciler)."""
+
+    def test_owners_cannot_edit_run_lifecycle_fields(
+        self, client, auth_headers_user_a, project_with_brief, db_session
+    ):
+        db_session.add(Run(id="run-owned", project_id=project_with_brief.id, status="succeeded"))
+        db_session.commit()
+        response = client.patch(
+            "/api/runs/run-owned",
+            headers=auth_headers_user_a,
+            json={"status": "failed", "error_message": "Superseded: forged"},
+        )
+        assert response.status_code == 403
+        db_session.expire_all()
+        assert db_session.get(Run, "run-owned").status == "succeeded"
+
+    def test_posts_deleted_after_delivery_still_count_as_delivered(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from backend.routers.generator import reconcile_stale_runs
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-deleted")
+        _saved_posts(db_session, project_with_brief, "run-deleted", 4)
+        for post in db_session.query(Post).filter(Post.run_id == "run-deleted"):
+            post.is_deleted = True
+        db_session.commit()
+        before = _balance(db_session, test_user_a)
+        reconcile_stale_runs(db_session)
+        assert _balance(db_session, test_user_a) == before  # all 4 were delivered
+
+    def test_an_expired_settlement_claim_is_resumed_once(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers.generator import reconcile_stale_runs
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-stranded")
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-settling")
+        now = datetime.now(timezone.utc)
+        for run_id, claimed_ago in (("run-stranded", 20), ("run-settling", 2)):
+            run = db_session.get(Run, run_id)
+            run.status = "failed"
+            run.error_message = "Reconciled: settlement in progress (stalled)"
+            run.completed_at = now - timedelta(minutes=claimed_ago)
+        db_session.commit()
+        before = _balance(db_session, test_user_a)
+
+        reconcile_stale_runs(db_session)
+        reconcile_stale_runs(db_session)
+
+        assert _balance(db_session, test_user_a) == before + 20  # only the expired lease
+        assert "settlement in progress" not in db_session.get(Run, "run-stranded").error_message
+        assert "settlement in progress" in db_session.get(Run, "run-settling").error_message
+
+    def test_recovery_restores_the_status_the_project_had(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "delivered"
+        db_session.commit()
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None
+        run_id = claimed[0].id
+        later = datetime.now(timezone.utc) + timedelta(minutes=90)
+        gen_router.reconcile_stale_runs(db_session, now=later)
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "delivered"
+        assert db_session.get(Run, run_id).error_message.startswith("Reconciled:")
+
+    def test_the_partial_refund_lands_before_the_run_goes_terminal(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.models.credit import CreditTransaction
+        from backend.routers import generator as gen_router
+
+        run = Run(id="run-order", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        refunds_when_terminal = []
+        real_update_run = gen_router.crud.update_run
+
+        def recording_update_run(db, run_id, **fields):
+            if fields.get("status") in ("succeeded", "partial"):
+                refunds_when_terminal.append(
+                    db.query(CreditTransaction)
+                    .filter(
+                        CreditTransaction.reference_id == run_id,
+                        CreditTransaction.reference_type == "run_partial_refund",
+                    )
+                    .count()
+                )
+            return real_update_run(db, run_id, **fields)
+
+        monkeypatch.setattr(gen_router.crud, "update_run", recording_update_run)
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 3, "placeholder_count": 1, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=3,
+        )
+        assert refunds_when_terminal == [1]
+
+    def test_generation_has_a_deadline_inside_the_reconcile_cutoff(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        import asyncio
+
+        from backend.routers import generator as gen_router
+
+        assert gen_router.GENERATION_TIMEOUT_MINUTES < gen_router.GENERATION_LOCK_MINUTES
+        run = Run(id="run-slow", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+
+        async def hangs(**_):
+            await asyncio.sleep(5)
+
+        monkeypatch.setattr(gen_router, "GENERATION_TIMEOUT_MINUTES", 0.001)  # 60 ms
+        monkeypatch.setattr(gen_router, "SessionLocal", lambda: _KeepOpen(db_session))
+        monkeypatch.setattr(gen_router.generator_service, "generate_all_posts", hangs)
+        _stub_cost_tracker(monkeypatch)
+        before = _balance(db_session, test_user_a)
+        asyncio.run(
+            gen_router.run_generation_background(
+                run_id=run.id,
+                project_id=project_with_brief.id,
+                client_id=client_for_user_a.id,
+                user_id=test_user_a.id,
+                num_posts=2,
+            )
+        )
+        db_session.expire_all()
+        finished = db_session.get(Run, "run-slow")
+        assert finished.status == "failed"
+        assert "timed out" in finished.error_message
+        assert _balance(db_session, test_user_a) > before  # refunded

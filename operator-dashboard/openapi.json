@@ -4310,7 +4310,7 @@
           "Runs"
         ],
         "summary": "Update Run",
-        "description": "Update run.\n\nAuthorization: TR-021 - User must own run's project",
+        "description": "Update run.\n\nAuthorization: superusers only. A run's status and error message decide\nwhether the reconciler refunds it (BUGS #286), so a project owner must not\nbe able to edit them (Codex review of 9138460). The dashboard never calls\nthis endpoint; the generator writes runs directly.",
         "operationId": "update_run_api_runs__run_id__patch",
         "security": [
           {

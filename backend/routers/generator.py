@@ -4,10 +4,11 @@ Generator API endpoints.
 Handles content generation, regeneration, and export operations.
 """
 
+import asyncio
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional, cast
+from typing import Any, Optional, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
@@ -84,6 +85,14 @@ SUPERSEDED_MESSAGE = "Superseded: no result after {minutes} minutes; a new gener
 # longer owns its project's status.
 RECONCILED_PREFIX = "Reconciled:"
 RECONCILE_LOOKBACK_DAYS = 7  # older stuck runs are left for a person to settle
+# A settlement claim older than this (its reconciler died mid-way) can be taken
+# over and resumed; every step is idempotent (Codex review of 9138460).
+RECONCILE_LEASE_MINUTES = 10
+SETTLING_MESSAGE = RECONCILED_PREFIX + " settlement in progress ({reason})"
+# Generation is cut off well before GENERATION_LOCK_MINUTES, so a live worker can't
+# still be publishing posts when the reconciler treats its run as dead.
+GENERATION_TIMEOUT_MINUTES = 45
+PRIOR_STATUS_LOG_PREFIX = "Project status before generation: "
 _RUN_REFUND_TYPES = ("run_refund", "run_partial_refund", "run_reconcile_refund")
 _GENERATION_DEBIT = re.compile(r"^Post generation: (\d+) posts$")
 
@@ -203,6 +212,13 @@ def _start_generation_run(
             project_id=project_id,
             is_batch=is_batch,
             status="pending",
+            # The reconciler restores this if the worker dies (Codex review of 9138460).
+            logs=[
+                {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "message": f"{PRIOR_STATUS_LOG_PREFIX}{prior_status}",
+                }
+            ],
         )
         db.add(run)
         db.commit()
@@ -272,24 +288,23 @@ def _run_owns_project_status(db: Session, run_id: str) -> bool:
     return not (error or "").startswith(("Superseded:", RECONCILED_PREFIX))
 
 
-def _count_saved_posts(db: Session, run_id: str) -> Optional[int]:
+def _count_saved_posts(db: Session, run_id: str, *, include_deleted: bool = False) -> Optional[int]:
     """Usable posts this run committed, read fresh (None if the read fails).
 
     The service commits posts and then runs more queries that can raise; a
     failure after the commit must not be refunded as if nothing was delivered
-    (Codex review of 35923d3).
+    (Codex review of 35923d3). The reconciler passes ``include_deleted``: a post
+    the customer deleted afterwards was still delivered, so deleting posts can't
+    turn a run into a refund (Codex review of 9138460).
     """
     try:
         db.rollback()
-        return (
-            db.query(func.count(Post.id))
-            .filter(
-                Post.run_id == run_id,
-                Post.is_deleted.is_(False),
-                Post.is_placeholder.isnot(True),
-            )
-            .scalar()
+        query = db.query(func.count(Post.id)).filter(
+            Post.run_id == run_id, Post.is_placeholder.isnot(True)
         )
+        if not include_deleted:
+            query = query.filter(Post.is_deleted.is_(False))
+        return query.scalar()
     except Exception as err:
         logger.error(f"Could not count saved posts for run {run_id}: {err}")
         db.rollback()
@@ -338,7 +353,9 @@ def _refund_undelivered_posts(
     amount = _generation_credit_cost(undelivered, target_platform) if undelivered else 0
     if amount <= 0:
         return 0, 0
+    _lock_run_for_settlement(db, run_id)
     if _refund_recorded(db, run_id) is True:  # the reconciler settled it (BUGS #286)
+        db.rollback()
         logger.info(f"Run {run_id} already refunded; skipping the partial refund")
         return 0, 0
     try:
@@ -364,6 +381,22 @@ def _refund_undelivered_posts(
         if recorded is None:
             return 0, -amount  # outcome unknown: reconcile, don't credit blindly
         return 0, amount
+
+
+def _lock_run_for_settlement(db: Session, run_id: str) -> None:
+    """Lock the run row until the next commit (``SELECT ... FOR UPDATE``).
+
+    Every refund path (worker partial, worker failure, reconciler) takes this
+    lock, then checks the ledger, then refunds; ``refund_credits`` commits, which
+    releases it. A second path waits, then sees the first refund, so one charge
+    is never refunded twice (Codex review of 9138460). The caller must not
+    commit or roll back between the lock and the refund.
+    """
+    try:
+        db.query(Run.id).filter(Run.id == run_id).with_for_update().first()
+    except Exception as err:
+        logger.error(f"Could not lock run {run_id} for settlement: {err}")
+        db.rollback()
 
 
 def _refund_recorded(db: Session, run_id: str) -> Optional[bool]:
@@ -436,7 +469,9 @@ def _settle_failed_run(
                 action=action,
             )
         return
+    _lock_run_for_settlement(db, run_id)
     if _refund_recorded(db, run_id) is True:  # the reconciler settled it (BUGS #286)
+        db.rollback()
         logger.info(f"Run {run_id} already refunded; skipping the failure refund")
         return
     amount = _generation_credit_cost(charged_posts, target_platform)
@@ -452,6 +487,7 @@ def _settle_failed_run(
         logger.info(f"Refunded {amount} credits to user {user_id}")
     except Exception as refund_err:
         logger.error(f"Failed to refund credits for run {run_id}: {refund_err}")
+        db.rollback()  # release the settlement lock
 
 
 def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
@@ -493,15 +529,22 @@ def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool,
         logger.error(f"Reconcile: could not read run {run_id}'s debit: {err}")
         db.rollback()
         return "⚠️ REFUND NEEDS REVIEW: the ledger could not be read", None, False, True
-    delivered = _count_saved_posts(db, run_id)
+    debit_amount = cast(int, debit.amount) if debit is not None else 0
+    debit_description = cast(str, debit.description or "") if debit is not None else ""
+    debit_user_id = cast(str, debit.user_id) if debit is not None else ""
+    # Count first: the count starts a fresh transaction, which would drop the lock.
+    delivered = _count_saved_posts(db, run_id, include_deleted=True)
     if debit is None:
         return "No charge was recorded, so nothing was refunded", delivered, False, False
+    _lock_run_for_settlement(db, run_id)
     already = _refund_recorded(db, run_id)
     if already is True:
+        db.rollback()
         return "Already refunded", delivered, False, False
-    charged_credits = abs(cast(int, debit.amount))
-    match = _GENERATION_DEBIT.match(cast(str, debit.description or ""))
+    charged_credits = abs(debit_amount)
+    match = _GENERATION_DEBIT.match(debit_description)
     if already is None or match is None or delivered is None:
+        db.rollback()
         # Regeneration replaces existing posts, so its deliveries can't be counted
         # by run; an unreadable ledger or post count can't be settled safely.
         return (
@@ -515,12 +558,13 @@ def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool,
     per_post = charged_credits // charged_posts if charged_posts else 0
     amount = max(0, min(charged_credits, charged_credits - delivered * per_post))
     if amount == 0:
+        db.rollback()
         return "Every charged post was delivered; nothing to refund", delivered, False, False
     undelivered = max(0, charged_posts - delivered)
     try:
         credit_service.refund_credits(
             db=db,
-            user_id=cast(str, debit.user_id),
+            user_id=debit_user_id,
             amount=amount,
             description=(
                 f"Refund for {undelivered} post(s) not delivered: run {run_id} stopped "
@@ -549,6 +593,34 @@ def _reconcile_note(db: Session, run_id: str) -> tuple[str, Optional[int], bool,
     )
 
 
+def _reconcilable(cutoff: datetime, now: datetime) -> Any:
+    """SQL predicate for runs the reconciler may claim.
+
+    - pending/running and started before ``cutoff`` (the worker is dead);
+    - superseded by a newer generation;
+    - a settlement claim whose lease expired (its reconciler died mid-way).
+    """
+    lease_cutoff = now - timedelta(minutes=RECONCILE_LEASE_MINUTES)
+    return or_(
+        and_(Run.status.in_(["pending", "running"]), Run.started_at < cutoff),
+        and_(Run.status == "failed", Run.error_message.like("Superseded:%")),
+        and_(
+            Run.status == "failed",
+            Run.error_message.like(f"{RECONCILED_PREFIX} settlement in progress%"),
+            Run.completed_at < lease_cutoff,
+        ),
+    )
+
+
+def _prior_status_from_logs(logs: Any) -> Optional[str]:
+    """The project status recorded when the run claimed the project, if any."""
+    for entry in logs or []:
+        message = entry.get("message", "") if isinstance(entry, dict) else ""
+        if message.startswith(PRIOR_STATUS_LOG_PREFIX):
+            return message[len(PRIOR_STATUS_LOG_PREFIX) :] or None
+    return None
+
+
 def _reconcile_run(
     db: Session, run_id: str, cutoff: datetime, now: datetime
 ) -> Optional[tuple[bool, bool]]:
@@ -560,26 +632,32 @@ def _reconcile_run(
     Returns:
         ``(refunded, needs_review)``, or None when another reconciler claimed it.
     """
-    row = db.query(Run.project_id, Run.status).filter(Run.id == run_id).first()
+    row = (
+        db.query(Run.project_id, Run.status, Run.error_message, Run.logs)
+        .filter(Run.id == run_id)
+        .first()
+    )
     if row is None:
         return None
-    project_id, prior_run_status = cast(str, row[0]), cast(str, row[1])
-    superseded = prior_run_status == "failed"
+    project_id = cast(str, row[0])
+    error = cast(Optional[str], row[2]) or ""
+    # A run a newer generation superseded doesn't own the project status. A resumed
+    # settlement carries the original reason in its in-progress message.
+    superseded = error.startswith("Superseded:") or error == SETTLING_MESSAGE.format(
+        reason="superseded"
+    )
+    prior_status = _prior_status_from_logs(row[3])
     try:
         claimed = (
             db.query(Run)
-            .filter(
-                Run.id == run_id,
-                or_(
-                    and_(Run.status.in_(["pending", "running"]), Run.started_at < cutoff),
-                    and_(Run.status == "failed", Run.error_message.like("Superseded:%")),
-                ),
-            )
+            .filter(Run.id == run_id, _reconcilable(cutoff, now))
             .update(
                 {
                     Run.status: "failed",
-                    Run.completed_at: now,
-                    Run.error_message: f"{RECONCILED_PREFIX} settlement in progress",
+                    Run.completed_at: now,  # starts (or renews) the settlement lease
+                    Run.error_message: SETTLING_MESSAGE.format(
+                        reason="superseded" if superseded else "stalled"
+                    ),
                 },
                 synchronize_session=False,
             )
@@ -611,7 +689,9 @@ def _reconcile_run(
     if not superseded:
         # The dead run still holds the project at ``generating`` unless a newer
         # generation took over. Review opens only for posts known to exist.
-        restored = PROJECT_STATUS_AFTER_GENERATION if delivered else _restorable_status(None)
+        restored = (
+            PROJECT_STATUS_AFTER_GENERATION if delivered else _restorable_status(prior_status)
+        )
         _set_project_status(
             db, project_id, restored, only_if=PROJECT_STATUS_GENERATING, unless_active_run=True
         )
@@ -640,13 +720,7 @@ def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[st
         run_ids = [
             cast(str, r[0])
             for r in db.query(Run.id)
-            .filter(
-                Run.started_at >= floor,
-                or_(
-                    and_(Run.status.in_(["pending", "running"]), Run.started_at < cutoff),
-                    and_(Run.status == "failed", Run.error_message.like("Superseded:%")),
-                ),
-            )
+            .filter(Run.started_at >= floor, _reconcilable(cutoff, now))
             .all()
         ]
     except Exception as err:
@@ -772,17 +846,27 @@ async def run_generation_background(
                 # never generated anything.
                 raise ValueError(f"Security validation failed: {str(e)}") from e
 
-        # Execute content generation via service
-        result = await generator_service.generate_all_posts(
-            db=db,
-            project_id=project_id,
-            client_id=client_id,
-            num_posts=num_posts,
-            template_quantities=template_quantities,
-            custom_topics=sanitized_topics,  # Use sanitized topics
-            platform=target_platform,  # NEW: Pass target platform for platform-specific generation
-            run_id=run_id,  # Pass run_id so posts can reference the run
-        )
+        # Execute content generation via service, with an overall deadline well
+        # inside GENERATION_LOCK_MINUTES: a worker must never still be publishing
+        # posts when the reconciler treats its run as dead (Codex review of 9138460).
+        try:
+            result = await asyncio.wait_for(
+                generator_service.generate_all_posts(
+                    db=db,
+                    project_id=project_id,
+                    client_id=client_id,
+                    num_posts=num_posts,
+                    template_quantities=template_quantities,
+                    custom_topics=sanitized_topics,  # Use sanitized topics
+                    platform=target_platform,  # platform-specific generation
+                    run_id=run_id,  # Pass run_id so posts can reference the run
+                ),
+                timeout=GENERATION_TIMEOUT_MINUTES * 60,
+            )
+        except asyncio.TimeoutError as timeout_err:
+            raise RuntimeError(
+                f"Generation timed out after {GENERATION_TIMEOUT_MINUTES} minutes"
+            ) from timeout_err
 
         # Update run status to succeeded (use LogEntry format)
         from backend.schemas.run import LogEntry
@@ -872,6 +956,25 @@ async def run_generation_background(
                 owner_run_id=run_id,
             )
 
+        # Partial-failure refund: credits were charged for ``num_posts``; refund the
+        # ones that failed (placeholders) or were never saved. It runs BEFORE the run
+        # goes terminal: if the process dies in between, the run is still running,
+        # so the reconciler settles any shortfall (Codex review of 9138460). It never
+        # raises, so the full refund in the except branch can't also fire.
+        partial_settled = True  # set first: even a failed attempt is logged as owed
+        partially_refunded, refund_owed = _refund_undelivered_posts(
+            db,
+            user_id=user_id,
+            run_id=run_id,
+            charged_posts=num_posts,
+            delivered_posts=succeeded_count,
+            target_platform=target_platform,
+            action="generated",
+        )
+        refund_message = _partial_refund_log(partially_refunded, refund_owed)
+        if refund_message:
+            logs.append(LogEntry(timestamp=timestamp, message=refund_message))
+
         # Capture token usage and cost (Task #32)
         try:
             cost_tracker = get_default_tracker()
@@ -922,28 +1025,6 @@ async def run_generation_background(
                 else "succeeded"
             )
             crud.update_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
-
-        # Partial-failure refund: credits were charged for ``num_posts``; refund the
-        # ones that failed (placeholders) or were never saved. Last step in the try,
-        # and it never raises, so the full refund below can't also fire.
-        partial_settled = True  # set first: even a failed attempt is logged as owed
-        partially_refunded, refund_owed = _refund_undelivered_posts(
-            db,
-            user_id=user_id,
-            run_id=run_id,
-            charged_posts=num_posts,
-            delivered_posts=succeeded_count,
-            target_platform=target_platform,
-            action="generated",
-        )
-        refund_message = _partial_refund_log(partially_refunded, refund_owed)
-        if refund_message:
-            logs.append(LogEntry(timestamp=timestamp, message=refund_message))
-            try:  # never let a log write fall through to the full refund
-                crud.update_run(db, run_id, logs=[log.model_dump() for log in logs])
-            except Exception as log_err:
-                logger.error(f"Failed to log partial refund for run {run_id}: {log_err}")
-                db.rollback()
 
         logger.info(f"Background generation completed successfully for run {run_id}")
 
@@ -1701,14 +1782,8 @@ async def regenerate(
         except Exception as cost_err:
             logger.warning(f"Failed to sync token usage for run {db_run.id}: {cost_err}")
 
-        crud.update_run(
-            db,
-            db_run.id,
-            status="succeeded",
-            logs=[log.model_dump() for log in logs],
-        )
-
-        # Partial-failure refund: bill only the posts that were regenerated.
+        # Partial-failure refund: bill only the posts that were regenerated. Before
+        # the run goes terminal, as in generation (Codex review of 9138460).
         partial_settled = True  # set first: even a failed attempt is logged as owed
         partially_refunded, refund_owed = _refund_undelivered_posts(
             db,
@@ -1722,11 +1797,13 @@ async def regenerate(
         refund_message = _partial_refund_log(partially_refunded, refund_owed)
         if refund_message:
             logs.append(LogEntry(timestamp=timestamp, message=refund_message))
-            try:  # never let a log write fall through to the full refund
-                crud.update_run(db, db_run.id, logs=[log.model_dump() for log in logs])
-            except Exception as log_err:
-                logger.error(f"Failed to log partial refund for run {db_run.id}: {log_err}")
-                db.rollback()
+
+        crud.update_run(
+            db,
+            db_run.id,
+            status="succeeded",
+            logs=[log.model_dump() for log in logs],
+        )
 
         db.refresh(db_run)
         logger.info(f"Regeneration completed successfully for run {db_run.id}")

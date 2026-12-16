@@ -122,9 +122,16 @@ async def update_run(
     """
     Update run.
 
-    Authorization: TR-021 - User must own run's project
+    Authorization: superusers only. A run's status and error message decide
+    whether the reconciler refunds it (BUGS #286), so a project owner must not
+    be able to edit them (Codex review of 9138460). The dashboard never calls
+    this endpoint; the generator writes runs directly.
     """
-    # TR-021: run already verified by dependency
+    if not current_user.is_superuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Runs are updated by the system, not through the API",
+        )
     update_data = run_update.model_dump(exclude_unset=True)
     updated_run = crud.update_run(db, run_id, **update_data)
     if not updated_run:
