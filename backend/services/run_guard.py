@@ -43,6 +43,9 @@ def lock_active_run(db: Session, run_id: str) -> None:
 def record_delivery(db: Session, run_id: str, delivered: int) -> None:
     """Append the delivered-post count to the run's log, in the caller's transaction.
 
+    Raises:
+        RunNoLongerActive: the run is no longer pending/running.
+
     The reconciler settles from this count, not from the posts table: a later
     paid regeneration rewrites placeholders under the same ``run_id``, which
     would make undelivered posts look delivered (Codex review of f3014e6).
@@ -55,7 +58,16 @@ def record_delivery(db: Session, run_id: str, delivered: int) -> None:
             "message": f"{DELIVERED_LOG_PREFIX}{int(delivered)} posts",
         }
     )
-    db.query(Run).filter(Run.id == run_id).update({Run.logs: entries}, synchronize_session=False)
+    # Conditional on the run still being active: where ``FOR UPDATE`` is a no-op
+    # (SQLite), this write is what refuses a run closed after the check (Codex
+    # review of 5f1096d). The caller's rollback then drops the pending posts.
+    updated = (
+        db.query(Run)
+        .filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES))
+        .update({Run.logs: entries}, synchronize_session=False)
+    )
+    if updated != 1:
+        raise RunNoLongerActive(f"Run {run_id} was closed before its posts were saved")
 
 
 def delivered_from_logs(logs: Any) -> Optional[int]:

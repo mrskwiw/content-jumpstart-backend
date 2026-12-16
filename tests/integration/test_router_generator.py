@@ -2575,3 +2575,131 @@ class TestCodexReviewF3014e6:
         )
         db_session.expire_all()
         assert db_session.get(Project, project_with_brief.id).status == "delivered"
+
+
+class TestCodexReview5f1096d:
+    """Codex review of 5f1096d: guarded delivery write, regeneration ownership,
+    recorded counts in worker recovery, deferred restores, terminal-write retry."""
+
+    def test_the_delivery_write_refuses_a_closed_run(self, project_with_brief, db_session):
+        from backend.services.run_guard import RunNoLongerActive, record_delivery
+
+        db_session.add(
+            Run(
+                id="run-closed-w",
+                project_id=project_with_brief.id,
+                status="failed",
+                error_message="Reconciled: settlement in progress (stalled)",
+            )
+        )
+        db_session.commit()
+        with pytest.raises(RunNoLongerActive):
+            record_delivery(db_session, "run-closed-w", 3)
+        db_session.rollback()
+        assert db_session.get(Run, "run-closed-w").logs in (None, [])
+
+    def test_regeneration_commits_only_while_its_run_is_active(self):
+        import inspect
+
+        from backend.routers import generator as gen_router
+        from backend.services import generator_service as gs
+
+        src = inspect.getsource(gs.GeneratorService.regenerate_posts)
+        lock = src.index("lock_active_run(db, run_id)")
+        record = src.index("record_delivery(db, run_id, posts_updated)")
+        commit = src.index("db.commit()", lock)
+        assert lock < record < commit
+        assert "run_id=db_run.id" in inspect.getsource(gen_router.regenerate)
+
+    def test_worker_recovery_settles_from_the_recorded_count(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.services.run_guard import record_delivery
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-rec-1", minutes_ago=1)
+        record_delivery(db_session, "run-rec-1", 1)  # 1 real post, 3 placeholders
+        db_session.commit()
+        _saved_posts(db_session, project_with_brief, "run-rec-1", 4)  # 3 repaired since
+        before = _balance(db_session, test_user_a)
+        _run_background(
+            db_session,
+            monkeypatch,
+            error=RuntimeError("post-save verification failed"),
+            run_id="run-rec-1",
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=4,
+        )
+        assert _balance(db_session, test_user_a) == before + 15
+
+    def test_a_restore_blocked_by_another_run_is_retried_not_skipped(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "generating"
+        db_session.commit()
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-block")
+        db_session.add(Run(id="run-regen-live", project_id=project_with_brief.id, status="running"))
+        db_session.commit()
+        before = _balance(db_session, test_user_a)
+
+        summary = gen_router.reconcile_stale_runs(db_session)
+        assert summary["deferred"] == 1
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "generating"
+
+        db_session.query(Run).filter(Run.id == "run-regen-live").update({Run.status: "succeeded"})
+        db_session.commit()
+        later = datetime.now(timezone.utc) + timedelta(
+            minutes=gen_router.RECONCILE_LEASE_MINUTES + 1
+        )
+        summary = gen_router.reconcile_stale_runs(db_session, now=later)
+        assert summary["closed"] == 1
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "draft"
+        assert _balance(db_session, test_user_a) == before + 20  # once
+
+    def test_a_claim_during_deferred_settlement_keeps_the_prior_status(
+        self, project_with_brief, db_session
+    ):
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "generating"
+        db_session.add(
+            Run(
+                id="run-settling",
+                project_id=project_with_brief.id,
+                status="failed",
+                error_message="Reconciled: settlement in progress (stalled)",
+                logs=[{"timestamp": "t", "message": "Project status before generation: delivered"}],
+            )
+        )
+        db_session.commit()
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None and claimed[1] == "delivered"
+
+    def test_a_transient_terminal_write_failure_is_retried(
+        self, project_with_brief, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        db_session.add(Run(id="run-retry", project_id=project_with_brief.id, status="running"))
+        db_session.commit()
+        real_commit = db_session.commit
+        calls = {"n": 0}
+
+        def flaky_commit():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("connection reset")
+            return real_commit()
+
+        monkeypatch.setattr(db_session, "commit", flaky_commit)
+        assert gen_router._finish_run(db_session, "run-retry", status="succeeded") is True
+        monkeypatch.undo()
+        db_session.expire_all()
+        assert db_session.get(Run, "run-retry").status == "succeeded"

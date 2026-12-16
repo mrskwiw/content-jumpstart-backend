@@ -198,13 +198,16 @@ def _start_generation_run(
             db.rollback()
             return None
         if prior_status == PROJECT_STATUS_GENERATING:
-            # Taking over a stalled run: ``generating`` is that run's claim, not the
-            # project's real status. Carry forward the status it recorded, so the
-            # cleanup of this claim restores it (Codex review of f3014e6).
+            # ``generating`` is an earlier run's claim, not the project's real status:
+            # a stalled run being taken over, or one already closed whose settlement
+            # hasn't restored the project yet. Carry forward the status the newest
+            # such run recorded, so this claim's cleanup restores it (Codex reviews
+            # of f3014e6 and 5f1096d).
             for (stale_logs,) in (
-                unfinished.filter(Run.started_at < cutoff)
-                .with_entities(Run.logs)
+                db.query(Run.logs)
+                .filter(Run.project_id == project_id)
                 .order_by(Run.started_at.desc())
+                .limit(5)
                 .all()
             ):
                 carried = _prior_status_from_logs(stale_logs)
@@ -301,6 +304,17 @@ def _run_owns_project_status(db: Session, run_id: str) -> bool:
         db.rollback()
         return True
     return not (error or "").startswith(("Superseded:", RECONCILED_PREFIX))
+
+
+def _recorded_delivery(db: Session, run_id: str) -> Optional[int]:
+    """The delivered count the service recorded with the posts (None: none or unreadable)."""
+    try:
+        db.rollback()  # a fresh read, after the service's failed transaction
+        return delivered_from_logs(db.query(Run.logs).filter(Run.id == run_id).scalar())
+    except Exception as err:
+        logger.error(f"Could not read run {run_id}'s recorded delivery: {err}")
+        db.rollback()
+        return None
 
 
 def _count_saved_posts(db: Session, run_id: str, *, include_deleted: bool = False) -> Optional[int]:
@@ -553,26 +567,37 @@ def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
     Once the reconciler or a newer generation closed the run, its record (status,
     settlement note) is theirs; a late worker must not flip it back to
     ``succeeded`` or overwrite the note (Codex review of f3014e6). ``None``
-    values are skipped, as in ``crud.update_run``. Errors are logged, not raised.
+    values are skipped, as in ``crud.update_run``. A database error is retried
+    once, so a transient failure doesn't leave a delivered run ``running`` for
+    the reconciler to fail as dead (Codex review of 5f1096d). Errors are logged,
+    not raised.
 
     Returns:
         True when the run was updated.
     """
     values = {getattr(Run, key): value for key, value in fields.items() if value is not None}
-    try:
-        updated = (
-            db.query(Run)
-            .filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES))
-            .update(values, synchronize_session=False)
-        )
-        db.commit()
-    except Exception as err:
-        logger.error(f"Could not finish run {run_id}: {err}")
-        db.rollback()
-        return False
-    if not updated:
-        logger.warning(f"Run {run_id} was closed before its worker finished; leaving it")
-    return bool(updated)
+    for attempt in (1, 2):
+        try:
+            updated = (
+                db.query(Run)
+                .filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES))
+                .update(values, synchronize_session=False)
+            )
+            db.commit()
+        except Exception as err:
+            db.rollback()
+            if attempt == 1:
+                logger.warning(f"Finishing run {run_id} failed ({err}); retrying once")
+                continue
+            logger.error(
+                f"Could not finish run {run_id} after a retry: {err}. It stays active; "
+                f"the reconciler will settle it"
+            )
+            return False
+        if not updated:
+            logger.warning(f"Run {run_id} was closed before its worker finished; leaving it")
+        return bool(updated)
+    return False
 
 
 def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
@@ -726,8 +751,9 @@ def _finish_reconciliation(
     pass left to fix it (Codex review of f3014e6). On failure nothing commits and
     the lease expires, so a later pass retries.
 
-    ``restore``: the status to put back if the project is still ``generating``
-    and no other run of it is active; None leaves the project alone.
+    ``restore``: the status to put back if the project is still ``generating``;
+    None leaves the project alone. While another run of the project is active
+    this returns False, so the pass is retried once that run ends.
     """
     try:
         if restore is not None:
@@ -739,13 +765,18 @@ def _finish_reconciliation(
                 .filter(Run.project_id == project_id, Run.status.in_(ACTIVE_RUN_STATUSES))
                 .first()
             )
-            if active is None:
-                db.query(Project).filter(
-                    Project.id == project_id, Project.status == PROJECT_STATUS_GENERATING
-                ).update(
-                    {Project.status: restore, Project.updated_at: func.now()},
-                    synchronize_session=False,
-                )
+            if active is not None:
+                # Another run is in flight (a new generation that owns the status, or
+                # a regeneration that never restores it). Retry after the lease
+                # instead of skipping the restore for good (Codex review of 5f1096d).
+                db.rollback()
+                return False
+            db.query(Project).filter(
+                Project.id == project_id, Project.status == PROJECT_STATUS_GENERATING
+            ).update(
+                {Project.status: restore, Project.updated_at: func.now()},
+                synchronize_session=False,
+            )
         db.query(Run).filter(Run.id == run_id).update(
             {Run.error_message: message}, synchronize_session=False
         )
@@ -1174,8 +1205,11 @@ async def run_generation_background(
         owns_status = _run_owns_project_status(db, run_id)
         delivery_unknown = False
         if delivered_posts is None:
-            # The service may have committed posts before raising.
-            saved = _count_saved_posts(db, run_id)
+            # The service may have committed posts before raising. Prefer the count
+            # recorded in that commit: a paid regeneration of a placeholder since
+            # then must not erase its refund (Codex review of 5f1096d).
+            recorded = _recorded_delivery(db, run_id)
+            saved = recorded if recorded is not None else _count_saved_posts(db, run_id)
             if saved is None:
                 delivery_unknown = True  # can't tell: never refund blindly
             elif saved:
@@ -1877,6 +1911,7 @@ async def regenerate(
             db=db,
             project_id=input.project_id,
             post_ids=valid_post_ids,
+            run_id=db_run.id,
         )
         regenerated = int(result.get("posts_regenerated", 0))  # committed by the service
 

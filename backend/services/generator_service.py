@@ -259,6 +259,7 @@ class GeneratorService:
         project_id: str,
         post_ids: List[str],
         feedback: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Regenerate specific posts with new content
@@ -268,6 +269,8 @@ class GeneratorService:
             project_id: Project ID
             post_ids: List of post IDs to regenerate
             feedback: Optional feedback/instructions for regeneration
+            run_id: The regeneration run; replacements commit only while it is
+                still active (Codex review of 5f1096d)
 
         Returns:
             Dict with regeneration results including updated posts
@@ -417,6 +420,11 @@ class GeneratorService:
                     f"{len(original_posts)})"
                 )
 
+            if run_id:
+                # A regeneration closed by the reconciler must not overwrite posts
+                # edited since; the count is recorded in the same commit.
+                lock_active_run(db, run_id)
+                record_delivery(db, run_id, posts_updated)
             db.commit()
             logger.info(
                 f"Successfully regenerated {posts_updated} posts"
