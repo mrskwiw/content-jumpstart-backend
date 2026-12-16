@@ -15,7 +15,7 @@ describe.each(pages)('legal page %s', (page) => {
   const html = fs.readFileSync(path.join(dir, page), 'utf8');
 
   it('has no hyperlink without text', () => {
-    const empty = html.match(/<a\s[^>]*\bhref="[^>]*>(?:\s|<br\s*\/?>)*<\/a>/gi);
+    const empty = html.match(/<a\s[^>]*\bhref\s*=[^>]*>(?:\s|<br\s*\/?>)*<\/a>/gi);
     expect(empty).toBeNull();
   });
 
@@ -29,26 +29,38 @@ describe.each(pages)('legal page %s', (page) => {
   });
 });
 
+const script = path.resolve(__dirname, '../../../../scripts/termlyLinks.mjs');
+
+/** Run the cleanup script's two passes in a real Node ESM process (Jest can't import .mjs). */
+function clean(input: string): string {
+  const moduleUrl = 'file:///' + script.split(path.sep).join('/');
+  const code = [
+    'const m = await import(' + JSON.stringify(moduleUrl) + ');',
+    'process.stdout.write(m.dedupeIds(m.fixEmptyLinks(' + JSON.stringify(input) + ')));',
+  ].join(' ');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    encoding: 'utf8',
+  });
+  if (run.stderr) throw new Error(run.stderr);
+  return run.stdout;
+}
+
 describe('Termly cleanup (scripts/termlyLinks.mjs)', () => {
   it('keeps named fragment targets and drops nameless links', () => {
-    const script = path.resolve(__dirname, '../../../../scripts/termlyLinks.mjs');
     const input =
       '<a name="_ynub0jdx8pob"></a><a href="#software"></a>' +
       '<a href="https://youradchoices.ca/"></a><a href="https://x.test/">X</a>' +
       '<span id="control">a</span><span id="control">b</span>';
-    const moduleUrl = 'file:///' + script.split(path.sep).join('/');
-    const code = [
-      'const m = await import(' + JSON.stringify(moduleUrl) + ');',
-      'process.stdout.write(m.dedupeIds(m.fixEmptyLinks(' + JSON.stringify(input) + ')));',
-    ].join(' ');
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
-      encoding: 'utf8',
-    });
-    expect(run.stderr).toBe('');
-    expect(run.stdout).toBe(
+    expect(clean(input)).toBe(
       '<a name="_ynub0jdx8pob"></a><a href="https://x.test/">X</a>' +
         '<span id="control">a</span><span>b</span>'
     );
+  });
+
+  it('keeps single-quoted targets and strips href from target-links', () => {
+    expect(
+      clean(`<a name='choices'></a><a id="choices2" href="#control"></a><a href='#x'></a>`)
+    ).toBe(`<a name='choices'></a><a id="choices2"></a>`);
   });
 
   it('keeps the Terms fragment targets that links point to', () => {

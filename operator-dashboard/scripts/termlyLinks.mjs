@@ -6,16 +6,22 @@
 // and surfaced Termly request forms the published copy doesn't show).
 
 const EMPTY_LINK = /<a\s([^>]*)>(?:\s|<br\s*\/?>)*<\/a>/gi;
+const TARGET_ATTR = /(?:^|\s)(?:name|id)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/i;
+const HREF_ATTR = /(?:^|\s)href\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/gi;
 
 /**
- * Remove text-less hyperlinks, keeping fragment targets.
+ * Remove text-less hyperlinks, keeping fragment targets. An empty anchor that is
+ * both a target and a link keeps the target and loses its href, so it is no
+ * longer a nameless tab stop (Codex review of 3ddfc8d).
  * @param {string} input HTML fragment
  * @returns {string} HTML whose links all have text
  */
 export function fixEmptyLinks(input) {
-  return input.replace(EMPTY_LINK, (match, attrs) =>
-    /\b(name|id)="/i.test(attrs) ? match : ''
-  );
+  return input.replace(EMPTY_LINK, (match, attrs) => {
+    if (!TARGET_ATTR.test(attrs)) return '';
+    const kept = attrs.replace(HREF_ATTR, '').trim();
+    return kept === attrs.trim() ? match : `<a ${kept}></a>`;
+  });
 }
 
 /**
