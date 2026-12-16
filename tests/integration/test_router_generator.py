@@ -2703,3 +2703,125 @@ class TestCodexReview5f1096d:
         monkeypatch.undo()
         db_session.expire_all()
         assert db_session.get(Run, "run-retry").status == "succeeded"
+
+
+class TestCodexReview2ec05c1:
+    """Codex review of 2ec05c1: lost commit acknowledgements, unreadable delivery
+    records, and takeovers that must keep the status the claim would restore."""
+
+    def test_a_lost_commit_ack_does_not_refund_delivered_regenerations(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        test_user_a,
+        db_session,
+        monkeypatch,
+    ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+        from backend.routers import generator as gen_router
+        from backend.services.run_guard import record_delivery
+
+        db_session.add_all(
+            [
+                Post(
+                    id=f"post-ack-{i}",
+                    project_id=project_with_brief.id,
+                    run_id="run-1",
+                    content=f"Original {i}",
+                    template_id=1,
+                    target_platform="linkedin",
+                    status="flagged",
+                )
+                for i in range(2)
+            ]
+        )
+        db_session.commit()
+
+        async def commits_then_loses_the_ack(db, run_id=None, **_):
+            record_delivery(db, run_id, 2)
+            db.commit()
+            raise ConnectionError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(
+            gen_router.generator_service, "regenerate_posts", commits_then_loses_the_ack
+        )
+        before = test_user_a.credit_balance
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ["post-ack-0", "post-ack-1"]},
+        )
+        assert response.status_code == 500
+        db_session.expire_all()
+        charged = before - db_session.get(User, test_user_a.id).credit_balance
+        assert charged == 2 * CONTENT_COSTS["social_post"]  # delivered: not refunded
+
+    def test_an_unreadable_delivery_record_is_flagged_not_refunded(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-unread", minutes_ago=1)
+        _saved_posts(db_session, project_with_brief, "run-unread", 4)
+        monkeypatch.setattr(gen_router, "_recorded_delivery", lambda db, run_id: (False, None))
+        before = _balance(db_session, test_user_a)
+        _run_background(
+            db_session,
+            monkeypatch,
+            error=RuntimeError("post-save verification failed"),
+            run_id="run-unread",
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=4,
+        )
+        assert _balance(db_session, test_user_a) == before
+        assert "REFUND UNCERTAIN" in db_session.get(Run, "run-unread").error_message
+
+    def test_a_claim_over_a_delivered_settlement_carries_qa(self, project_with_brief, db_session):
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "generating"
+        db_session.add(
+            Run(
+                id="run-settling-qa",
+                project_id=project_with_brief.id,
+                status="failed",
+                error_message="Reconciled: settlement in progress (stalled)",
+                logs=[
+                    {"timestamp": "t", "message": "Project status before generation: draft"},
+                    {"timestamp": "t", "message": "Delivered at save: 2 posts"},
+                ],
+            )
+        )
+        db_session.commit()
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None and claimed[1] == "qa"
+
+    def test_newer_regenerations_do_not_hide_the_claims_status(
+        self, project_with_brief, db_session
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "delivered"
+        db_session.commit()
+        first, _ = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        now = datetime.now(timezone.utc)
+        db_session.query(Run).filter(Run.id == first.id).update(
+            {Run.started_at: now - timedelta(minutes=90)}
+        )
+        for i in range(6):
+            db_session.add(
+                Run(
+                    id=f"run-regen-{i}",
+                    project_id=project_with_brief.id,
+                    status="succeeded",
+                    started_at=now - timedelta(minutes=80 - i),
+                )
+            )
+        db_session.commit()
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None and claimed[1] == "delivered"

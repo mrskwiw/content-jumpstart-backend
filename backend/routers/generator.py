@@ -200,19 +200,21 @@ def _start_generation_run(
         if prior_status == PROJECT_STATUS_GENERATING:
             # ``generating`` is an earlier run's claim, not the project's real status:
             # a stalled run being taken over, or one already closed whose settlement
-            # hasn't restored the project yet. Carry forward the status the newest
-            # such run recorded, so this claim's cleanup restores it (Codex reviews
-            # of f3014e6 and 5f1096d).
+            # hasn't restored the project yet. Carry forward the status that run
+            # would restore: ``qa`` if it recorded delivered posts, else the status
+            # it recorded before it ran. Regenerations record neither and are skipped
+            # with no limit, so newer ones can't hide the claim's run (Codex reviews
+            # of f3014e6, 5f1096d and 2ec05c1).
             for (stale_logs,) in (
                 db.query(Run.logs)
                 .filter(Run.project_id == project_id)
                 .order_by(Run.started_at.desc())
-                .limit(5)
                 .all()
             ):
                 carried = _prior_status_from_logs(stale_logs)
                 if carried:
-                    prior_status = carried
+                    delivered = delivered_from_logs(stale_logs)
+                    prior_status = PROJECT_STATUS_AFTER_GENERATION if delivered else carried
                     break
         unfinished.filter(Run.started_at < cutoff).update(
             {
@@ -306,15 +308,23 @@ def _run_owns_project_status(db: Session, run_id: str) -> bool:
     return not (error or "").startswith(("Superseded:", RECONCILED_PREFIX))
 
 
-def _recorded_delivery(db: Session, run_id: str) -> Optional[int]:
-    """The delivered count the service recorded with the posts (None: none or unreadable)."""
+def _recorded_delivery(db: Session, run_id: str) -> tuple[bool, Optional[int]]:
+    """The delivered count the service recorded with the posts.
+
+    Returns:
+        ``(readable, count)``: ``(True, None)`` means no count was recorded (a
+        legacy run or nothing saved), so counting posts is safe; ``(False,
+        None)`` means the read failed and delivery is unknown. A failed read
+        must not fall back to counting posts, which a later paid regeneration
+        may have repaired (Codex review of 2ec05c1).
+    """
     try:
         db.rollback()  # a fresh read, after the service's failed transaction
-        return delivered_from_logs(db.query(Run.logs).filter(Run.id == run_id).scalar())
+        return True, delivered_from_logs(db.query(Run.logs).filter(Run.id == run_id).scalar())
     except Exception as err:
         logger.error(f"Could not read run {run_id}'s recorded delivery: {err}")
         db.rollback()
-        return None
+        return False, None
 
 
 def _count_saved_posts(db: Session, run_id: str, *, include_deleted: bool = False) -> Optional[int]:
@@ -1208,8 +1218,13 @@ async def run_generation_background(
             # The service may have committed posts before raising. Prefer the count
             # recorded in that commit: a paid regeneration of a placeholder since
             # then must not erase its refund (Codex review of 5f1096d).
-            recorded = _recorded_delivery(db, run_id)
-            saved = recorded if recorded is not None else _count_saved_posts(db, run_id)
+            readable, recorded = _recorded_delivery(db, run_id)
+            if not readable:
+                saved = None  # unknown: flagged below, never refunded blindly
+            elif recorded is not None:
+                saved = recorded
+            else:
+                saved = _count_saved_posts(db, run_id)
             if saved is None:
                 delivery_unknown = True  # can't tell: never refund blindly
             elif saved:
@@ -1989,18 +2004,33 @@ async def regenerate(
     except Exception as e:
         logger.error(f"Regeneration failed: {str(e)}", exc_info=True)
 
+        refund_warning: Optional[str] = None
+        if regenerated is None:
+            # The service may have committed before raising (e.g. a lost commit
+            # acknowledgement): its recorded count says what was delivered. An
+            # unreadable count is never refunded blindly (Codex review of 2ec05c1).
+            readable, recorded = _recorded_delivery(db, db_run.id)
+            if not readable:
+                refund_warning = (
+                    "⚠️ REFUND UNCERTAIN: could not read what this regeneration delivered; "
+                    "check its posts and the credit ledger before refunding"
+                )
+            elif recorded:
+                regenerated = recorded
+
         # CREDIT REFUND: the whole charge if nothing was regenerated, otherwise
         # only the posts that failed, once.
-        refund_warning = _settle_failed_run(
-            db,
-            user_id=cast(str, current_user.id),
-            run_id=db_run.id,
-            charged_posts=num_posts_to_regenerate,
-            delivered_posts=regenerated,
-            partial_settled=partial_settled,
-            target_platform=regenerate_target_platform,
-            action="regenerated",
-        )
+        if refund_warning is None:
+            refund_warning = _settle_failed_run(
+                db,
+                user_id=cast(str, current_user.id),
+                run_id=db_run.id,
+                charged_posts=num_posts_to_regenerate,
+                delivered_posts=regenerated,
+                partial_settled=partial_settled,
+                target_platform=regenerate_target_platform,
+                action="regenerated",
+            )
 
         error_message = str(e) + (f" {refund_warning}" if refund_warning else "")
         _finish_run(db, db_run.id, status="failed", error_message=error_message)
