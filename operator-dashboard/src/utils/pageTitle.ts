@@ -12,7 +12,8 @@ const EXACT: Record<string, string> = {
   '/verify-email': 'Verify email',
   '/portfolio-notice': 'Portfolio notice',
   '/subscribe': 'Subscribe',
-  '/payment-success': 'Payment successful',
+  // Outcome-neutral: the page may show a failed or invalid payment (Codex review of 4a72a49).
+  '/payment-success': 'Payment status',
   '/privacy': 'Privacy Policy',
   '/privacy-policy': 'Privacy Policy',
   '/terms': 'Terms of Service',
@@ -22,6 +23,13 @@ const EXACT: Record<string, string> = {
   '/dashboard': 'Overview',
   '/dashboard/clients/new': 'New client',
 };
+
+/** Detail pages, so moving from a list into an item changes the title (Codex review of 4a72a49). */
+const PATTERNS: Array<[RegExp, string]> = [
+  [/^\/dashboard\/clients\/[^/]+\/keywords$/, 'Client keywords'],
+  [/^\/dashboard\/clients\/[^/]+$/, 'Client'],
+  [/^\/dashboard\/projects\/[^/]+$/, 'Project'],
+];
 
 const PREFIXES: Array<[string, string]> = [
   ['/dashboard/research-tools/client-research', 'Client Research'],
@@ -57,6 +65,7 @@ export function pageTitle(pathname: string): string {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const name =
     EXACT[path] ??
+    PATTERNS.find(([pattern]) => pattern.test(path))?.[1] ??
     PREFIXES.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))?.[1];
   return name ? `${name} · ${APP_NAME}` : APP_NAME;
 }

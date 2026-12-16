@@ -1,19 +1,21 @@
-// a11y-005: Termly exports some links with no text. A text-less in-page anchor is an
-// invisible duplicate, so it is dropped. A text-less external link would hide a real
-// destination (e.g. the ad opt-out sites), so its address becomes the link text.
+// a11y-005: Termly exports some links with no text. A text-less link was invisible on
+// the page, so removing it changes nothing a sighted reader sees and leaves the legal
+// copy as published; screen readers no longer announce a nameless link. Anchors with a
+// name or id are fragment targets (e.g. /terms#_ynub0jdx8pob) and are kept (Codex
+// review of 4a72a49: showing hosts instead put opt-out links under the wrong region
+// and surfaced Termly request forms the published copy doesn't show).
+
+const EMPTY_LINK = /<a\s([^>]*)>(?:\s|<br\s*\/?>)*<\/a>/gi;
 
 /**
- * Drop text-less in-page anchors and give text-less external links their host as text.
+ * Remove text-less hyperlinks, keeping fragment targets.
  * @param {string} input HTML fragment
- * @returns {string} HTML with no empty links
+ * @returns {string} HTML whose links all have text
  */
 export function fixEmptyLinks(input) {
-  return input.replace(/<a\s([^>]*)>(?:\s|<br\s*\/?>)*<\/a>/gi, (_m, attrs) => {
-    const href = /href="([^"]*)"/i.exec(attrs)?.[1] ?? '';
-    if (!/^https?:\/\//i.test(href)) return '';
-    const label = href.replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '');
-    return `<a ${attrs}>${label}</a>`;
-  });
+  return input.replace(EMPTY_LINK, (match, attrs) =>
+    /\b(name|id)="/i.test(attrs) ? match : ''
+  );
 }
 
 /**
