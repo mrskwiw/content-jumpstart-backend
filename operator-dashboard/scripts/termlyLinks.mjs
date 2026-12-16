@@ -1,38 +1,48 @@
-// a11y-005: Termly exports some links with no text. A text-less link was invisible on
-// the page, so removing it changes nothing a sighted reader sees and leaves the legal
-// copy as published; screen readers no longer announce a nameless link. Anchors with a
-// name or id are fragment targets (e.g. /terms#_ynub0jdx8pob) and are kept (Codex
-// review of 4a72a49: showing hosts instead put opt-out links under the wrong region
-// and surfaced Termly request forms the published copy doesn't show).
+// Accessibility cleanup for Termly legal exports (a11y-005, a11y-006).
+//
+// A text-less link was invisible on the page, so removing it leaves the published
+// legal copy unchanged while screen readers stop announcing a nameless link.
+// - An anchor with a name or id is a fragment target (e.g. /terms#_ynub0jdx8pob):
+//   it is kept, and loses its href only if it has no accessible name.
+// - A link named by aria-label, aria-labelledby or title is left alone.
+// These are regexes over Termly's regular export, not a general HTML parser. The
+// jsdom-based test in src/components/legal/__tests__/legalContent.test.ts is the
+// backstop: it parses each checked-in page and fails on any nameless link or
+// duplicate id (Codex reviews of 3ddfc8d and be97934).
 
-const EMPTY_LINK = /<a\s([^>]*)>(?:\s|<br\s*\/?>)*<\/a>/gi;
-const TARGET_ATTR = /(?:^|\s)(?:name|id)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/i;
-const HREF_ATTR = /(?:^|\s)href\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/gi;
+const ATTRS = String.raw`((?:[^>"']|"[^"]*"|'[^']*')*)`; // attributes; a quoted '>' is allowed
+const EMPTY_LINK = new RegExp(String.raw`<a(\s${ATTRS})>(?:\s|<br\s*\/?>)*<\/a>`, 'gi');
+const VALUE = String.raw`(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))`;
+const TARGET_ATTR = new RegExp(String.raw`(?:^|\s)(?:name|id)${VALUE}`, 'i');
+const NAMED_ATTR = new RegExp(String.raw`(?:^|\s)(?:aria-label|aria-labelledby|title)${VALUE}`, 'i');
+const HREF = String.raw`(?:^|\s)href${VALUE}?(?=\s|$)`; // valueless `href` too
 
 /**
- * Remove text-less hyperlinks, keeping fragment targets. An empty anchor that is
- * both a target and a link keeps the target and loses its href, so it is no
- * longer a nameless tab stop (Codex review of 3ddfc8d).
+ * Remove text-less hyperlinks; keep fragment targets and links named another way.
  * @param {string} input HTML fragment
- * @returns {string} HTML whose links all have text
+ * @returns {string} HTML whose links all have an accessible name
  */
 export function fixEmptyLinks(input) {
   return input.replace(EMPTY_LINK, (match, attrs) => {
-    if (!TARGET_ATTR.test(attrs)) return '';
-    const kept = attrs.replace(HREF_ATTR, '').trim();
-    return kept === attrs.trim() ? match : `<a ${kept}></a>`;
+    if (NAMED_ATTR.test(attrs)) return match;
+    const hasHref = new RegExp(HREF, 'i').test(attrs);
+    if (!TARGET_ATTR.test(attrs)) return hasHref ? '' : match;
+    if (!hasHref) return match;
+    return `<a ${attrs.replace(new RegExp(HREF, 'gi'), '').trim()}></a>`;
   });
 }
 
 /**
  * Keep the first element with each id and drop the id from later repeats (a11y-006).
  * Termly repeats `id="control"` on every privacy-policy heading; nothing links to them.
+ * Both quote styles count, so a single-quoted repeat can't shadow a later heading.
  * @param {string} input HTML fragment
  * @returns {string} HTML with unique ids
  */
 export function dedupeIds(input) {
   const seen = new Set();
-  return input.replace(/\sid="([^"]+)"/g, (match, id) => {
+  return input.replace(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (match, dq, sq) => {
+    const id = dq ?? sq;
     if (seen.has(id)) return '';
     seen.add(id);
     return match;

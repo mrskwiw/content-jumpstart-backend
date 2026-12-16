@@ -11,21 +11,43 @@ import path from 'node:path';
 const dir = path.resolve(__dirname, '../../../content/legal');
 const pages = ['terms.html', 'cookies.html', 'privacy.html'];
 
-describe.each(pages)('legal page %s', (page) => {
-  const html = fs.readFileSync(path.join(dir, page), 'utf8');
+/** Parse an HTML fragment the way the page renders it (jsdom). */
+function parse(html: string): Document {
+  return new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+}
 
-  it('has no hyperlink without text', () => {
-    const empty = html.match(/<a\s[^>]*\bhref\s*=[^>]*>(?:\s|<br\s*\/?>)*<\/a>/gi);
-    expect(empty).toBeNull();
+/** Links a screen reader would announce without a name. */
+function namelessLinks(doc: Document): string[] {
+  return [...doc.querySelectorAll('a[href]')]
+    .filter(
+      (a) =>
+        !a.textContent?.trim() &&
+        !a.getAttribute('aria-label') &&
+        !a.getAttribute('aria-labelledby') &&
+        !a.getAttribute('title')
+    )
+    .map((a) => a.outerHTML);
+}
+
+/** Ids used more than once. */
+function duplicateIds(doc: Document): string[] {
+  const ids = [...doc.querySelectorAll('[id]')].map((el) => el.id);
+  return ids.filter((id, i) => ids.indexOf(id) !== i);
+}
+
+describe.each(pages)('legal page %s', (page) => {
+  const doc = parse(fs.readFileSync(path.join(dir, page), 'utf8'));
+
+  it('has no link without an accessible name', () => {
+    expect(namelessLinks(doc)).toEqual([]);
   });
 
   it('has exactly one h1', () => {
-    expect(html.match(/<h1[\s>]/gi)).toHaveLength(1);
+    expect(doc.querySelectorAll('h1')).toHaveLength(1);
   });
 
   it('has no duplicate ids', () => {
-    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids.length).toBe(new Set(ids).size);
+    expect(duplicateIds(doc)).toEqual([]);
   });
 });
 
@@ -61,6 +83,22 @@ describe('Termly cleanup (scripts/termlyLinks.mjs)', () => {
     expect(
       clean(`<a name='choices'></a><a id="choices2" href="#control"></a><a href='#x'></a>`)
     ).toBe(`<a name='choices'></a><a id="choices2"></a>`);
+  });
+
+  it('handles the edge cases the parser-based checks catch (Codex review of be97934)', () => {
+    const named = '<a id="c1" href="/choices" aria-label="Manage privacy choices"></a>';
+    expect(clean(named)).toBe(named);
+
+    const out = parse(
+      clean(
+        '<a id="c2" href></a><a id="c3" data-rule="age > 18" href="#rights"></a>' +
+          `<a id='c4'></a><h2 id="c4">Privacy choices</h2>`
+      )
+    );
+    expect(namelessLinks(out)).toEqual([]);
+    expect(duplicateIds(out)).toEqual([]);
+    expect(out.getElementById('c2')).not.toBeNull();
+    expect(out.getElementById('c3')).not.toBeNull();
   });
 
   it('keeps the Terms fragment targets that links point to', () => {
