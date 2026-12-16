@@ -365,6 +365,18 @@ async def lifespan(app: FastAPI):
     else:
         print(">> Media scheduler: disabled (set RUN_SCHEDULER=true to enable)")
 
+    # BUGS #286: settle generation runs whose worker died (on by default).
+    from backend.services import run_reconciler
+
+    reconciler_stop: Optional[asyncio.Event] = None
+    reconciler_task = None
+    if run_reconciler.enabled():
+        reconciler_stop = asyncio.Event()
+        reconciler_task = asyncio.create_task(run_reconciler.reconciler_loop(reconciler_stop))
+        print(">> Run reconciler: ENABLED")
+    else:
+        print(">> Run reconciler: disabled (RUN_RECONCILER=false)")
+
     yield  # Application runs here
 
     # Shutdown
@@ -372,6 +384,7 @@ async def lifespan(app: FastAPI):
     for stop_event, task in (
         (scheduler_stop, scheduler_task),
         (media_scheduler_stop, media_scheduler_task),
+        (reconciler_stop, reconciler_task),
     ):
         if task is not None and stop_event is not None:
             stop_event.set()

@@ -36,6 +36,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-testing-only-min-32-cha
 # by column default) and then log in for real, so the gate is off by default here and the
 # tests that are ABOUT the gate turn it on explicitly (see test_email_verification_api.py).
 os.environ.setdefault("REQUIRE_EMAIL_VERIFICATION", "false")
+os.environ.setdefault("RUN_RECONCILER", "false")  # BUGS #286: no background reconciler in tests
 
 
 @pytest.fixture(autouse=True)
