@@ -1562,7 +1562,9 @@ class TestCodexReviewEf62b85:
             headers=auth_headers_user_a,
             json={"project_id": project_with_brief.id, "post_ids": ["post-late-0", "post-late-1"]},
         )
-        assert response.status_code == 500
+        # The replacement was delivered: a late error must not report a failure
+        # that invites a paid retry (Codex review of 03e06a8).
+        assert response.status_code == 200
         db_session.expire_all()
         # One replacement was committed before the late error: it stays billed.
         charged = before - db_session.get(User, test_user_a.id).credit_balance
@@ -2609,7 +2611,7 @@ class TestCodexReview5f1096d:
         record = src.index("record_delivery(db, run_id, posts_updated)")
         commit = src.index("db.commit()", lock)
         assert lock < record < commit
-        assert "run_id=db_run.id" in inspect.getsource(gen_router.regenerate)
+        assert "run_id=run_id" in inspect.getsource(gen_router.regenerate)
 
     def test_worker_recovery_settles_from_the_recorded_count(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
@@ -2752,7 +2754,10 @@ class TestCodexReview2ec05c1:
             headers=auth_headers_user_a,
             json={"project_id": project_with_brief.id, "post_ids": ["post-ack-0", "post-ack-1"]},
         )
-        assert response.status_code == 500
+        # Delivered: reported as a success, so the customer isn't invited to pay
+        # for the same posts again (Codex review of 03e06a8).
+        assert response.status_code == 200
+        assert response.json()["status"] == "succeeded"
         db_session.expire_all()
         charged = before - db_session.get(User, test_user_a.id).credit_balance
         assert charged == 2 * CONTENT_COSTS["social_post"]  # delivered: not refunded
@@ -2825,3 +2830,218 @@ class TestCodexReview2ec05c1:
         db_session.commit()
         claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
         assert claimed is not None and claimed[1] == "delivered"
+
+
+def _flagged_posts(db_session, project, prefix, count):
+    db_session.add_all(
+        [
+            Post(
+                id=f"{prefix}-{i}",
+                project_id=project.id,
+                run_id="run-1",
+                content=f"Original {i}",
+                template_id=1,
+                target_platform="linkedin",
+                status="flagged",
+            )
+            for i in range(count)
+        ]
+    )
+    db_session.commit()
+    return [f"{prefix}-{i}" for i in range(count)]
+
+
+class TestCodexReview03e06a8:
+    """Codex review of 03e06a8: locked delivery reads, delivered regenerations
+    reported as success, run markers kept across terminal updates, expired ids in
+    the failure handler, and a bounded takeover scan."""
+
+    def test_the_delivery_read_takes_the_run_lock(
+        self, project_with_brief, db_session, monkeypatch
+    ):
+        from sqlalchemy.exc import OperationalError
+        from sqlalchemy.orm import Query
+
+        from backend.routers import generator as gen_router
+
+        db_session.add(Run(id="run-lockread", project_id=project_with_brief.id, status="running"))
+        db_session.commit()
+
+        def lock_timeout(self, *a, **k):
+            raise OperationalError("SELECT ... FOR UPDATE", {}, Exception("lock timeout"))
+
+        monkeypatch.setattr(Query, "with_for_update", lock_timeout)
+        # A lock that can't be taken means an in-flight commit: delivery unknown.
+        assert gen_router._recorded_delivery(db_session, "run-lockread") == (False, None)
+
+    def test_a_partly_delivered_lost_ack_succeeds_and_refunds_the_shortfall(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+        from backend.routers import generator as gen_router
+        from backend.services.run_guard import record_delivery
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-half", 2)
+
+        async def one_then_lost_ack(db, run_id=None, **_):
+            record_delivery(db, run_id, 1)
+            db.commit()
+            raise ConnectionError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", one_then_lost_ack)
+        before = test_user_a.credit_balance
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ids},
+        )
+        assert response.status_code == 200
+        db_session.expire_all()
+        charged = before - db_session.get(User, test_user_a.id).credit_balance
+        assert charged == 1 * CONTENT_COSTS["social_post"]
+        run = db_session.get(Run, response.json()["id"])
+        assert run.status == "succeeded"
+        assert any("Delivered at save: 1" in e["message"] for e in run.logs)
+
+    def test_a_terminal_log_update_keeps_the_run_markers(self, project_with_brief, db_session):
+        from backend.routers import generator as gen_router
+
+        db_session.add(
+            Run(
+                id="run-markers",
+                project_id=project_with_brief.id,
+                status="running",
+                logs=[
+                    {"timestamp": "t", "message": "Project status before generation: draft"},
+                    {"timestamp": "t", "message": "Delivered at save: 3 posts"},
+                ],
+            )
+        )
+        db_session.commit()
+        assert gen_router._finish_run(
+            db_session,
+            "run-markers",
+            status="succeeded",
+            logs=[{"timestamp": "t", "message": "Generated 3 posts"}],
+        )
+        db_session.expire_all()
+        messages = [e["message"] for e in db_session.get(Run, "run-markers").logs]
+        assert messages == [
+            "Project status before generation: draft",
+            "Delivered at save: 3 posts",
+            "Generated 3 posts",
+        ]
+
+    def test_a_takeover_after_a_failed_qa_write_carries_qa(self, project_with_brief, db_session):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "draft"
+        db_session.commit()
+        first, _ = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        from backend.services.run_guard import record_delivery
+
+        record_delivery(db_session, first.id, 2)
+        db_session.commit()
+        # The QA status write failed: the project stays ``generating``, and the
+        # terminal update replaces the run's logs.
+        gen_router._finish_run(
+            db_session, first.id, status="succeeded", logs=[{"timestamp": "t", "message": "done"}]
+        )
+        db_session.query(Run).filter(Run.id == first.id).update(
+            {Run.started_at: datetime.now(timezone.utc) - timedelta(minutes=90)}
+        )
+        db_session.commit()
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None and claimed[1] == "qa"
+
+    def test_a_legacy_takeover_counts_saved_posts(self, project_with_brief, db_session):
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "generating"
+        db_session.add(
+            Run(
+                id="run-legacy",
+                project_id=project_with_brief.id,
+                status="failed",
+                error_message="Reconciled: settlement in progress (stalled)",
+                logs=[{"timestamp": "t", "message": "Project status before generation: draft"}],
+            )
+        )
+        db_session.commit()
+        _saved_posts(db_session, project_with_brief, "run-legacy", 1)
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None and claimed[1] == "qa"
+
+    def test_a_claim_older_than_a_page_of_regenerations_is_still_found(
+        self, project_with_brief, db_session
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        project_with_brief.status = "delivered"
+        db_session.commit()
+        first, _ = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        now = datetime.now(timezone.utc)
+        db_session.query(Run).filter(Run.id == first.id).update(
+            {Run.started_at: now - timedelta(minutes=200)}
+        )
+        for i in range(gen_router._TAKEOVER_SCAN_PAGE * 2 + 3):
+            db_session.add(
+                Run(
+                    id=f"run-page-{i:03d}",
+                    project_id=project_with_brief.id,
+                    status="succeeded",
+                    started_at=now - timedelta(minutes=150 - i),
+                )
+            )
+        db_session.commit()
+        claimed = gen_router._start_generation_run(db_session, project_with_brief.id, False)
+        assert claimed is not None and claimed[1] == "delivered"
+
+    def test_an_expired_run_id_cannot_skip_the_failure_handler(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from sqlalchemy import event
+
+        from backend.routers import generator as gen_router
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-exp", 1)
+        engine = db_session.get_bind()
+        armed = {"on": False}
+
+        def fail_first_run_read(conn, cursor, statement, params, context, executemany):
+            if (
+                armed["on"]
+                and statement.lstrip().upper().startswith("SELECT")
+                and ("FROM runs" in statement)
+            ):
+                armed["on"] = False
+                raise RuntimeError("connection lost")
+
+        async def rolls_back_then_fails(db, **_):
+            db.rollback()  # expires db_run, as the service does on a commit error
+            armed["on"] = True
+            raise RuntimeError("commit failed")
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", rolls_back_then_fails)
+        event.listen(engine, "before_cursor_execute", fail_first_run_read)
+        try:
+            try:
+                response = client.post(
+                    "/api/generator/regenerate",
+                    headers=auth_headers_user_a,
+                    json={"project_id": project_with_brief.id, "post_ids": ids},
+                )
+                assert response.status_code == 500
+            except RuntimeError:
+                pass  # the old handler let the read error escape unrecorded
+        finally:
+            event.remove(engine, "before_cursor_execute", fail_first_run_read)
+        db_session.expire_all()
+        run = db_session.query(Run).filter(Run.id != "run-1").order_by(Run.started_at.desc())
+        run = [r for r in run if r.project_id == project_with_brief.id][0]
+        assert run.status == "failed"
+        assert "REFUND UNCERTAIN" in (run.error_message or "")

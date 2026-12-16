@@ -35,7 +35,11 @@ from src.utils.template_parser import template_parser
 from backend.services import credit_service
 from backend.services.account_state import AccountSuspendedError
 from backend.services.credit_service import InsufficientCreditsError
-from backend.services.run_guard import ACTIVE_RUN_STATUSES, delivered_from_logs
+from backend.services.run_guard import (
+    ACTIVE_RUN_STATUSES,
+    DELIVERED_LOG_PREFIX,
+    delivered_from_logs,
+)
 from backend.pricing.credit_pricing import get_content_cost
 from backend.services.template_prerequisites import (
     check_template_prerequisites,
@@ -205,17 +209,9 @@ def _start_generation_run(
             # it recorded before it ran. Regenerations record neither and are skipped
             # with no limit, so newer ones can't hide the claim's run (Codex reviews
             # of f3014e6, 5f1096d and 2ec05c1).
-            for (stale_logs,) in (
-                db.query(Run.logs)
-                .filter(Run.project_id == project_id)
-                .order_by(Run.started_at.desc())
-                .all()
-            ):
-                carried = _prior_status_from_logs(stale_logs)
-                if carried:
-                    delivered = delivered_from_logs(stale_logs)
-                    prior_status = PROJECT_STATUS_AFTER_GENERATION if delivered else carried
-                    break
+            carried_status = _claimed_run_status(db, project_id)
+            if carried_status:
+                prior_status = carried_status
         unfinished.filter(Run.started_at < cutoff).update(
             {
                 Run.status: "failed",
@@ -248,6 +244,51 @@ def _start_generation_run(
     invalidate_related_caches("project", "projects", "client")
     db.refresh(run)
     return run, prior_status
+
+
+_TAKEOVER_SCAN_PAGE = 25
+
+
+def _claimed_run_status(db: Session, project_id: str) -> Optional[str]:
+    """The status the project's latest generation claim would restore, if any.
+
+    Runs inside the caller's claim transaction, so it never rolls back (that
+    would release the project lock). Reads the project's runs newest first, a
+    page at a time, and stops at the first generation (the first run with a
+    prior-status record): regenerations record none, and there is no total
+    cutoff, so newer regenerations can't hide the claim (Codex reviews of
+    2ec05c1 and 03e06a8).
+
+    Returns:
+        ``qa`` when that generation delivered posts, else the status it recorded.
+        A legacy run with no delivered count is judged by its saved posts, as the
+        reconciler does (Codex review of 03e06a8).
+    """
+    offset = 0
+    while True:
+        page = (
+            db.query(Run.id, Run.logs)
+            .filter(Run.project_id == project_id)
+            .order_by(Run.started_at.desc(), Run.id.desc())
+            .offset(offset)
+            .limit(_TAKEOVER_SCAN_PAGE)
+            .all()
+        )
+        for stale_id, stale_logs in page:
+            carried = _prior_status_from_logs(stale_logs)
+            if not carried:
+                continue
+            delivered = delivered_from_logs(stale_logs)
+            if delivered is None:
+                delivered = (
+                    db.query(func.count(Post.id))
+                    .filter(Post.run_id == stale_id, Post.is_placeholder.isnot(True))
+                    .scalar()
+                )
+            return PROJECT_STATUS_AFTER_GENERATION if delivered else carried
+        if len(page) < _TAKEOVER_SCAN_PAGE:
+            return None
+        offset += _TAKEOVER_SCAN_PAGE
 
 
 def _debit_recorded(db: Session, run_id: str) -> Optional[bool]:
@@ -320,7 +361,12 @@ def _recorded_delivery(db: Session, run_id: str) -> tuple[bool, Optional[int]]:
     """
     try:
         db.rollback()  # a fresh read, after the service's failed transaction
-        return True, delivered_from_logs(db.query(Run.logs).filter(Run.id == run_id).scalar())
+        # Locked read: a commit whose acknowledgement was lost can still be finishing
+        # on the server, holding this row's lock. Waiting for it means the read sees
+        # its outcome, not the logs from before it (Codex review of 03e06a8). A lock
+        # timeout is a failed read: delivery unknown.
+        logs = db.query(Run.logs).filter(Run.id == run_id).with_for_update().scalar()
+        return True, delivered_from_logs(logs)
     except Exception as err:
         logger.error(f"Could not read run {run_id}'s recorded delivery: {err}")
         db.rollback()
@@ -585,9 +631,15 @@ def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
     Returns:
         True when the run was updated.
     """
-    values = {getattr(Run, key): value for key, value in fields.items() if value is not None}
     for attempt in (1, 2):
         try:
+            values = {
+                getattr(Run, key): value for key, value in fields.items() if value is not None
+            }
+            if fields.get("logs") is not None:
+                values[Run.logs] = _with_run_markers(
+                    db.query(Run.logs).filter(Run.id == run_id).scalar(), fields["logs"]
+                )
             updated = (
                 db.query(Run)
                 .filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES))
@@ -608,6 +660,25 @@ def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
             logger.warning(f"Run {run_id} was closed before its worker finished; leaving it")
         return bool(updated)
     return False
+
+
+def _with_run_markers(current_logs: Any, new_logs: list[Any]) -> list[Any]:
+    """``new_logs`` with the run's settlement markers carried over from ``current_logs``.
+
+    The prior-status and delivered-count entries are what takeover and the
+    reconciler read; a terminal update that replaces the logs must not drop
+    them (Codex review of 03e06a8).
+    """
+    kept = [
+        entry
+        for entry in current_logs or []
+        if isinstance(entry, dict)
+        and str(entry.get("message", "")).startswith(
+            (PRIOR_STATUS_LOG_PREFIX, DELIVERED_LOG_PREFIX)
+        )
+        and entry not in new_logs
+    ]
+    return kept + list(new_logs)
 
 
 def _partial_refund_log(refunded: int, owed_but_failed: int) -> Optional[str]:
@@ -1829,6 +1900,58 @@ async def generate_all(
     return db_run
 
 
+def _recover_delivered_regeneration(
+    db: Session,
+    *,
+    user_id: str,
+    run_id: str,
+    charged_posts: int,
+    delivered_posts: int,
+    partial_settled: bool,
+    target_platform: Optional[str],
+    error: Exception,
+) -> Optional[Run]:
+    """Close a regeneration whose replacements were committed before an error.
+
+    Settles any shortfall (once), records the run as succeeded with a note of the
+    late error, and returns the run for the API response (Codex review of
+    03e06a8).
+
+    Returns:
+        The run, or None when it can't be read back (the caller then reports the
+        failure; the settlement it made stands).
+    """
+    timestamp = datetime.now().isoformat()
+    logs = [
+        LogEntry(timestamp=timestamp, message=f"Regenerated {delivered_posts} posts"),
+        LogEntry(
+            timestamp=timestamp,
+            message=f"The posts were saved, then an error followed: {str(error)[:200]}",
+        ),
+    ]
+    if not partial_settled:
+        refunded, owed = _refund_undelivered_posts(
+            db,
+            user_id=user_id,
+            run_id=run_id,
+            charged_posts=charged_posts,
+            delivered_posts=delivered_posts,
+            target_platform=target_platform,
+            action="regenerated",
+        )
+        refund_message = _partial_refund_log(refunded, owed)
+        if refund_message:
+            logs.append(LogEntry(timestamp=timestamp, message=refund_message))
+    _finish_run(db, run_id, status="succeeded", logs=[log.model_dump() for log in logs])
+    try:
+        db.rollback()
+        return db.query(Run).filter(Run.id == run_id).populate_existing().first()
+    except Exception as err:
+        logger.error(f"Could not read back regeneration run {run_id}: {err}")
+        db.rollback()
+        return None
+
+
 @router.post("/regenerate", response_model=RunResponse)
 @strict_limiter.limit("20/hour")  # TR-004: Expensive AI regeneration (composite key: IP+user)
 async def regenerate(
@@ -1882,6 +2005,11 @@ async def regenerate(
 
     # Create Run record for regeneration
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)
+    # Plain values: a rollback expires ``db_run`` and ``current_user``, and reading
+    # an expired attribute queries the database, which can fail inside the failure
+    # handler before it records anything (Codex review of 03e06a8).
+    run_id = cast(str, db_run.id)
+    user_id = cast(str, current_user.id)
 
     # CREDIT DEDUCTION: Calculate and deduct credits for regeneration
     # Bill the platform regenerate_posts will actually generate on (the selected posts',
@@ -1892,28 +2020,28 @@ async def regenerate(
     try:
         credit_service.deduct_credits(
             db=db,
-            user_id=cast(str, current_user.id),
+            user_id=user_id,
             amount=credit_cost,
             description=f"Post regeneration: {num_posts_to_regenerate} posts",
-            reference_id=db_run.id,
+            reference_id=run_id,
             reference_type="run",
         )
         logger.info(
-            f"Deducted {credit_cost} credits from user {current_user.id} "
+            f"Deducted {credit_cost} credits from user {user_id} "
             f"for regenerating {num_posts_to_regenerate} posts"
         )
     except InsufficientCreditsError:
         # Delete the run record since we're not proceeding
-        crud.delete_run(db, db_run.id)
+        crud.delete_run(db, run_id)
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts_to_regenerate} posts. "
-            f"Your balance: {credit_service.live_balance(db, cast(str, current_user.id))} credits. "
+            f"Your balance: {credit_service.live_balance(db, user_id)} credits. "
             "Please purchase more credits.",
         )
 
     # Update run status to running
-    crud.update_run(db, db_run.id, status="running")
+    crud.update_run(db, run_id, status="running")
     regenerated: Optional[int] = None  # set once replacements are committed
     partial_settled = False  # the partial refund has run
 
@@ -1926,7 +2054,7 @@ async def regenerate(
             db=db,
             project_id=input.project_id,
             post_ids=valid_post_ids,
-            run_id=db_run.id,
+            run_id=run_id,
         )
         regenerated = int(result.get("posts_regenerated", 0))  # committed by the service
 
@@ -1960,7 +2088,7 @@ async def regenerate(
 
         try:
             usage_data = token_sync_service.sync_run_token_usage(
-                db=db, run_id=db_run.id, project_id=input.project_id
+                db=db, run_id=run_id, project_id=input.project_id
             )
             if usage_data:
                 logs.append(
@@ -1972,15 +2100,15 @@ async def regenerate(
                     )
                 )
         except Exception as cost_err:
-            logger.warning(f"Failed to sync token usage for run {db_run.id}: {cost_err}")
+            logger.warning(f"Failed to sync token usage for run {run_id}: {cost_err}")
 
         # Partial-failure refund: bill only the posts that were regenerated. Before
         # the run goes terminal, as in generation (Codex review of 9138460).
         partial_settled = True  # set first: even a failed attempt is logged as owed
         partially_refunded, refund_owed = _refund_undelivered_posts(
             db,
-            user_id=cast(str, current_user.id),
-            run_id=db_run.id,
+            user_id=user_id,
+            run_id=run_id,
             charged_posts=num_posts_to_regenerate,
             delivered_posts=regenerated,
             target_platform=regenerate_target_platform,
@@ -1992,13 +2120,13 @@ async def regenerate(
 
         _finish_run(
             db,
-            db_run.id,
+            run_id,
             status="succeeded",
             logs=[log.model_dump() for log in logs],
         )
 
         db.refresh(db_run)
-        logger.info(f"Regeneration completed successfully for run {db_run.id}")
+        logger.info(f"Regeneration completed successfully for run {run_id}")
         return db_run
 
     except Exception as e:
@@ -2009,7 +2137,7 @@ async def regenerate(
             # The service may have committed before raising (e.g. a lost commit
             # acknowledgement): its recorded count says what was delivered. An
             # unreadable count is never refunded blindly (Codex review of 2ec05c1).
-            readable, recorded = _recorded_delivery(db, db_run.id)
+            readable, recorded = _recorded_delivery(db, run_id)
             if not readable:
                 refund_warning = (
                     "⚠️ REFUND UNCERTAIN: could not read what this regeneration delivered; "
@@ -2018,13 +2146,30 @@ async def regenerate(
             elif recorded:
                 regenerated = recorded
 
+        if refund_warning is None and regenerated:
+            # The replacements were committed: this is a delivered regeneration,
+            # not a failure. Returning 500 would invite a retry that charges again
+            # and overwrites what the customer bought (Codex review of 03e06a8).
+            recovered = _recover_delivered_regeneration(
+                db,
+                user_id=user_id,
+                run_id=run_id,
+                charged_posts=num_posts_to_regenerate,
+                delivered_posts=regenerated,
+                partial_settled=partial_settled,
+                target_platform=regenerate_target_platform,
+                error=e,
+            )
+            if recovered is not None:
+                return recovered
+
         # CREDIT REFUND: the whole charge if nothing was regenerated, otherwise
         # only the posts that failed, once.
         if refund_warning is None:
             refund_warning = _settle_failed_run(
                 db,
-                user_id=cast(str, current_user.id),
-                run_id=db_run.id,
+                user_id=user_id,
+                run_id=run_id,
                 charged_posts=num_posts_to_regenerate,
                 delivered_posts=regenerated,
                 partial_settled=partial_settled,
@@ -2033,7 +2178,7 @@ async def regenerate(
             )
 
         error_message = str(e) + (f" {refund_warning}" if refund_warning else "")
-        _finish_run(db, db_run.id, status="failed", error_message=error_message)
+        _finish_run(db, run_id, status="failed", error_message=error_message)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Regeneration failed: {str(e)}",
