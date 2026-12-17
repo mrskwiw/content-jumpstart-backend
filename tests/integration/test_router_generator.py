@@ -1869,11 +1869,11 @@ class TestCodexReviewAa33813:
         )
         db_session.expire_all()
         assert db_session.get(User, test_user_a.id).credit_balance == before
-        finished = db_session.get(Run, run.id)
-        assert finished.status == "failed"
-        assert "REFUND UNCERTAIN" in finished.error_message
-        # Codex review of 891d214: review opens only for posts known to exist.
-        assert db_session.get(Project, project_with_brief.id).status == "draft"
+        # Delivery unknown: the run stays active and the project claimed, so a
+        # commit still finishing can't be recorded as a failure; the reconciler
+        # settles it (Codex review of 647c4bb). Nothing is refunded blindly.
+        assert db_session.get(Run, run.id).status == "running"
+        assert db_session.get(Project, project_with_brief.id).status == "generating"
 
 
 def _stale_paid_run(
@@ -2782,7 +2782,8 @@ class TestCodexReview2ec05c1:
             num_posts=4,
         )
         assert _balance(db_session, test_user_a) == before
-        assert "REFUND UNCERTAIN" in db_session.get(Run, "run-unread").error_message
+        # Left active for the reconciler (Codex review of 647c4bb).
+        assert db_session.get(Run, "run-unread").status == "running"
 
     def test_a_claim_over_a_delivered_settlement_carries_qa(self, project_with_brief, db_session):
         from backend.routers import generator as gen_router
@@ -3029,22 +3030,19 @@ class TestCodexReview03e06a8:
         monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", rolls_back_then_fails)
         event.listen(engine, "before_cursor_execute", fail_first_run_read)
         try:
-            try:
-                response = client.post(
-                    "/api/generator/regenerate",
-                    headers=auth_headers_user_a,
-                    json={"project_id": project_with_brief.id, "post_ids": ids},
-                )
-                assert response.status_code == 500
-            except RuntimeError:
-                pass  # the old handler let the read error escape unrecorded
+            response = client.post(
+                "/api/generator/regenerate",
+                headers=auth_headers_user_a,
+                json={"project_id": project_with_brief.id, "post_ids": ids},
+            )
         finally:
             event.remove(engine, "before_cursor_execute", fail_first_run_read)
+        # The handler ran (no unhandled read error) and reported the outcome as
+        # pending: delivery is unknown, so the run is left for the reconciler.
+        assert response.status_code == 202
+        assert response.json()["status"] == "running"
         db_session.expire_all()
-        run = db_session.query(Run).filter(Run.id != "run-1").order_by(Run.started_at.desc())
-        run = [r for r in run if r.project_id == project_with_brief.id][0]
-        assert run.status == "failed"
-        assert "REFUND UNCERTAIN" in (run.error_message or "")
+        assert db_session.get(Run, response.json()["id"]).status == "running"
 
 
 class TestCodexReview50569f8:
@@ -3153,3 +3151,84 @@ class TestCodexReview50569f8:
         db_session.commit()
         assert gen_router._lock_run_for_settlement(db_session, "run-sqlite") is True
         db_session.rollback()
+
+
+class TestCodexReview647c4bb:
+    """Codex review of 647c4bb: an unknown delivery (e.g. a lock timeout behind
+    a commit still finishing) leaves the run active, never failed."""
+
+    def test_a_delivery_lock_timeout_reports_pending_and_marks_nothing(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+        from backend.routers import generator as gen_router
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-lt", 2)
+
+        async def commit_in_flight(db, run_id=None, **_):
+            raise ConnectionError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", commit_in_flight)
+        monkeypatch.setattr(gen_router, "_recorded_delivery", lambda db, run_id: (False, None))
+        finished = []
+        real_finish = gen_router._finish_run
+
+        def spy_finish(db, run_id, **fields):
+            finished.append(fields)
+            return real_finish(db, run_id, **fields)
+
+        monkeypatch.setattr(gen_router, "_finish_run", spy_finish)
+        before = test_user_a.credit_balance
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ids},
+        )
+        assert response.status_code == 202
+        assert response.json()["status"] == "running"
+        assert finished == []  # no terminal write that could land over the commit
+        db_session.expire_all()
+        assert db_session.get(Run, response.json()["id"]).status == "running"
+        charged = before - db_session.get(User, test_user_a.id).credit_balance
+        assert charged == 2 * CONTENT_COSTS["social_post"]  # nothing refunded blindly
+
+    def test_the_reconciler_settles_a_run_left_active(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+        from backend.services.run_guard import record_delivery
+
+        project_with_brief.status = "generating"
+        db_session.commit()
+        _stale_paid_run(db_session, project_with_brief, test_user_a, "run-left", minutes_ago=1)
+        db_session.query(Run).filter(Run.id == "run-left").update(
+            {Run.logs: [{"timestamp": "t", "message": "Project status before generation: draft"}]}
+        )
+        db_session.commit()
+        monkeypatch.setattr(gen_router, "_recorded_delivery", lambda db, run_id: (False, None))
+        before = _balance(db_session, test_user_a)
+        _run_background(
+            db_session,
+            monkeypatch,
+            error=RuntimeError("commit outcome unknown"),
+            run_id="run-left",
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=4,
+        )
+        assert _balance(db_session, test_user_a) == before
+        monkeypatch.undo()
+        # The commit had landed after all: 3 of 4 posts delivered.
+        record_delivery(db_session, "run-left", 3)
+        db_session.commit()
+        later = datetime.now(timezone.utc) + timedelta(
+            minutes=gen_router.GENERATION_LOCK_MINUTES + 1
+        )
+        summary = gen_router.reconcile_stale_runs(db_session, now=later)
+        assert summary["closed"] == 1
+        assert _balance(db_session, test_user_a) == before + 5  # only the undelivered post
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == "qa"

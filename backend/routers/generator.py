@@ -24,6 +24,8 @@ from backend.models.post import Post
 from backend.models.run import Run
 from backend.models.research_result import ResearchResult
 from backend.schemas.run import RunResponse, LogEntry
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from backend.schemas.deliverable import DeliverableResponse
 from backend.services import crud
 from backend.services.generator_service import _regeneration_platform, generator_service
@@ -651,6 +653,7 @@ def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
     """
     for attempt in (1, 2):
         try:
+            _bound_lock_wait(db)  # a lock timeout is retried, then left active
             values = {
                 getattr(Run, key): value for key, value in fields.items() if value is not None
             }
@@ -1321,11 +1324,12 @@ async def run_generation_background(
 
         error_message = str(e)
         if delivery_unknown:
-            error_message += (
-                " ⚠️ REFUND UNCERTAIN: could not count this run's saved posts; check its "
-                "posts and the credit ledger before refunding"
-            )
-            logger.error(f"Run {run_id}: delivery unknown, refund skipped for manual review")
+            # Leave the run active: a commit still finishing (the delivery read's lock
+            # timed out behind it) may have delivered posts, and closing the run now
+            # would record a failure over them. The reconciler settles it from the
+            # recorded count and restores the project (Codex review of 647c4bb).
+            logger.error(f"Run {run_id}: delivery unknown; left active for the reconciler")
+            return
         else:
             # CREDIT REFUND. Must mirror the charge in /generate exactly (same
             # target_platform); settles only undelivered posts if posts were saved.
@@ -1985,6 +1989,30 @@ def _recover_delivered_regeneration(
     }
 
 
+def _pending_regeneration_response(run_id: str, project_id: str, started_at: Any) -> JSONResponse:
+    """HTTP 202 for a regeneration whose outcome can't be determined yet.
+
+    The run stays ``running``; the reconciler settles it. 202 tells the client
+    the request was taken, not that it failed, so it doesn't invite a retry that
+    charges again (Codex review of 647c4bb).
+    """
+    body = RunResponse(
+        id=run_id,
+        project_id=project_id,
+        is_batch=False,
+        started_at=started_at or datetime.now(timezone.utc),
+        status="running",
+        error_message=(
+            "The outcome of this regeneration is being confirmed. Check the posts "
+            "before regenerating them again."
+        ),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content=jsonable_encoder(body.model_dump(by_alias=True)),
+    )
+
+
 @router.post("/regenerate", response_model=RunResponse)
 @strict_limiter.limit("20/hour")  # TR-004: Expensive AI regeneration (composite key: IP+user)
 async def regenerate(
@@ -2173,11 +2201,15 @@ async def regenerate(
             # unreadable count is never refunded blindly (Codex review of 2ec05c1).
             readable, recorded = _recorded_delivery(db, run_id)
             if not readable:
-                refund_warning = (
-                    "⚠️ REFUND UNCERTAIN: could not read what this regeneration delivered; "
-                    "check its posts and the credit ledger before refunding"
+                # Unknown, e.g. the lock timed out behind a commit still finishing.
+                # Marking the run failed could land after that commit delivered the
+                # posts and invite a paid retry, so leave it active: the reconciler
+                # settles it once its worker is stale (Codex review of 647c4bb).
+                logger.error(
+                    f"Regeneration run {run_id}: delivery unknown; left for the reconciler"
                 )
-            elif recorded:
+                return _pending_regeneration_response(run_id, input.project_id, run_started_at)
+            if recorded:
                 regenerated = recorded
 
         if refund_warning is None and regenerated:
