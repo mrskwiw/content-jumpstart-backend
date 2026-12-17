@@ -8,11 +8,11 @@ import asyncio
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, cast
+from typing import Any, Optional, Union, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
 from backend.database import get_db, SessionLocal
@@ -365,12 +365,29 @@ def _recorded_delivery(db: Session, run_id: str) -> tuple[bool, Optional[int]]:
         # on the server, holding this row's lock. Waiting for it means the read sees
         # its outcome, not the logs from before it (Codex review of 03e06a8). A lock
         # timeout is a failed read: delivery unknown.
+        _bound_lock_wait(db)
         logs = db.query(Run.logs).filter(Run.id == run_id).with_for_update().scalar()
         return True, delivered_from_logs(logs)
     except Exception as err:
         logger.error(f"Could not read run {run_id}'s recorded delivery: {err}")
         db.rollback()
         return False, None
+
+
+SETTLEMENT_LOCK_TIMEOUT = "5s"
+
+
+def _bound_lock_wait(db: Session) -> None:
+    """Cap how long this transaction waits for a row lock (Postgres only).
+
+    Settlement runs on the API's event loop, so an unbounded ``FOR UPDATE``
+    behind a stuck transaction would stall unrelated requests. ``SET LOCAL``
+    lasts until the transaction ends, so the settlement writes that follow are
+    bounded too. A timeout raises, which callers treat as "unknown": flagged
+    or retried, never refunded (Codex review of 50569f8).
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text(f"SET LOCAL lock_timeout = '{SETTLEMENT_LOCK_TIMEOUT}'"))
 
 
 def _count_saved_posts(db: Session, run_id: str, *, include_deleted: bool = False) -> Optional[int]:
@@ -493,6 +510,7 @@ def _lock_run_for_settlement(db: Session, run_id: str) -> bool:
         on run refunds is the backstop.
     """
     try:
+        _bound_lock_wait(db)
         db.query(Run.id).filter(Run.id == run_id).with_for_update().first()
         return True
     except Exception as err:
@@ -1910,16 +1928,21 @@ def _recover_delivered_regeneration(
     partial_settled: bool,
     target_platform: Optional[str],
     error: Exception,
-) -> Optional[Run]:
+    project_id: str,
+    started_at: Any,
+) -> Union[Run, dict[str, Any]]:
     """Close a regeneration whose replacements were committed before an error.
 
     Settles any shortfall (once), records the run as succeeded with a note of the
     late error, and returns the run for the API response (Codex review of
-    03e06a8).
+    03e06a8). Delivery is confirmed, so this never reports a failure: a 500
+    would invite a retry that charges again (Codex review of 50569f8).
 
     Returns:
-        The run, or None when it can't be read back (the caller then reports the
-        failure; the settlement it made stands).
+        The stored run, as written by whoever closed it. When it can't be read
+        back, the run as this worker knows it: ``succeeded`` if the terminal
+        write committed, else ``running`` (the reconciler settles it from the
+        recorded count; the ledger check stops a second refund).
     """
     timestamp = datetime.now().isoformat()
     logs = [
@@ -1942,14 +1965,24 @@ def _recover_delivered_regeneration(
         refund_message = _partial_refund_log(refunded, owed)
         if refund_message:
             logs.append(LogEntry(timestamp=timestamp, message=refund_message))
-    _finish_run(db, run_id, status="succeeded", logs=[log.model_dump() for log in logs])
+    log_dicts = [log.model_dump() for log in logs]
+    finished = _finish_run(db, run_id, status="succeeded", logs=log_dicts)
     try:
         db.rollback()
-        return db.query(Run).filter(Run.id == run_id).populate_existing().first()
+        stored = db.query(Run).filter(Run.id == run_id).populate_existing().first()
+        if stored is not None:
+            return stored
     except Exception as err:
         logger.error(f"Could not read back regeneration run {run_id}: {err}")
         db.rollback()
-        return None
+    return {
+        "id": run_id,
+        "project_id": project_id,
+        "is_batch": False,
+        "started_at": started_at,
+        "status": "succeeded" if finished else "running",
+        "logs": log_dicts,
+    }
 
 
 @router.post("/regenerate", response_model=RunResponse)
@@ -2010,6 +2043,7 @@ async def regenerate(
     # handler before it records anything (Codex review of 03e06a8).
     run_id = cast(str, db_run.id)
     user_id = cast(str, current_user.id)
+    run_started_at = db_run.started_at
 
     # CREDIT DEDUCTION: Calculate and deduct credits for regeneration
     # Bill the platform regenerate_posts will actually generate on (the selected posts',
@@ -2159,9 +2193,10 @@ async def regenerate(
                 partial_settled=partial_settled,
                 target_platform=regenerate_target_platform,
                 error=e,
+                project_id=input.project_id,
+                started_at=run_started_at,
             )
-            if recovered is not None:
-                return recovered
+            return recovered
 
         # CREDIT REFUND: the whole charge if nothing was regenerated, otherwise
         # only the posts that failed, once.

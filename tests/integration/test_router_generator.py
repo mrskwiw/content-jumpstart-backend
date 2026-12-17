@@ -3045,3 +3045,111 @@ class TestCodexReview03e06a8:
         run = [r for r in run if r.project_id == project_with_brief.id][0]
         assert run.status == "failed"
         assert "REFUND UNCERTAIN" in (run.error_message or "")
+
+
+class TestCodexReview50569f8:
+    """Codex review of 50569f8: confirmed delivery never reports a failure, and
+    settlement lock waits are bounded on Postgres."""
+
+    def _post_lost_ack(self, client, headers, project, db_session, monkeypatch, *, finish_ok):
+        from sqlalchemy import event
+
+        from backend.routers import generator as gen_router
+        from backend.services.run_guard import record_delivery
+
+        ids = _flagged_posts(db_session, project, f"post-rb-{finish_ok}", 2)
+
+        async def commits_then_loses_the_ack(db, run_id=None, **_):
+            record_delivery(db, run_id, 2)
+            db.commit()
+            raise ConnectionError("server closed the connection unexpectedly")
+
+        engine = db_session.get_bind()
+        armed = {"on": False}
+
+        def fail_read_back(conn, cursor, statement, params, context, executemany):
+            if (
+                armed["on"]
+                and statement.lstrip().upper().startswith("SELECT")
+                and ("FROM runs" in statement)
+            ):
+                armed["on"] = False
+                raise RuntimeError("connection lost")
+
+        real_finish = gen_router._finish_run
+
+        def finish_then_arm(db, run_id, **fields):
+            done = real_finish(db, run_id, **fields) if finish_ok else False
+            armed["on"] = True
+            return done
+
+        monkeypatch.setattr(
+            gen_router.generator_service, "regenerate_posts", commits_then_loses_the_ack
+        )
+        monkeypatch.setattr(gen_router, "_finish_run", finish_then_arm)
+        event.listen(engine, "before_cursor_execute", fail_read_back)
+        try:
+            return client.post(
+                "/api/generator/regenerate",
+                headers=headers,
+                json={"project_id": project.id, "post_ids": ids},
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", fail_read_back)
+
+    def test_a_failed_read_back_still_reports_the_delivery(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+
+        before = test_user_a.credit_balance
+        response = self._post_lost_ack(
+            client, auth_headers_user_a, project_with_brief, db_session, monkeypatch, finish_ok=True
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "succeeded"
+        db_session.expire_all()
+        assert db_session.get(Run, body["id"]).status == "succeeded"
+        charged = before - db_session.get(User, test_user_a.id).credit_balance
+        assert charged == 2 * CONTENT_COSTS["social_post"]
+
+    def test_an_unfinished_run_is_reported_as_running_not_failed(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from backend.pricing.credit_pricing import CONTENT_COSTS
+
+        before = test_user_a.credit_balance
+        response = self._post_lost_ack(
+            client,
+            auth_headers_user_a,
+            project_with_brief,
+            db_session,
+            monkeypatch,
+            finish_ok=False,
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "running"  # the reconciler settles it
+        db_session.expire_all()
+        charged = before - db_session.get(User, test_user_a.id).credit_balance
+        assert charged == 2 * CONTENT_COSTS["social_post"]  # nothing refunded
+
+    def test_settlement_lock_waits_are_bounded_on_postgres(self):
+        from unittest.mock import MagicMock
+
+        from backend.routers import generator as gen_router
+
+        for call in (gen_router._lock_run_for_settlement, gen_router._recorded_delivery):
+            db = MagicMock()
+            db.get_bind.return_value.dialect.name = "postgresql"
+            call(db, "run-pg")
+            statements = [str(c.args[0]) for c in db.execute.call_args_list]
+            assert any("lock_timeout" in sql for sql in statements), call.__name__
+
+    def test_the_lock_bound_is_skipped_off_postgres(self, project_with_brief, db_session):
+        from backend.routers import generator as gen_router
+
+        db_session.add(Run(id="run-sqlite", project_id=project_with_brief.id, status="running"))
+        db_session.commit()
+        assert gen_router._lock_run_for_settlement(db_session, "run-sqlite") is True
+        db_session.rollback()
