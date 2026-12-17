@@ -864,17 +864,59 @@ def _unresolved_regeneration_overlap(db: Session, project_id: str, post_ids: lis
     A regeneration whose outcome couldn't be confirmed stays active until the
     reconciler settles it; charging again for the same posts meanwhile would
     bill twice and could overwrite what the first one delivered (Codex review
-    of ff9c1d2). Only runs inside the lock window count, so a dead run can't
-    block its posts forever if the reconciler is off.
+    of ff9c1d2). There is no age cutoff: an active run can still save, so its
+    posts stay claimed until the run is closed, which also fences its saves
+    (``lock_active_run``) (Codex review of a4df8f8).
     """
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=GENERATION_LOCK_MINUTES)
     wanted = set(post_ids)
     active = db.query(Run.logs).filter(
         Run.project_id == project_id,
         Run.status.in_(ACTIVE_RUN_STATUSES),
-        Run.started_at >= cutoff,
     )
     return any(wanted.intersection(_regenerated_post_ids(logs) or []) for (logs,) in active)
+
+
+def _claim_regeneration_run(db: Session, project_id: str, post_ids: list[str]) -> Optional[Run]:
+    """Create a regeneration run that claims ``post_ids``, or None if one already does.
+
+    The overlap check and the run (with its post marker) commit in one
+    transaction under the project row lock, so two simultaneous requests for
+    the same posts can't both pass; and the marker exists before any charge, so
+    a crash after the debit still leaves a run the reconciler can settle
+    automatically (Codex review of a4df8f8).
+
+    Raises:
+        HTTPException: 503 when the project lock can't be taken in time.
+    """
+    try:
+        _bound_lock_wait(db)
+        db.query(Project.id).filter(Project.id == project_id).with_for_update().first()
+        if _unresolved_regeneration_overlap(db, project_id, post_ids):
+            db.rollback()
+            return None
+        run = Run(
+            id=f"run-{uuid.uuid4().hex[:12]}",
+            project_id=project_id,
+            is_batch=False,
+            status="pending",
+            logs=[
+                {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "message": f"{REGENERATION_LOG_PREFIX}{','.join(post_ids)}",
+                }
+            ],
+        )
+        db.add(run)
+        db.commit()
+    except Exception as err:
+        db.rollback()
+        logger.error(f"Could not claim posts for regeneration in project {project_id}: {err}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The project is busy. Please try again in a moment.",
+        ) from err
+    db.refresh(run)
+    return run
 
 
 def _prior_status_from_logs(logs: Any) -> Optional[str]:
@@ -2106,7 +2148,10 @@ async def regenerate(
             detail="None of the selected posts belong to this project",
         )
     valid_post_ids = [str(p.id) for p in selected_posts]
-    if _unresolved_regeneration_overlap(db, input.project_id, valid_post_ids):
+
+    # Create the run, claiming its posts, before any charge (Codex review of a4df8f8)
+    claimed_run = _claim_regeneration_run(db, input.project_id, valid_post_ids)
+    if claimed_run is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -2116,8 +2161,7 @@ async def regenerate(
             ),
         )
 
-    # Create Run record for regeneration
-    db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)
+    db_run = claimed_run
     # Plain values: a rollback expires ``db_run`` and ``current_user``, and reading
     # an expired attribute queries the database, which can fail inside the failure
     # handler before it records anything (Codex review of 03e06a8).
@@ -2155,17 +2199,7 @@ async def regenerate(
         )
 
     # Update run status to running
-    crud.update_run(
-        db,
-        run_id,
-        status="running",
-        logs=[
-            {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "message": f"{REGENERATION_LOG_PREFIX}{','.join(valid_post_ids)}",
-            }
-        ],
-    )
+    crud.update_run(db, run_id, status="running")
     regenerated: Optional[int] = None  # set once replacements are committed
     partial_settled = False  # the partial refund has run
 

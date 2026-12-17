@@ -3362,3 +3362,115 @@ class TestCodexReviewFf9c1d2:
         db_session.expire_all()
         logs = db_session.get(Run, response.json()["id"]).logs
         assert gen_router._regenerated_post_ids(logs) == ids
+
+
+class TestCodexReviewA4df8f8:
+    """Codex review of a4df8f8: the post claim is atomic, never expires by age,
+    and exists before the charge."""
+
+    def test_the_claim_locks_the_project_before_checking_overlap(
+        self, project_with_brief, db_session, monkeypatch
+    ):
+        from sqlalchemy.orm import Query
+
+        from backend.routers import generator as gen_router
+
+        order = []
+        real_lock = Query.with_for_update
+        real_overlap = gen_router._unresolved_regeneration_overlap
+
+        def spy_lock(self, *a, **k):
+            order.append("lock")
+            return real_lock(self, *a, **k)
+
+        def spy_overlap(*a, **k):
+            order.append("overlap")
+            return real_overlap(*a, **k)
+
+        monkeypatch.setattr(Query, "with_for_update", spy_lock)
+        monkeypatch.setattr(gen_router, "_unresolved_regeneration_overlap", spy_overlap)
+        run = gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p1"])
+        assert order == ["lock", "overlap"]
+        db_session.expire_all()
+        assert gen_router._regenerated_post_ids(db_session.get(Run, run.id).logs) == ["p1"]
+        # A second claim on the same post is refused.
+        assert gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p1"]) is None
+
+    def test_an_old_active_regeneration_still_blocks_its_posts(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-old-regen",
+            num_posts=1,
+            minutes_ago=600,
+            description="Post regeneration: 1 posts",
+        )
+        _mark_regeneration(db_session, "run-old-regen", ["p-old"])
+        assert (
+            gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p-old"]) is None
+        )
+
+    def test_the_marker_exists_before_the_charge(
+        self, client, auth_headers_user_a, project_with_brief, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-order", 1)
+        seen = []
+        real_deduct = gen_router.credit_service.deduct_credits
+
+        def spy_deduct(db, **kwargs):
+            logs = db.query(Run.logs).filter(Run.id == kwargs["reference_id"]).scalar()
+            seen.append(gen_router._regenerated_post_ids(logs))
+            return real_deduct(db=db, **kwargs)
+
+        async def one_done(**_):
+            return {"status": "completed", "posts_regenerated": 1, "posts_failed": 0}
+
+        monkeypatch.setattr(gen_router.credit_service, "deduct_credits", spy_deduct)
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", one_done)
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ids},
+        )
+        assert response.status_code == 200
+        assert seen == [ids]
+
+    def test_a_crash_after_the_charge_is_refunded_automatically(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.routers import generator as gen_router
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-crash", 2)
+
+        def process_stops(*_a, **_k):
+            raise RuntimeError("process stopped")
+
+        monkeypatch.setattr(gen_router.crud, "update_run", process_stops)
+        before = test_user_a.credit_balance
+        try:
+            client.post(
+                "/api/generator/regenerate",
+                headers=auth_headers_user_a,
+                json={"project_id": project_with_brief.id, "post_ids": ids},
+            )
+        except RuntimeError:
+            pass
+        monkeypatch.undo()
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance == before - 10  # charged
+        later = datetime.now(timezone.utc) + timedelta(
+            minutes=gen_router.GENERATION_LOCK_MINUTES + 1
+        )
+        summary = gen_router.reconcile_stale_runs(db_session, now=later)
+        assert summary["refunded"] == 1 and summary["manual"] == 0
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance == before
