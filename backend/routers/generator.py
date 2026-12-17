@@ -102,6 +102,12 @@ GENERATION_TIMEOUT_MINUTES = 45
 PRIOR_STATUS_LOG_PREFIX = "Project status before generation: "
 _RUN_REFUND_TYPES = ("run_refund", "run_partial_refund", "run_reconcile_refund")
 _GENERATION_DEBIT = re.compile(r"^Post generation: (\d+) posts$")
+_REGENERATION_DEBIT = re.compile(r"^Post regeneration: (\d+) posts$")
+# Written when a regeneration run starts. Its replacements commit together with
+# their delivered count (``record_delivery``), so a marked run with no count
+# delivered nothing; the posts listed are guarded against a second paid attempt
+# while the run is unresolved (Codex review of ff9c1d2).
+REGENERATION_LOG_PREFIX = "Regenerating posts: "
 
 
 def _set_project_status(
@@ -695,7 +701,7 @@ def _with_run_markers(current_logs: Any, new_logs: list[Any]) -> list[Any]:
         for entry in current_logs or []
         if isinstance(entry, dict)
         and str(entry.get("message", "")).startswith(
-            (PRIOR_STATUS_LOG_PREFIX, DELIVERED_LOG_PREFIX)
+            (PRIOR_STATUS_LOG_PREFIX, DELIVERED_LOG_PREFIX, REGENERATION_LOG_PREFIX)
         )
         and entry not in new_logs
     ]
@@ -753,16 +759,24 @@ def _reconcile_note(db: Session, run_id: str) -> Optional[tuple[str, Optional[in
     # rewrites placeholders under this run_id and can't change it (Codex review of
     # f3014e6). Runs saved before that record existed fall back to counting posts.
     delivered = delivered_from_logs(logs)
-    if delivered is None:
+    marked_regeneration = _regenerated_post_ids(logs) is not None
+    if delivered is None and marked_regeneration:
+        # Its replacements commit with their count: no count, nothing delivered
+        # (Codex review of ff9c1d2).
+        delivered = 0
+    elif delivered is None:
         # Count before locking: the count starts a fresh transaction.
         delivered = _count_saved_posts(db, run_id, include_deleted=True)
     if debit is None:
         return "No charge was recorded, so nothing was refunded", delivered, False, False
     charged_credits = abs(debit_amount)
     match = _GENERATION_DEBIT.match(debit_description)
+    if match is None and marked_regeneration:
+        match = _REGENERATION_DEBIT.match(debit_description)
     if match is None:
-        # Regeneration replaces existing posts, so its deliveries can't be counted
-        # by run; an unrecognised debit can't be settled automatically either.
+        # A regeneration from before the start marker replaces existing posts, so
+        # its deliveries can't be counted by run; an unrecognised debit can't be
+        # settled automatically either.
         return (
             f"⚠️ REFUND NEEDS REVIEW: {charged_credits} credits were charged and the "
             f"delivered posts can't be counted; check this run before crediting the user",
@@ -832,6 +846,35 @@ def _reconcilable(cutoff: datetime, now: datetime) -> Any:
             Run.completed_at < lease_cutoff,
         ),
     )
+
+
+def _regenerated_post_ids(logs: Any) -> Optional[list[str]]:
+    """The post ids a regeneration run recorded at its start (None: not recorded)."""
+    for entry in logs or []:
+        message = entry.get("message", "") if isinstance(entry, dict) else ""
+        if message.startswith(REGENERATION_LOG_PREFIX):
+            listed = message[len(REGENERATION_LOG_PREFIX) :]
+            return [post_id for post_id in listed.split(",") if post_id]
+    return None
+
+
+def _unresolved_regeneration_overlap(db: Session, project_id: str, post_ids: list[str]) -> bool:
+    """Whether an active regeneration of this project already covers any of these posts.
+
+    A regeneration whose outcome couldn't be confirmed stays active until the
+    reconciler settles it; charging again for the same posts meanwhile would
+    bill twice and could overwrite what the first one delivered (Codex review
+    of ff9c1d2). Only runs inside the lock window count, so a dead run can't
+    block its posts forever if the reconciler is off.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=GENERATION_LOCK_MINUTES)
+    wanted = set(post_ids)
+    active = db.query(Run.logs).filter(
+        Run.project_id == project_id,
+        Run.status.in_(ACTIVE_RUN_STATUSES),
+        Run.started_at >= cutoff,
+    )
+    return any(wanted.intersection(_regenerated_post_ids(logs) or []) for (logs,) in active)
 
 
 def _prior_status_from_logs(logs: Any) -> Optional[str]:
@@ -2063,6 +2106,15 @@ async def regenerate(
             detail="None of the selected posts belong to this project",
         )
     valid_post_ids = [str(p.id) for p in selected_posts]
+    if _unresolved_regeneration_overlap(db, input.project_id, valid_post_ids):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Some of these posts are still being regenerated, or a regeneration's "
+                "outcome is being confirmed. Check the posts again in a few minutes "
+                "before regenerating them."
+            ),
+        )
 
     # Create Run record for regeneration
     db_run = crud.create_run(db, project_id=input.project_id, is_batch=False)
@@ -2103,7 +2155,17 @@ async def regenerate(
         )
 
     # Update run status to running
-    crud.update_run(db, run_id, status="running")
+    crud.update_run(
+        db,
+        run_id,
+        status="running",
+        logs=[
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "message": f"{REGENERATION_LOG_PREFIX}{','.join(valid_post_ids)}",
+            }
+        ],
+    )
     regenerated: Optional[int] = None  # set once replacements are committed
     partial_settled = False  # the partial refund has run
 

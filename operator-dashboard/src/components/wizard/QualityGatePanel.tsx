@@ -8,6 +8,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Button, Textarea } from '@/components/ui';
 import { Badge } from '@/components/ui/Badge';
 
+/** The server's explanation for a failed request, else the client's message. */
+function regenerationErrorMessage(error: unknown): string {
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  return (error as Error)?.message || 'Regeneration failed';
+}
+
 interface Props {
   posts: PostDraft[];
   projectId: string;
@@ -17,6 +24,10 @@ interface Props {
 export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
   const [editingPost, setEditingPost] = useState<PostDraft | null>(null);
   const [editedContent, setEditedContent] = useState('');
+  // A regeneration the server is still confirming (HTTP 202, run still running).
+  // Shown instead of treating it as done, so nobody pays to regenerate the same
+  // posts again meanwhile; the server refuses that too (409).
+  const [pendingNotice, setPendingNotice] = useState<string | null>(null);
 
   const flagged = posts.filter((p) => p.status === 'flagged' || (p.flags && p.flags.length > 0));
   const approved = posts.filter((p) => p.status === 'approved' || (!p.flags || p.flags.length === 0));
@@ -28,7 +39,16 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
         postIds,
         reason: 'quality_gate_flags',
       }),
-    onSuccess: () => onRegenerated?.(),
+    onMutate: () => setPendingNotice(null),
+    onSuccess: (run) => {
+      if (run.status === 'running' || run.status === 'pending') {
+        setPendingNotice(
+          run.errorMessage ||
+            'This regeneration is still being confirmed. Check the posts again in a few minutes before regenerating them.'
+        );
+      }
+      onRegenerated?.();
+    },
   });
 
   const updatePost = useMutation({
@@ -196,9 +216,18 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
           </div>
         )}
 
+        {pendingNotice && (
+          <div
+            role="status"
+            className="mt-3 rounded-md bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
+          >
+            {pendingNotice}
+          </div>
+        )}
+
         {regen.error && (
           <div className="mt-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
-            {(regen.error as Error).message || 'Regeneration failed'}
+            {regenerationErrorMessage(regen.error)}
           </div>
         )}
       </div>

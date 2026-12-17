@@ -3232,3 +3232,133 @@ class TestCodexReview647c4bb:
         assert _balance(db_session, test_user_a) == before + 5  # only the undelivered post
         db_session.expire_all()
         assert db_session.get(Project, project_with_brief.id).status == "qa"
+
+
+def _mark_regeneration(db_session, run_id, post_ids):
+    from backend.routers.generator import REGENERATION_LOG_PREFIX
+
+    db_session.query(Run).filter(Run.id == run_id).update(
+        {Run.logs: [{"timestamp": "t", "message": REGENERATION_LOG_PREFIX + ",".join(post_ids)}]}
+    )
+    db_session.commit()
+
+
+class TestCodexReviewFf9c1d2:
+    """Codex review of ff9c1d2: an unresolved regeneration blocks a second paid
+    attempt on its posts, and the reconciler settles marked regenerations."""
+
+    def test_the_reconciler_refunds_an_undelivered_marked_regeneration(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-regen-none",
+            num_posts=2,
+            description="Post regeneration: 2 posts",
+        )
+        _mark_regeneration(db_session, "run-regen-none", ["p1", "p2"])
+        before = _balance(db_session, test_user_a)
+        summary = gen_router.reconcile_stale_runs(db_session)
+        assert summary["refunded"] == 1 and summary["manual"] == 0
+        assert _balance(db_session, test_user_a) == before + 10
+
+    def test_the_reconciler_refunds_only_the_undelivered_part(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from backend.routers import generator as gen_router
+        from backend.services.run_guard import record_delivery
+
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-regen-half",
+            num_posts=2,
+            description="Post regeneration: 2 posts",
+        )
+        _mark_regeneration(db_session, "run-regen-half", ["p1", "p2"])
+        record_delivery(db_session, "run-regen-half", 1)
+        db_session.commit()
+        before = _balance(db_session, test_user_a)
+        gen_router.reconcile_stale_runs(db_session)
+        assert _balance(db_session, test_user_a) == before + 5
+        gen_router.reconcile_stale_runs(db_session)  # idempotent
+        assert _balance(db_session, test_user_a) == before + 5
+
+    def test_a_pending_regeneration_blocks_a_second_charge_for_its_posts(
+        self, client, auth_headers_user_a, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-dup", 2)
+
+        async def outcome_unknown(db, run_id=None, **_):
+            raise ConnectionError("server closed the connection unexpectedly")
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", outcome_unknown)
+        monkeypatch.setattr(gen_router, "_recorded_delivery", lambda db, run_id: (False, None))
+        first = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ids},
+        )
+        assert first.status_code == 202
+        db_session.expire_all()
+        after_first = db_session.get(User, test_user_a.id).credit_balance
+
+        retry = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": [ids[1]]},
+        )
+        assert retry.status_code == 409
+        assert "still being regenerated" in retry.json()["detail"]
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance == after_first  # not charged
+
+    def test_other_posts_can_still_be_regenerated(
+        self, client, auth_headers_user_a, project_with_brief, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        busy = _flagged_posts(db_session, project_with_brief, "post-busy", 1)
+        free = _flagged_posts(db_session, project_with_brief, "post-free", 1)
+        db_session.add(Run(id="run-busy", project_id=project_with_brief.id, status="running"))
+        db_session.commit()
+        _mark_regeneration(db_session, "run-busy", busy)
+
+        async def one_done(**_):
+            return {"status": "completed", "posts_regenerated": 1, "posts_failed": 0}
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", one_done)
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": free},
+        )
+        assert response.status_code == 200
+
+    def test_the_start_marker_survives_the_terminal_log_write(
+        self, client, auth_headers_user_a, project_with_brief, db_session, monkeypatch
+    ):
+        from backend.routers import generator as gen_router
+
+        ids = _flagged_posts(db_session, project_with_brief, "post-mk", 1)
+
+        async def one_done(**_):
+            return {"status": "completed", "posts_regenerated": 1, "posts_failed": 0}
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", one_done)
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ids},
+        )
+        assert response.status_code == 200
+        db_session.expire_all()
+        logs = db_session.get(Run, response.json()["id"]).logs
+        assert gen_router._regenerated_post_ids(logs) == ids
