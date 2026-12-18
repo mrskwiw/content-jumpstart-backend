@@ -715,3 +715,50 @@ def test_claim_check_and_result_commit_together(db_session, dry):
         if kind == "sql" and s.startswith("UPDATE media_jobs SET status=?") and "status = ?" in s
     )
     assert not any(kind == "commit" for kind, _ in log[recheck:result_write])
+
+
+# ── Codex review of a47987f ───────────────────────────────────────────────────
+
+
+def test_stale_cancel_does_not_overwrite_a_finished_job(db_session, dry):
+    # The cancel read the job while it was rendering; the submitter finished it
+    # before the cancel's write landed. The cancel must not turn "done" into
+    # "canceled" (and so must not refund a delivered image).
+    from sqlalchemy import update
+
+    u, (job,) = _submitted(db_session, "v-n1", "n1")
+    assert job.status == "processing"  # what the cancel saw
+    db_session.execute(
+        update(MediaJob)
+        .where(MediaJob.id == job.id)
+        .values(status="done")
+        .execution_options(synchronize_session=False)
+    )
+    db_session.commit()
+    # The app's sessions keep stale objects (expire_on_commit=False): forge that.
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    set_committed_value(job, "status", "processing")
+    orchestrator.cancel_job(db_session, job)
+    db_session.expire_all()
+    assert db_session.get(MediaJob, job.id).status == "done"
+    assert _balance(db_session, u.id) == 90
+
+
+def test_stale_cancel_run_does_not_overwrite_a_finished_job(db_session, dry):
+    from sqlalchemy import update
+
+    u, (job,) = _submitted(db_session, "v-n2", "n2")
+    db_session.execute(
+        update(MediaJob)
+        .where(MediaJob.id == job.id)
+        .values(status="done")
+        .execution_options(synchronize_session=False)
+    )
+    db_session.commit()
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    set_committed_value(job, "status", "processing")
+    assert orchestrator.cancel_run(db_session, job.pipeline_run_id, u.id) == 0
+    db_session.expire_all()
+    assert db_session.get(MediaJob, job.id).status == "done"

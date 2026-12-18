@@ -961,12 +961,28 @@ def cancel_job(db: Session, job: MediaJob) -> MediaJob:
     # so an interruption can't leave a half-canceled cascade. (The promote sweep would
     # self-heal a partial cancel anyway — a canceled dep fails its dependents — but a
     # single transaction avoids the transient inconsistency.)
-    for j in _collect_downstream(db, job):
-        j.status = "canceled"
-    db.commit()
+    ids = [j.id for j in _collect_downstream(db, job)]
+    _cancel_where(db, MediaJob.id.in_(ids))
     _refund_sweep(db)
     db.refresh(job)
     return job
+
+
+def _cancel_where(db: Session, *criteria) -> int:
+    """Cancel matching jobs that are still non-terminal, in one conditional UPDATE.
+
+    The status guard is evaluated when the write lands, not when the caller read
+    the jobs, so a job that finished meanwhile stays "done" (Codex review of
+    a47987f). Returns how many were canceled.
+    """
+    res = db.execute(
+        update(MediaJob)
+        .where(*criteria, MediaJob.status.notin_(_TERMINAL_STATUSES))
+        .values(status="canceled")
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return int(getattr(res, "rowcount", 0) or 0)
 
 
 def _collect_downstream(db: Session, job: MediaJob) -> List[MediaJob]:
@@ -1015,12 +1031,10 @@ def cancel_run(db: Session, run_id: str, user_id: str) -> int:
     # Lock the rows so a concurrent worker tick can't advance a stage mid-cancel.
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         q = q.with_for_update()
-    jobs = q.all()
-    for j in jobs:
-        j.status = "canceled"
-    db.commit()
+    q.all()  # takes the row locks (Postgres) before the conditional write
+    canceled = _cancel_where(db, MediaJob.pipeline_run_id == run_id, MediaJob.user_id == user_id)
     _refund_sweep(db)
-    return len(jobs)
+    return canceled
 
 
 def assemble(

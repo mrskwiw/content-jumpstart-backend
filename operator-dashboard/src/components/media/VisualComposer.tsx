@@ -73,9 +73,13 @@ const isPending = (j: VisualJob) =>
 export function VisualComposer({ posts, preselectedIds, onChosen }: VisualComposerProps) {
   const qc = useQueryClient();
   const postIds = useMemo(() => posts.map((p) => p.id), [posts]);
+  // A lone post is always selected: there is no checkbox to select it with.
   const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(preselectedIds ?? postIds),
+    () => new Set(posts.length === 1 ? postIds : (preselectedIds ?? postIds)),
   );
+  // One key per post's pending regeneration, kept until it succeeds, so a retry after
+  // a lost response replays the same batch instead of charging again.
+  const [regenKeys, setRegenKeys] = useState<Record<string, string>>({});
   const [prompts, setPrompts] = useState<Record<string, string> | null>(null);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +127,9 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
     onSuccess: (_r, vars) => {
       // A finished confirm gets a fresh key; only a retry of the same one reuses it.
       if (vars.key === confirmKey) setConfirmKey(newKey());
+      setRegenKeys((keys) =>
+        Object.fromEntries(Object.entries(keys).filter(([, k]) => k !== vars.key)),
+      );
       qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
       qc.invalidateQueries({ queryKey: ['credits', 'balance'] });
     },
@@ -152,7 +159,10 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
         return;
       }
     }
-    if (prompt) createMut.mutate({ items: [{ post_id: postId, prompt }], key: newKey() });
+    if (!prompt) return;
+    const key = regenKeys[postId] ?? newKey();
+    setRegenKeys((keys) => ({ ...keys, [postId]: key }));
+    createMut.mutate({ items: [{ post_id: postId, prompt }], key });
   };
 
   if (pipelines.isLoading) {

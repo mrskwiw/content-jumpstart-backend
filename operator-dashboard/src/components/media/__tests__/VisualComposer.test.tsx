@@ -177,4 +177,29 @@ describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
     await waitFor(() => expect(m.createVisuals).toHaveBeenCalled());
     expect(m.createVisuals.mock.calls[0][0]).toEqual([{ post_id: 'p1', prompt: 'prompt for p1' }]);
   });
+
+  it('reuses the regeneration key after a failed regenerate (Codex review of c90f6f6)', async () => {
+    m.visualStatus.mockResolvedValue([
+      {
+        post_id: 'p1',
+        media_asset_id: null,
+        visual_url: null,
+        jobs: [{ id: 'j1', status: 'done', asset_id: 'a1', thumbnail_url: 'https://img/1.png', error: null }],
+      },
+    ]);
+    m.createVisuals.mockRejectedValueOnce(new Error('response lost'));
+    renderComposer({ posts: [POSTS[0]] });
+    await writePrompts();
+    fireEvent.click(await screen.findByRole('button', { name: /regenerate/i }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /regenerate/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(2));
+    expect(m.createVisuals.mock.calls[0][1]).toBe(m.createVisuals.mock.calls[1][1]);
+  });
+
+  it('a single post is selectable even when it is not preselected (Codex review of c90f6f6)', async () => {
+    renderComposer({ posts: [POSTS[0]], preselectedIds: [] });
+    const write = await screen.findByRole('button', { name: /write image prompts/i });
+    expect(write).not.toBeDisabled();
+  });
 });
