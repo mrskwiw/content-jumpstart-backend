@@ -33,6 +33,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, cast
 
+from sqlalchemy import ColumnElement, and_, literal, not_
 from sqlalchemy.orm import Session
 
 from backend.database import SessionLocal
@@ -60,8 +61,26 @@ def erased_email(user_id: str) -> str:
 
 
 def is_erased(user: User) -> bool:
-    """Whether ``user`` has already been erased (its email is the placeholder)."""
-    return (cast(Optional[str], user.email) or "").endswith(f"@{ERASED_EMAIL_DOMAIN}")
+    """Whether ``user`` has been erased by this job.
+
+    Not just the email domain: an ordinary account could be created with any
+    address. Erased means deleted, inactive, *and* carrying the exact placeholder
+    generated from its own id (Codex review of d10ae95).
+    """
+    return bool(
+        user.is_deleted
+        and not user.is_active
+        and cast(Optional[str], user.email) == erased_email(cast(str, user.id))
+    )
+
+
+def _erased_clause() -> ColumnElement[bool]:
+    """SQL form of ``is_erased`` for queries over ``User``."""
+    return and_(
+        User.is_deleted.is_(True),
+        User.is_active.is_(False),
+        User.email == literal("erased-") + User.id + literal(f"@{ERASED_EMAIL_DOMAIN}"),
+    )
 
 
 def _as_utc(moment: datetime) -> datetime:
@@ -220,7 +239,7 @@ def repair_orphaned_teams(db: Session) -> int:
     orphaned = (
         db.query(Team.id, Team.owner_user_id)
         .join(User, User.id == Team.owner_user_id)
-        .filter(User.email.like(f"%@{ERASED_EMAIL_DOMAIN}"))
+        .filter(_erased_clause())
         .all()
     )
     moved = 0
@@ -250,7 +269,7 @@ def erase_expired_accounts(db: Session, now: Optional[datetime] = None) -> Dict[
         .filter(
             User.is_deleted.is_(True),
             User.deleted_at.isnot(None),
-            ~User.email.like(f"%@{ERASED_EMAIL_DOMAIN}"),
+            not_(_erased_clause()),
         )
         .all()
     )

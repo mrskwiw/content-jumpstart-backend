@@ -440,3 +440,34 @@ class TestCodexReviewE2465ba:
 
         monkeypatch.setattr(account_erasure, "_hand_off_owned_teams", boom)
         assert account_erasure.repair_orphaned_teams(db_session) == 0
+
+
+class TestCodexReviewD10ae95:
+    def test_an_active_owner_with_a_lookalike_email_keeps_the_team(self, db_session):
+        db_session.add(
+            User(
+                id="looky",
+                email="erased-looky@erased.invalid",
+                hashed_password="x",
+                is_active=True,
+            )
+        )
+        db_session.add(Team(id="team-looky", name="L", owner_user_id="looky"))
+        db_session.add(TeamMember(team_id="team-looky", user_id="looky", role="owner"))
+        db_session.add(
+            User(id="lk-m", email="lk-m@example.com", hashed_password="x", is_active=True)
+        )
+        db_session.add(TeamMember(team_id="team-looky", user_id="lk-m", role="admin"))
+        db_session.commit()
+
+        assert account_erasure.repair_orphaned_teams(db_session) == 0
+        assert db_session.get(Team, "team-looky").owner_user_id == "looky"
+        assert not account_erasure.is_erased(db_session.get(User, "looky"))
+
+    def test_a_deleted_account_with_a_lookalike_email_is_still_erased(self, db_session):
+        user = _deleted_user(db_session, "look2", days_ago=40)
+        user.email = "someone@erased.invalid"
+        db_session.commit()
+
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 1}
+        assert db_session.get(User, "look2").email == "erased-look2@erased.invalid"
