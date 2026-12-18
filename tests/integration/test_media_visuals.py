@@ -762,3 +762,20 @@ def test_stale_cancel_run_does_not_overwrite_a_finished_job(db_session, dry):
     assert orchestrator.cancel_run(db_session, job.pipeline_run_id, u.id) == 0
     db_session.expire_all()
     assert db_session.get(MediaJob, job.id).status == "done"
+
+
+# ── Whole-branch review: credits can't be bypassed ────────────────────────────
+
+
+def test_generate_endpoint_cannot_make_uncharged_images(client, db_session, dry):
+    # Images cost 10 credits each and are charged only by /visuals. The older
+    # /generate path charges nothing, so it must not create image jobs.
+    u = _user(db_session, "v-w1", credits=100)
+    r = client.post(
+        "/api/media/generate",
+        json={"kind": "gen_image", "spec": {"prompt": "a lighthouse"}, "confirm": True},
+        headers=_hdr(u),
+    )
+    assert r.status_code == 400
+    assert "Add visual" in r.json()["detail"]
+    assert db_session.query(MediaJob).filter_by(user_id=u.id).count() == 0

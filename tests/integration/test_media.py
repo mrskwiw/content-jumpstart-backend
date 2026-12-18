@@ -135,14 +135,14 @@ def test_gen_image_pipeline_end_to_end(client, db_session, monkeypatch):
         db_session, "media-imgadm@example.com", "user-mediaimgadm", is_superuser=True
     )
 
-    # Reachable via the standalone `kind` (the pipeline name), like the audio utilities.
-    r = client.post(
-        "/api/media/generate",
-        json={"kind": "gen_image", "spec": {"prompt": "a red bicycle"}, "confirm": True},
-        headers=_hdr(user),
+    # MEDIA-WIZARD-01: images are charged per image and made only through the
+    # visuals flow; /generate refuses them. The pipeline itself still runs the same,
+    # so drive it through the orchestrator to keep checking persistence.
+    from backend.services.media import orchestrator
+
+    orchestrator.submit_pipeline(
+        db_session, user.id, pipeline="gen_image", spec={"prompt": "a red bicycle"}
     )
-    assert r.status_code == 200, r.text
-    assert r.json()["confirmed"] is True
 
     proc = client.post("/api/media/process-due", headers=_hdr(admin))
     assert proc.status_code == 200, proc.text
@@ -179,18 +179,16 @@ def test_client_scoped_gen_image_deliverable_is_categorized_as_image(
     db_session.add(Project(id="prj-img", user_id=user.id, client_id="cli-img", name="Visuals"))
     db_session.commit()
 
-    r = client.post(
-        "/api/media/generate",
-        json={
-            "kind": "gen_image",
-            "spec": {"prompt": "a red bicycle"},
-            "client_id": "cli-img",
-            "project_id": "prj-img",
-            "confirm": True,
-        },
-        headers=_hdr(user),
+    from backend.services.media import orchestrator
+
+    orchestrator.submit_pipeline(
+        db_session,
+        user.id,
+        pipeline="gen_image",
+        spec={"prompt": "a red bicycle"},
+        client_id="cli-img",
+        project_id="prj-img",
     )
-    assert r.status_code == 200, r.text
     assert client.post("/api/media/process-due", headers=_hdr(admin)).status_code == 200
 
     deliverable = (

@@ -54,11 +54,11 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
   });
 
   it('lists every type and labels the unavailable ones "Coming soon" (disabled)', async () => {
-    mockedPipelines.mockResolvedValue(info(['gen_image']));
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
     renderPage();
-    const image = await screen.findByRole('option', { name: /image \(flux\)$/i });
-    expect(image).not.toBeDisabled();
-    for (const label of [/talking-head/i, /cinematic/i, /voiceover/i, /clean/i, /master/i, /dub/i]) {
+    const video = await screen.findByRole('option', { name: /talking-head video \(heygen\)$/i });
+    expect(video).not.toBeDisabled();
+    for (const label of [/cinematic/i, /voiceover/i, /clean/i, /master/i, /dub/i]) {
       const opt = screen.getByRole('option', { name: label });
       expect(opt).toBeDisabled();
       expect(opt.textContent).toMatch(/coming soon/i);
@@ -66,21 +66,29 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
   });
 
   it('defaults to an available type and lets it be estimated', async () => {
-    mockedPipelines.mockResolvedValue(info(['gen_image']));
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
     renderPage();
-    const prompt = await screen.findByPlaceholderText(/golden retriever/i);
-    await waitFor(() => expect(prompt).not.toBeDisabled());
-    fireEvent.change(prompt, { target: { value: 'a lighthouse at dusk' } });
+    const script = await screen.findByPlaceholderText(/what should it say/i);
+    await waitFor(() => expect(script).not.toBeDisabled());
+    fireEvent.change(script, { target: { value: 'Welcome to the team.' } });
     fireEvent.click(screen.getByRole('button', { name: /estimate cost/i }));
     await waitFor(() =>
       expect(mockedGenerate).toHaveBeenCalledWith(
-        expect.objectContaining({ pipeline: 'gen_image', confirm: false }),
+        expect.objectContaining({ pipeline: 'talking_head', confirm: false }),
       ),
     );
   });
 
+  it('sends images to the post flow, where they are charged, instead of making them here', async () => {
+    mockedPipelines.mockResolvedValue(info(['gen_image']));
+    renderPage();
+    const image = await screen.findByRole('option', { name: /image \(flux\) — from a post/i });
+    expect(image).toBeDisabled();
+    expect(await screen.findByText(/add visual/i)).toBeInTheDocument();
+  });
+
   it('shows the server reason for unavailable types (administrators get the missing key)', async () => {
-    mockedPipelines.mockResolvedValue(info(['gen_image'], 'Not set up on this workspace: needs HEYGEN_API_KEY'));
+    mockedPipelines.mockResolvedValue(info(['audio_only'], 'Not set up on this workspace: needs HEYGEN_API_KEY'));
     renderPage();
     expect((await screen.findAllByText(/needs HEYGEN_API_KEY/)).length).toBeGreaterThan(0);
   });

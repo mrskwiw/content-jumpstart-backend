@@ -177,6 +177,17 @@ def generate(
     if not body.confirm:
         return {"estimate": est, "confirmed": False}
 
+    # Images cost credits and are charged only by POST /visuals (MEDIA-WIZARD-01);
+    # this endpoint charges none, so it must not start image jobs.
+    if pipeline == visuals.PIPELINE:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Images are made from a post: use Add visual in Content Review, or the "
+                "Visuals step of the content wizard."
+            ),
+        )
+
     # Refuse before any job exists when a stage this request would run can't run
     # here: the provider would only fail later, after earlier stages spent.
     if not availability.is_available(pipeline, spec):

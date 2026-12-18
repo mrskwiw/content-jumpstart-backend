@@ -26,6 +26,8 @@ const AUDIO_OPS = [
   { id: 'dub', label: 'Dub / translate (ElevenLabs)' },
 ] as const;
 
+const IMAGE_TYPE = 'gen_image';
+
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 type ApiError = { response?: { status?: number; data?: { detail?: string } } };
@@ -38,15 +40,19 @@ export default function MediaGenerate() {
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
   const availability = pipelines.data?.availability ?? {};
   const isAvailable = (id: string) => availability[id]?.available === true;
+  // Images are charged per image and made from posts (VisualComposer → POST
+  // /api/media/visuals); the server refuses them here, so they're never selectable.
+  const imagesFromPosts = isAvailable(IMAGE_TYPE);
+  const isSelectable = (id: string) => id !== IMAGE_TYPE && isAvailable(id);
   const allTypes = [...PIPELINES, ...AUDIO_OPS];
-  const firstAvailable = allTypes.find((t) => isAvailable(t.id))?.id ?? null;
+  const firstAvailable = allTypes.find((t) => isSelectable(t.id))?.id ?? null;
   const anyAvailable = firstAvailable !== null;
   const unavailable = allTypes.filter((t) => !isAvailable(t.id) && availability[t.id]);
 
-  const [choice, setChoice] = useState<string>('gen_image');
+  const [choice, setChoice] = useState<string>('talking_head');
   // Once availability loads, move off a type this instance can't run.
   useEffect(() => {
-    if (firstAvailable && !isAvailable(choice)) setChoice(firstAvailable);
+    if (firstAvailable && !isSelectable(choice)) setChoice(firstAvailable);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstAvailable]);
   const [script, setScript] = useState('');
@@ -95,7 +101,7 @@ export default function MediaGenerate() {
   });
 
   const canEstimate =
-    isAvailable(choice) &&
+    isSelectable(choice) &&
     (isAudioOp ? sourceAssetId.trim().length > 0 : choice === 'cinematic' ? scenes.trim().length > 0 : script.trim().length > 0);
 
   return (
@@ -146,20 +152,30 @@ export default function MediaGenerate() {
               >
                 <optgroup label="Generate">
                   {PIPELINES.map((p) => (
-                    <option key={p.id} value={p.id} disabled={!isAvailable(p.id)}>
-                      {isAvailable(p.id) ? p.label : `${p.label} — Coming soon`}
+                    <option key={p.id} value={p.id} disabled={!isSelectable(p.id)}>
+                      {p.id === IMAGE_TYPE && imagesFromPosts
+                        ? `${p.label} — from a post`
+                        : isAvailable(p.id)
+                          ? p.label
+                          : `${p.label} — Coming soon`}
                     </option>
                   ))}
                 </optgroup>
                 <optgroup label="Process an existing audio asset">
                   {AUDIO_OPS.map((o) => (
-                    <option key={o.id} value={o.id} disabled={!isAvailable(o.id)}>
+                    <option key={o.id} value={o.id} disabled={!isSelectable(o.id)}>
                       {isAvailable(o.id) ? o.label : `${o.label} — Coming soon`}
                     </option>
                   ))}
                 </optgroup>
               </select>
             </label>
+            {imagesFromPosts && (
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Images are made from posts: use <span className="font-medium">Add visual</span> in
+                Content Review, or the Visuals step of the content wizard.
+              </p>
+            )}
             {unavailable.length > 0 && (
               <ul className="space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {unavailable.map((t) => (
