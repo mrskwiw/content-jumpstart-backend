@@ -10,11 +10,11 @@ import type { ImagePostsInput } from '@/api/media';
  */
 const PREFIX = 'wizard_image_posts_v1:';
 
-// This page's view, authoritative over storage once set: a write or removal that
-// storage refused (private mode, quota) can't bring back an older entry. null is a
-// tombstone for a cleared request. Only a reload falls back to storage
-// (Codex reviews of 49ce613, 8d98ffd).
-const inMemory = new Map<string, StoredImagePostsRequest | null>();
+// Overrides for projects whose last storage write or removal FAILED (private mode,
+// quota): this page's value wins there, so a stale stored entry can't come back
+// (null is a cleared request). Everywhere else storage is read live, so a request
+// another tab stored is seen too (Codex reviews of 49ce613, 8d98ffd, fc69a45).
+const overrides = new Map<string, StoredImagePostsRequest | null>();
 
 export interface StoredImagePostsRequest {
   input: ImagePostsInput;
@@ -46,7 +46,7 @@ function isStored(v: unknown): v is StoredImagePostsRequest {
  * @returns The stored request, or null (none, or unreadable)
  */
 export function pendingImagePostsRequest(projectId: string): StoredImagePostsRequest | null {
-  if (inMemory.has(projectId)) return inMemory.get(projectId) ?? null;
+  if (overrides.has(projectId)) return overrides.get(projectId) ?? null;
   try {
     const raw = localStorage.getItem(PREFIX + projectId);
     if (!raw) return null;
@@ -70,12 +70,12 @@ export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsReque
     pending && JSON.stringify(pending.input) === JSON.stringify(input)
       ? pending
       : { input, key: newKey() };
-  // Written through every time, so storage and memory always agree.
-  inMemory.set(input.projectId, entry);
+  // Written through every time; on failure this page's copy takes over.
   try {
     localStorage.setItem(PREFIX + input.projectId, JSON.stringify(entry));
+    overrides.delete(input.projectId);
   } catch {
-    // Storage unavailable: the in-memory copy still protects retries on this page.
+    overrides.set(input.projectId, entry);
   }
   return entry;
 }
@@ -86,10 +86,10 @@ export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsReque
  * @param projectId - The wizard's project
  */
 export function clearImagePostsRequest(projectId: string): void {
-  inMemory.set(projectId, null);
   try {
     localStorage.removeItem(PREFIX + projectId);
+    overrides.delete(projectId);
   } catch {
-    // nothing stored, nothing to clear
+    overrides.set(projectId, null); // couldn't remove it: hide it on this page
   }
 }

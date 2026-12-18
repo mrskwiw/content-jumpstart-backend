@@ -81,3 +81,26 @@ describe('imagePostsRequest memory wins over stale storage (Codex review of 8d98
     spy.mockRestore();
   });
 });
+
+describe('imagePostsRequest sees other tabs when storage works (Codex review of fc69a45)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearImagePostsRequest('p1');
+  });
+
+  it('a clear here does not hide a request another tab stores later', () => {
+    imagePostsRequest(input);
+    clearImagePostsRequest('p1');
+    const other = { input: { ...input, count: 4 }, key: 'other-tab-key-1' };
+    localStorage.setItem('wizard_image_posts_v1:p1', JSON.stringify(other)); // tab B
+    expect(pendingImagePostsRequest('p1')).toEqual(other);
+    expect(imagePostsRequest(other.input).key).toBe('other-tab-key-1');
+  });
+
+  it('reads a newer request another tab stored over ours', () => {
+    imagePostsRequest(input);
+    const other = { input, key: 'other-tab-key-2' };
+    localStorage.setItem('wizard_image_posts_v1:p1', JSON.stringify(other));
+    expect(imagePostsRequest(input).key).toBe('other-tab-key-2');
+  });
+});
