@@ -1,0 +1,46 @@
+import {
+  clearImagePostsRequest,
+  imagePostsRequest,
+  pendingImagePostsRequest,
+} from '@/utils/imagePostsRequest';
+
+const input = { projectId: 'p1', count: 2, captions: true, topics: ['a'] };
+
+beforeEach(() => localStorage.clear());
+
+describe('imagePostsRequest (Codex review of cbf2fe8)', () => {
+  it('stores the request before it is sent and reuses its key after a reload', () => {
+    const first = imagePostsRequest(input);
+    expect(pendingImagePostsRequest('p1')).toEqual({ input, key: first.key });
+    // A new page load reads the same entry: the retry replays instead of charging again.
+    expect(imagePostsRequest(input).key).toBe(first.key);
+  });
+
+  it('gives a changed request a new key', () => {
+    const first = imagePostsRequest(input);
+    expect(imagePostsRequest({ ...input, count: 3 }).key).not.toBe(first.key);
+  });
+
+  it('is per project and cleared once resolved', () => {
+    imagePostsRequest(input);
+    expect(pendingImagePostsRequest('other')).toBeNull();
+    clearImagePostsRequest('p1');
+    expect(pendingImagePostsRequest('p1')).toBeNull();
+  });
+
+  it('ignores a corrupt entry', () => {
+    localStorage.setItem('wizard_image_posts_v1:p1', '{not json');
+    expect(pendingImagePostsRequest('p1')).toBeNull();
+    localStorage.setItem('wizard_image_posts_v1:p1', JSON.stringify({ key: 5 }));
+    expect(pendingImagePostsRequest('p1')).toBeNull();
+    expect(imagePostsRequest(input).key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+  });
+
+  it('still works when storage is unavailable', () => {
+    const spy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(imagePostsRequest(input).key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    spy.mockRestore();
+  });
+});

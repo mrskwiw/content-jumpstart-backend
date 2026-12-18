@@ -130,3 +130,26 @@ describe('GenerationPanel image posts (MEDIA-WIZARD-02)', () => {
     expect(await screen.findByText(/not enough credits/i)).toBeInTheDocument();
   });
 });
+
+describe('GenerationPanel image-post key survives a reload (Codex review of cbf2fe8)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('persists the request before sending, reuses its key after a remount, clears it on success', async () => {
+    createImagePosts.mockRejectedValueOnce({ message: 'Network Error' });
+    renderPanel({ templateQuantities: {} });
+    await waitFor(() => expect(generateButton()).toBeEnabled());
+    fireEvent.click(generateButton());
+    await screen.findByText(/network error/i);
+    const firstKey = createImagePosts.mock.calls[0][1];
+    expect(localStorage.getItem('wizard_image_posts_v1:proj-1')).toContain(firstKey);
+
+    // "Reload": a fresh panel for the same request sends the same key.
+    document.body.innerHTML = '';
+    const onStarted = renderPanel({ templateQuantities: {} });
+    await waitFor(() => expect(generateButton()).toBeEnabled());
+    fireEvent.click(generateButton());
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    expect(createImagePosts.mock.calls[1][1]).toBe(firstKey);
+    expect(localStorage.getItem('wizard_image_posts_v1:proj-1')).toBeNull();
+  });
+});

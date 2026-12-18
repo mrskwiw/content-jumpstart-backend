@@ -10,6 +10,7 @@ import { TokenUsageDisplay } from '@/components/costs';
 import { creditsPerPost, CREDITS_PER_IMAGE_CAPTION } from '@/config/pricing';
 import { mediaApi } from '@/api/media';
 import type { ImagePostsChoice } from './ImagePostsSelector';
+import { clearImagePostsRequest, imagePostsRequest } from '@/utils/imagePostsRequest';
 
 interface Props {
   projectId: string;
@@ -39,12 +40,6 @@ function imagePostsError(e: unknown): string {
   return detail ?? err?.message ?? 'Could not create the image posts.';
 }
 
-/** A fresh idempotency key for one image-posts request (reused on its retries). */
-function newKey(): string {
-  const c = globalThis.crypto as Crypto | undefined;
-  if (c?.randomUUID) return c.randomUUID();
-  return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-}
 
 export function GenerationPanel({ projectId, clientId, templateQuantities, customTopics, targetPlatform, imagePosts, onStarted }: Props) {
   const [runId, setRunId] = useState<string | null>(null);
@@ -83,9 +78,9 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   const creditCost = totalPosts * perPostCredits + captionCredits;
   const hasInsufficientCredits = creditBalance ? creditBalance.balance < creditCost : false;
 
-  // MEDIA-WIZARD-02: image posts. One key per distinct request for this panel's
-  // life, so a retry after an unknown outcome replays instead of charging twice.
-  const imageKeys = useRef<Map<string, string>>(new Map());
+  // MEDIA-WIZARD-02: image posts. The request and its key are stored before sending
+  // and kept until it succeeds, so a retry after an unknown outcome (even after a
+  // reload) replays instead of charging twice (Codex review of cbf2fe8).
   const imagesStartedRef = useRef(false);
   const [imagePhase, setImagePhase] = useState<'idle' | 'creating' | 'error' | 'done'>('idle');
   const [imageError, setImageError] = useState<string | null>(null);
@@ -100,16 +95,12 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       captions: imagePosts.captions,
       topics: customTopics ?? [],
     };
-    const signature = JSON.stringify(input);
-    let key = imageKeys.current.get(signature);
-    if (!key) {
-      key = newKey();
-      imageKeys.current.set(signature, key);
-    }
+    const { key } = imagePostsRequest(input);
     setImagePhase('creating');
     setImageError(null);
     try {
       const result = await mediaApi.createImagePosts(input, key);
+      clearImagePostsRequest(projectId);
       const run = pendingRunRef.current ?? (await runsApi.get(result.run.id));
       setImagePhase('done');
       onStartedCalledRef.current = true;

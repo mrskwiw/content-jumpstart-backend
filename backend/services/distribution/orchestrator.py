@@ -307,23 +307,27 @@ def schedule_post(
 
 _MEDIA_REF_PREFIX = "media-asset://"
 
-# Platforms whose publisher can't attach an image yet (MEDIA-WIZARD-02).
-TEXT_ONLY_PLATFORMS = frozenset({"bluesky"})
+# Platforms whose publisher attaches an image (MEDIA-WIZARD-02). Everything else
+# would drop it and publish the caption alone (LinkedIn and Twitter ignore
+# media_url), want a video (TikTok, YouTube) or refuse media (Bluesky). "stub"
+# is the dry-run publisher. Codex review of cbf2fe8.
+IMAGE_PLATFORMS = frozenset({"facebook", "instagram", "threads", "pinterest", "stub"})
 
 
 def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> None:
     """MEDIA-WIZARD-02: an image post publishes with its image, or not at all.
 
     Raises ValueError (a 400 at the router) when the image is missing or the
-    platform can only post text.
+    platform's publisher can't attach it.
     """
     if getattr(post, "post_format", None) != "image":
         return
     if not media_url:
         raise ValueError("Choose an image for this image post before scheduling it")
-    if platform in TEXT_ONLY_PLATFORMS:
+    if platform not in IMAGE_PLATFORMS:
         raise ValueError(
-            f"{platform.capitalize()} is text-only here, so it can't publish an image post"
+            f"{platform.capitalize()} can't publish an image post here yet; "
+            "use Facebook, Instagram, Threads or Pinterest"
         )
 
 

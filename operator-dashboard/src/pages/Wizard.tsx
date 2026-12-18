@@ -10,6 +10,7 @@ import { QualityGatePanel } from '@/components/wizard/QualityGatePanel';
 import { ExportPanel } from '@/components/wizard/ExportPanel';
 import { VisualsPanel } from '@/components/wizard/VisualsPanel';
 import type { ImagePostsChoice } from '@/components/wizard/ImagePostsSelector';
+import { PendingImagePosts } from '@/components/wizard/PendingImagePosts';
 import { postsApi } from '@/api/posts';
 import { runsApi } from '@/api/runs';
 import { projectsApi } from '@/api/projects';
@@ -729,6 +730,8 @@ export default function Wizard() {
             </Card>
           ) : (
             <>
+              {/* An image-posts request whose outcome is unknown (e.g. a reload mid-flight). */}
+              <PendingImagePosts projectId={projectId} onDone={() => refetchPosts()} />
               <QualityGatePanel
                 posts={posts}
                 projectId={projectId}

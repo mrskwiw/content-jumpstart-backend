@@ -518,7 +518,7 @@ def test_image_post_cannot_go_to_a_text_only_platform(db_session, dry, claude):
     u = _user(db_session, "ip-s3", credits=100)
     pid = _project(db_session, u.id, "s3")
     (post_id,) = image_posts.create_image_posts(db_session, u, pid, 1, False)["post_ids"]
-    with pytest.raises(ValueError, match="text-only"):
+    with pytest.raises(ValueError, match="can't publish an image post"):
         _schedule(
             db_session, u.id, post_id, platform="bluesky", media_url="https://example.com/a.png"
         )
@@ -581,3 +581,26 @@ def test_an_unexpected_save_error_leaves_nothing_behind(db_session, dry, claude,
     monkeypatch.undo()
     db_session.expire_all()
     assert db_session.query(Post).filter(Post.project_id == pid).count() == 0
+
+
+@pytest.mark.parametrize("platform", ["linkedin", "twitter", "tiktok", "youtube", "bluesky"])
+def test_image_post_only_goes_where_the_image_is_published(db_session, dry, claude, platform):
+    """Codex review of cbf2fe8: LinkedIn/Twitter publishers drop media_url; TikTok/YouTube want video."""
+    u = _user(db_session, f"ip-s5-{platform}", credits=100)
+    pid = _project(db_session, u.id, f"s5-{platform}")
+    (post_id,) = image_posts.create_image_posts(db_session, u, pid, 1, False)["post_ids"]
+    with pytest.raises(ValueError, match="can't publish an image post"):
+        _schedule(
+            db_session, u.id, post_id, platform=platform, media_url="https://example.com/a.png"
+        )
+
+
+@pytest.mark.parametrize("platform", ["facebook", "instagram", "threads", "pinterest"])
+def test_image_post_schedules_where_images_are_published(db_session, dry, claude, platform):
+    u = _user(db_session, f"ip-s6-{platform}", credits=100)
+    pid = _project(db_session, u.id, f"s6-{platform}")
+    (post_id,) = image_posts.create_image_posts(db_session, u, pid, 1, False)["post_ids"]
+    sp = _schedule(
+        db_session, u.id, post_id, platform=platform, media_url="https://example.com/a.png"
+    )
+    assert sp.media_url == "https://example.com/a.png"
