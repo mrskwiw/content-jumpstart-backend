@@ -8,14 +8,35 @@ solo (team-less) until they create or join a team. Access-control decisions in
 
 from typing import List, Optional
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.models import Client, Project, Team, TeamMember, User
-from backend.models.team import MANAGE_ROLES, ROLE_ADMIN, ROLE_OWNER, TEAM_ROLES, WRITE_ROLES
+from backend.models.team import (
+    MANAGE_ROLES,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    TEAM_ROLES,
+    WRITE_ROLES,
+)
 
 
 class TeamError(Exception):
     """A team operation was not permitted or was invalid (surfaced as 4xx)."""
+
+
+def lock_team(db: Session, team_id: str) -> None:
+    """Serialize membership/ownership changes to one team until this transaction ends.
+
+    Taken by add, remove, role change, ownership transfer and the account-erasure
+    ownership hand-off, so the hand-off's view of the members can't go stale
+    before it commits (Codex review of 991994c). Postgres: ``FOR UPDATE`` on the
+    team row. SQLite ignores that; a write takes its database write lock instead.
+    """
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("UPDATE teams SET id = id WHERE id = :team_id"), {"team_id": team_id})
+        return
+    db.query(Team.id).filter(Team.id == team_id).with_for_update().first()
 
 
 # ── read side ───────────────────────────────────────────────────────────────────
@@ -118,6 +139,7 @@ def add_member(db: Session, team_id: str, target_user: User, role: str) -> TeamM
     if role not in TEAM_ROLES or role == ROLE_OWNER:
         # owner is assigned only at team creation / transfer, never via add.
         raise TeamError(f"invalid role: {role!r}")
+    lock_team(db, team_id)
     if get_membership(db, target_user.id) is not None:
         raise TeamError("user already belongs to a team")
     member = TeamMember(team_id=team_id, user_id=target_user.id, role=role)
@@ -130,6 +152,7 @@ def change_role(db: Session, team_id: str, target_user_id: str, new_role: str) -
     """Change a member's role. The owner's role can't be changed here (use transfer)."""
     if new_role not in TEAM_ROLES or new_role == ROLE_OWNER:
         raise TeamError(f"invalid role: {new_role!r}")
+    lock_team(db, team_id)
     member = (
         db.query(TeamMember)
         .filter(TeamMember.team_id == team_id, TeamMember.user_id == target_user_id)
@@ -146,6 +169,7 @@ def change_role(db: Session, team_id: str, target_user_id: str, new_role: str) -
 
 def remove_member(db: Session, team_id: str, target_user_id: str) -> None:
     """Remove a member from a team. The owner cannot be removed."""
+    lock_team(db, team_id)
     member = (
         db.query(TeamMember)
         .filter(TeamMember.team_id == team_id, TeamMember.user_id == target_user_id)
@@ -185,6 +209,7 @@ def transfer_ownership(db: Session, team_id: str, current_owner_id: str, new_own
     """
     if current_owner_id == new_owner_id:
         raise TeamError("you are already the owner")
+    lock_team(db, team_id)
     new_member = (
         db.query(TeamMember)
         .filter(TeamMember.team_id == team_id, TeamMember.user_id == new_owner_id)

@@ -81,24 +81,53 @@ def recovery_window_over(user: User, now: Optional[datetime] = None) -> bool:
 
 
 def _hand_off_owned_teams(db: Session, uid: str) -> None:
-    """Give each team ``uid`` owns to its longest-standing admin, else member.
+    """Give each team ``uid`` owns to its longest-standing active admin, else member.
 
     Self-deletion is refused while the user owns a team with other members, but
     members can still be added during the recovery window. Without this the team
-    would keep an owner who can never act, so nobody could transfer ownership or
-    do owner-only work (Codex review of 6eaee6d). A team with no other members is
-    left as it is: nobody is affected.
+    would keep an owner who can never act (Codex review of 6eaee6d).
+
+    Each team is locked first (``team_service.lock_team``, the same lock every
+    membership change takes) and its members are read under that lock, so a
+    member added or removed concurrently is either seen here or waits for this
+    commit (Codex review of 991994c). Only active, undeleted users can inherit:
+    a deactivated or deleted heir couldn't act either. A team with no eligible
+    member is left as it is and logged, since no active user is on it.
     """
+    from backend.services.team_service import lock_team
+
     for team in db.query(Team).filter(Team.owner_user_id == uid).all():
-        others = (
+        lock_team(db, cast(str, team.id))
+        db.refresh(team)
+        if team.owner_user_id != uid:
+            continue  # ownership moved before we got the lock
+        eligible = (
             db.query(TeamMember)
-            .filter(TeamMember.team_id == team.id, TeamMember.user_id != uid)
+            .join(User, User.id == TeamMember.user_id)
+            .filter(
+                TeamMember.team_id == team.id,
+                TeamMember.user_id != uid,
+                User.is_active.is_(True),
+                User.is_deleted.is_(False),
+            )
             .all()
         )
-        if not others:
+        if not eligible:
+            others = (
+                db.query(TeamMember)
+                .filter(TeamMember.team_id == team.id, TeamMember.user_id != uid)
+                .count()
+            )
+            if others:
+                logger.warning(
+                    "account erasure: team %s keeps its erased owner; none of its %s "
+                    "other members is active",
+                    team.id,
+                    others,
+                )
             continue
         # Admins first, then by seniority.
-        heir = min(others, key=lambda m: (m.role != ROLE_ADMIN, m.created_at, m.id))
+        heir = min(eligible, key=lambda m: (m.role != ROLE_ADMIN, m.created_at, m.id))
         setattr(heir, "role", ROLE_OWNER)
         setattr(team, "owner_user_id", heir.user_id)
 

@@ -296,3 +296,99 @@ class TestCodexReview6eaee6d:
         _deleted_user(db_session, "solo-own", days_ago=0, deleted=False)
         out = data_privacy_service.delete_user_account("solo-own", db_session)
         assert out["status"] == "success"
+
+
+class TestCodexReview991994c:
+    def _member(self, db, uid, role, age, *, active=True, deleted=False):
+        db.add(
+            User(
+                id=uid,
+                email=f"{uid}@example.com",
+                hashed_password="x",
+                is_active=active,
+                is_deleted=deleted,
+            )
+        )
+        db.add(
+            TeamMember(
+                team_id="team-heir-t", user_id=uid, role=role, created_at=NOW - timedelta(days=age)
+            )
+        )
+
+    def test_only_an_active_member_can_inherit(self, db_session):
+        _deleted_user(db_session, "heir-t", days_ago=40)
+        self._member(db_session, "gone-admin", "admin", 90, active=False, deleted=True)
+        self._member(db_session, "off-admin", "admin", 80, active=False)
+        self._member(db_session, "live-editor", "editor", 5)
+        db_session.commit()
+
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        team = db_session.get(Team, "team-heir-t")
+        db_session.refresh(team)
+        assert team.owner_user_id == "live-editor"
+
+    def test_no_eligible_heir_leaves_the_team_and_logs(self, db_session, caplog):
+        _deleted_user(db_session, "heir-t", days_ago=40)
+        self._member(db_session, "off-only", "admin", 30, active=False)
+        db_session.commit()
+
+        with caplog.at_level("WARNING"):
+            assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 1}
+
+        assert db_session.get(Team, "team-heir-t").owner_user_id == "heir-t"
+        assert "keeps its erased owner" in caplog.text
+
+    def test_the_hand_off_locks_the_team_before_reading_members(self, db_session, monkeypatch):
+        from backend.services import team_service
+
+        _deleted_user(db_session, "heir-t", days_ago=40)
+        self._member(db_session, "live-1", "editor", 5)
+        db_session.commit()
+        order = []
+        real_lock = team_service.lock_team
+        monkeypatch.setattr(
+            team_service,
+            "lock_team",
+            lambda db, tid: (order.append(("lock", tid)), real_lock(db, tid)),
+        )
+        real_min = min
+        monkeypatch.setattr(
+            account_erasure,
+            "min",
+            lambda *a, **k: (order.append(("choose", None)), real_min(*a, **k))[1],
+            raising=False,
+        )
+
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        assert order == [("lock", "team-heir-t"), ("choose", None)]
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda ts, db: ts.add_member(db, "team-lk", db.get(User, "lk-new"), "editor"),
+            lambda ts, db: ts.change_role(db, "team-lk", "lk-mem", "admin"),
+            lambda ts, db: ts.remove_member(db, "team-lk", "lk-mem"),
+            lambda ts, db: ts.transfer_ownership(db, "team-lk", "lk-own", "lk-mem"),
+        ],
+        ids=["add", "change_role", "remove", "transfer"],
+    )
+    def test_every_membership_change_takes_the_team_lock(self, db_session, monkeypatch, call):
+        from backend.services import team_service
+
+        for uid in ("lk-own", "lk-mem", "lk-new"):
+            db_session.add(User(id=uid, email=f"{uid}@example.com", hashed_password="x"))
+        db_session.add(Team(id="team-lk", name="L", owner_user_id="lk-own"))
+        db_session.add(TeamMember(team_id="team-lk", user_id="lk-own", role="owner"))
+        db_session.add(TeamMember(team_id="team-lk", user_id="lk-mem", role="editor"))
+        db_session.commit()
+        locked = []
+        real_lock = team_service.lock_team
+        monkeypatch.setattr(
+            team_service, "lock_team", lambda db, tid: (locked.append(tid), real_lock(db, tid))
+        )
+
+        call(team_service, db_session)
+
+        assert locked == ["team-lk"]
