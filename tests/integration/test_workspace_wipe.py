@@ -913,3 +913,105 @@ class TestRestoreKeepsOldSessionsDead:
             },
         )
         assert again.status_code == 200, again.text
+
+
+# ── Codex review of 8d05b27 / 768bfa0 ──────────────────────────────────────────
+
+
+def _as_if_concurrent(monkeypatch, effect):
+    """Run ``effect`` the moment the workspace lock is taken: what a concurrent
+    request would have committed while this one waited for the lock."""
+    real = workspace_wipe._serialize
+
+    def serialize(db):
+        effect(db)
+        real(db)
+
+    monkeypatch.setattr(workspace_wipe, "_serialize", serialize)
+
+
+class TestCodexReview8d05b27:
+    def test_a_second_close_rechecks_after_the_lock(self, db_session, tmp_path, monkeypatch):
+        _seed(db_session)
+        _fresh_export(db_session)
+        first = {
+            "version": 1,
+            "erase_after": AFTER_WINDOW.isoformat(),
+            "deactivated_user_ids": ["u-admin", "u-op"],
+        }
+
+        def other_close(db):  # the first close commits while we wait
+            workspace_wipe._put_config(db, workspace_wipe.CLOSING_KEY, json.dumps(first))
+            db.commit()
+
+        _as_if_concurrent(monkeypatch, other_close)
+        with pytest.raises(workspace_wipe.WipeRefused, match="already closed"):
+            _close(db_session, tmp_path)
+        # The first close's recovery list survives.
+        assert workspace_wipe.closing_record(db_session)["deactivated_user_ids"] == [
+            "u-admin",
+            "u-op",
+        ]
+
+    def test_a_second_erase_pass_rechecks_after_the_lock(self, db_session, tmp_path, monkeypatch):
+        _seed(db_session)
+        _fresh_export(db_session)
+        _close(db_session, tmp_path)
+        tomb = {
+            "closed_at": NOW.isoformat(),
+            "pending_storage_keys": ["media/x"],
+            "pending_local_files": [],
+            "storage_objects_deleted": 0,
+            "local_files_deleted": 0,
+        }
+
+        def other_pass(db):  # another worker's pass erased while we waited
+            workspace_wipe._put_config(db, workspace_wipe.TOMBSTONE_KEY, json.dumps(tomb))
+            db.query(InstanceConfig).filter(
+                InstanceConfig.key == workspace_wipe.CLOSING_KEY
+            ).delete()
+            db.commit()
+
+        _as_if_concurrent(monkeypatch, other_pass)
+        assert _erase(db_session, tmp_path) is None
+        # Its pending file list is not overwritten.
+        assert workspace_wipe.tombstone(db_session)["pending_storage_keys"] == ["media/x"]
+
+    def test_restore_rechecks_after_the_lock(self, db_session, tmp_path, monkeypatch):
+        _seed(db_session)
+        _fresh_export(db_session)
+        _close(db_session, tmp_path)
+
+        def erased_meanwhile(db):
+            workspace_wipe._put_config(
+                db, workspace_wipe.TOMBSTONE_KEY, json.dumps({"closed_at": NOW.isoformat()})
+            )
+            db.commit()
+
+        _as_if_concurrent(monkeypatch, erased_meanwhile)
+        with pytest.raises(workspace_wipe.WipeRefused, match="already been erased"):
+            workspace_wipe.restore_workspace(db_session, now=NOW + timedelta(days=1))
+        assert _active(db_session) == []
+
+    def test_a_token_minted_by_a_login_racing_the_close_dies_on_restore(
+        self, client, db_session, tmp_path
+    ):
+        from backend.utils.auth import create_refresh_token, password_fingerprint
+
+        _seed(db_session)
+        closed_at = datetime.now(timezone.utc) - timedelta(seconds=30)
+        _fresh_export(db_session, at=closed_at)
+        _close(db_session, tmp_path, now=closed_at)
+        # A login that read the account as active just before the close mints its
+        # tokens just after the close's cutoff.
+        admin = db_session.get(User, "u-admin")
+        data = {"sub": "u-admin", "pv": password_fingerprint(admin.hashed_password)}
+        access = create_access_token(data=dict(data))
+        refresh = create_refresh_token(data=dict(data))
+
+        workspace_wipe.restore_workspace(db_session)
+
+        hdr = {"Authorization": f"Bearer {access}"}
+        assert client.get("/api/privacy/account/export", headers=hdr).status_code == 401
+        resp = client.post("/api/auth/refresh", json={"refresh_token": refresh})
+        assert resp.status_code == 401, resp.text

@@ -85,6 +85,7 @@ RETAIN = "retain"
 CONFIRM_PHRASE = "DELETE ALL WORKSPACE DATA"
 TOMBSTONE_KEY = "workspace_closed"
 CLOSING_KEY = "workspace_closing"  # closed, still restorable (RECOVERY_DAYS)
+WORKSPACE_LOCK_KEY = 0x434A5749504531  # "CJWIPE1": serializes close / restore / erase
 EXPORT_KINDS = ("data", "files")
 DEFAULT_EXPORT_MAX_AGE_HOURS = 24
 _MEDIA_DELIVERABLE_FORMATS = {"audio", "video", "image"}  # same set as routers/deliverables.py
@@ -357,6 +358,23 @@ def _delete_rows(db: Session, table: str) -> int:
     return int(cast(Any, result).rowcount or 0)
 
 
+def _serialize(db: Session) -> None:
+    """Take the workspace-state lock until this transaction ends.
+
+    Close, restore and erase each read the state, then act on it; two at once
+    (double click, several web workers running the hourly loop) could act on a
+    stale read (Codex review of 8d05b27). Postgres: a transaction-scoped
+    advisory lock. SQLite: a no-op write takes the database write lock. Callers
+    re-read the state after this returns.
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SET LOCAL lock_timeout = '30s'"))
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": WORKSPACE_LOCK_KEY})
+    else:
+        db.execute(text("UPDATE instance_config SET key = key WHERE 1 = 0"))
+    db.expire_all()  # re-read what another transaction may have just committed
+
+
 def _lock_tables(db: Session, tables: List[str]) -> None:
     """Postgres: block writes to every wiped table until commit, so nothing new
     lands between our DELETE and the commit. SQLite's first write locks the DB."""
@@ -508,7 +526,10 @@ def close_workspace(
     now = now or datetime.now(timezone.utc)
     reason = _check_request(db, confirm, skip_export_check, override_reason)
     try:
-        # Lock accounts first, so no one is activated or added between the
+        _serialize(db)
+        if is_workspace_locked(db):  # a concurrent close got there first
+            raise WipeRefused("This workspace is already closed.")
+        # Lock accounts too, so no one is activated or added between the
         # deactivation below and the commit.
         _lock_tables(db, ["users"])
         if reason is None:
@@ -561,30 +582,38 @@ def restore_workspace(db: Session, now: Optional[datetime] = None) -> Dict[str, 
     """Undo a close inside its recovery window (operator action, on request).
 
     Reactivates exactly the accounts the close deactivated (not ones deleted
-    since). Sessions stay revoked, so everyone signs in again.
+    since), and revokes their sessions again as of now: a login racing the
+    close could have minted a token after the close's cutoff, and it must not
+    come back to life with the account (Codex review of 768bfa0). Everyone
+    signs in again.
 
     Raises:
         WipeRefused: Not closing, already erased, or past the recovery window.
     """
     now = now or datetime.now(timezone.utc)
-    if is_workspace_closed(db):
-        raise WipeRefused("This workspace has already been erased; it cannot be restored.")
-    record = closing_record(db)
-    if record is None:
-        raise WipeRefused("This workspace is not closed.")
-    erase_after = _erase_after(record)
-    if erase_after is not None and now >= erase_after:
-        raise WipeRefused(
-            f"This workspace is past its {RECOVERY_DAYS}-day recovery window and cannot be restored."
-        )
-    ids = [str(i) for i in record.get("deactivated_user_ids") or []]
     try:
+        _serialize(db)
+        if is_workspace_closed(db):
+            raise WipeRefused("This workspace has already been erased; it cannot be restored.")
+        record = closing_record(db)
+        if record is None:
+            raise WipeRefused("This workspace is not closed.")
+        erase_after = _erase_after(record)
+        if erase_after is not None and now >= erase_after:
+            raise WipeRefused(
+                f"This workspace is past its {RECOVERY_DAYS}-day recovery window and cannot be restored."
+            )
+        ids = [str(i) for i in record.get("deactivated_user_ids") or []]
         _lock_tables(db, ["users"])
+        cutoff = max(now, datetime.now(timezone.utc))
         restored = 0
         if ids:
             for user in db.query(User).filter(User.id.in_(ids)).all():
                 if getattr(user, "is_deleted", False):
                     continue
+                revoke_user_sessions(
+                    db, str(user.id), reason="workspace restored", cutoff=cutoff, commit=False
+                )
                 setattr(user, "is_active", True)
                 restored += 1
         db.query(InstanceConfig).filter(InstanceConfig.key == CLOSING_KEY).delete(
@@ -614,14 +643,27 @@ def erase_due_workspace(
     asks for erasure sooner). Returns None when there is nothing to do.
     """
     now = now or datetime.now(timezone.utc)
-    record = closing_record(db)
-    if record is None or is_workspace_closed(db):
-        return None
-    erase_after = _erase_after(record)
-    if not force and (erase_after is None or now < erase_after):
+
+    def due(record: Optional[Dict[str, Any]]) -> bool:
+        if record is None or is_workspace_closed(db):
+            return False
+        erase_after = _erase_after(record)
         # A corrupt record never auto-erases: the operator decides (force).
+        return force or (erase_after is not None and now >= erase_after)
+
+    if not due(closing_record(db)):  # cheap, lock-free check every hour
         return None
-    return _erase(db, record, now=now, storage=storage, outputs_dir=outputs_dir)
+    # Another pass (another web worker's loop) may be erasing right now: wait for
+    # it, then decide again on fresh state, so the tombstone and its pending
+    # file list are written once (Codex review of 8d05b27).
+    _serialize(db)
+    record = closing_record(db)
+    if not due(record):
+        db.rollback()  # release the lock
+        return None
+    return _erase(
+        db, cast(Dict[str, Any], record), now=now, storage=storage, outputs_dir=outputs_dir
+    )
 
 
 def _erase(
