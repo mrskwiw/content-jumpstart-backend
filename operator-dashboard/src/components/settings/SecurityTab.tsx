@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { authApi } from '@/api/auth';
-import { exportInstanceData, downloadJson } from '@/api/privacyApi';
+import { exportInstanceData, exportMyData, deleteMyAccount, downloadJson } from '@/api/privacyApi';
 import { MFAPanel } from './MFAPanel';
 
 /** Extract a human-readable message from an axios-style error. */
@@ -79,11 +79,61 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
 }
 
 export function SecurityTab() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportingMine, setExportingMine] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteText, setDeleteText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const isSuperuser = !!user?.isSuperuser;
+
+  /** Download the signed-in user's own data (GDPR Art. 15); available to everyone. */
+  const handleMyExport = async () => {
+    setExportError(null);
+    setExportingMine(true);
+    try {
+      const data = await exportMyData();
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadJson(data, `my_data_export_${stamp}`);
+    } catch (err) {
+      setExportError(errorMessage(err, 'Export failed'));
+    } finally {
+      setExportingMine(false);
+    }
+  };
+
+  const closeDeleteConfirm = () => {
+    setConfirmDelete(false);
+    setDeleteText('');
+    setDeleteError(null);
+  };
+
+  /**
+   * Delete the account (BUGS #287). The server revokes every session, so on success
+   * the only sensible next state is signed out. A refusal (the last administrator)
+   * keeps the user signed in and shows the server's reason.
+   */
+  const handleDelete = async () => {
+    setDeleteError(null);
+    setDeleting(true);
+    try {
+      await deleteMyAccount();
+    } catch (err) {
+      setDeleteError(errorMessage(err, 'Could not delete the account. Please contact support.'));
+      setDeleting(false);
+      return;
+    }
+    try {
+      await logout();
+    } catch {
+      // Expected, not swallowed: the delete already revoked every session, so the
+      // server-side logout call can 401. logout() clears local auth state in its
+      // `finally`, which is the part that matters here.
+    }
+  };
 
   const handleInstanceExport = async () => {
     setExportError(null);
@@ -130,6 +180,11 @@ export function SecurityTab() {
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
         <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Data & Privacy</h3>
         <div className="space-y-3">
+          <button onClick={handleMyExport} disabled={exportingMine}
+            className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-left disabled:opacity-60">
+            {exportingMine ? 'Preparing your data…' : 'Download My Data'}
+          </button>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">Your account record plus the clients, projects and content you created, as JSON. Secrets are redacted.</p>
           {isSuperuser ? (
             <>
               <button onClick={handleInstanceExport} disabled={exporting}
@@ -137,15 +192,41 @@ export function SecurityTab() {
                 {exporting ? 'Preparing export…' : 'Export All Data (full instance)'}
               </button>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">Downloads the entire instance database as JSON for migration. Password hashes and other secrets are redacted.</p>
-              {exportError && <p className="text-sm text-red-600 dark:text-red-400">{exportError}</p>}
             </>
           ) : (
             <p className="text-sm text-neutral-500 dark:text-neutral-400">Full-instance data export is available to administrators. Per-client exports are available from each client's page.</p>
           )}
-          <button disabled title="Account deletion is handled per-client and per-instance by an administrator — coming soon."
-            className="w-full rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-400 dark:text-neutral-600 text-left cursor-not-allowed">
-            Delete My Account (coming soon)
+          {exportError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{exportError}</p>}
+          {/* BUGS #287: the privacy notice (section 15) points here for deletion, so this
+              must work — it was a disabled "coming soon" stub, a dead end. */}
+          <button onClick={() => setConfirmDelete(true)} disabled={confirmDelete}
+            className="w-full rounded-lg border border-red-300 dark:border-red-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 text-left disabled:opacity-60">
+            Delete My Account
           </button>
+          {confirmDelete && (
+            // Irreversible for the user, so it takes a typed confirmation rather than a
+            // second click that muscle memory can supply.
+            <div className="rounded-lg border border-red-300 dark:border-red-700 p-4">
+              <p className="text-sm text-neutral-700 dark:text-neutral-300">
+                This deactivates your account and signs you out everywhere. Clients and
+                projects you created stay with the workspace. Type <strong>DELETE</strong> to confirm.
+              </p>
+              <input value={deleteText} onChange={(e) => setDeleteText(e.target.value)}
+                aria-label="Type DELETE to confirm" autoComplete="off"
+                className="mt-3 w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100" />
+              {deleteError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{deleteError}</p>}
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={handleDelete} disabled={deleteText !== 'DELETE' || deleting}
+                  className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
+                  {deleting ? 'Deleting…' : 'Permanently delete'}
+                </button>
+                <button type="button" onClick={closeDeleteConfirm} disabled={deleting}
+                  className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

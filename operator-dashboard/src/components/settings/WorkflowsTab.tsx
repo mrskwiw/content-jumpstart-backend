@@ -115,9 +115,8 @@ export function WorkflowsTab() {
       {/* Bug fix (2026-09-19 QA audit, issue-002): this button had no onClick at
           all — clicking it was a silent no-op (no modal, no toast, no error),
           which is worse than a disclosed stub because nothing told the user the
-          action did nothing. Disabled + relabeled Coming Soon, matching the
-          disclosure pattern used elsewhere (e.g. Security tab's "Delete My
-          Account (coming soon)"). */}
+          action did nothing. Disabled + relabeled Coming Soon, the disclosure
+          pattern for unbuilt actions. */}
       <button
         disabled
         title="Creating custom workflow rules is not available yet"

@@ -87,6 +87,24 @@ export async function exportInstanceData(): Promise<unknown> {
 }
 
 /**
+ * Export the signed-in user's own data (GDPR Article 15 / CCPA Right to Know):
+ * their account record plus the content tree they created. Any authenticated user.
+ */
+export async function exportMyData(): Promise<unknown> {
+  const response = await apiClient.get('/api/privacy/account/export');
+  return response.data;
+}
+
+/**
+ * Delete (deactivate) the signed-in user's own account and revoke all of its
+ * sessions (GDPR Article 17 / CCPA Right to Deletion). The server refuses with a
+ * 400 and a readable `detail` when this is the last active administrator.
+ */
+export async function deleteMyAccount(): Promise<void> {
+  await apiClient.delete('/api/privacy/account');
+}
+
+/**
  * Trigger a browser download of an arbitrary JSON payload.
  */
 export function downloadJson(data: unknown, filename: string) {
