@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models.media import MediaAsset, MediaJob
-from backend.services.media import cost, orchestrator
+from backend.services.media import availability, cost, orchestrator
 from backend.services.media.storage import StorageError, signed_url_for
 
 router = APIRouter(prefix="/api/media", tags=["Media Generation"])
@@ -89,11 +89,13 @@ class AssembleRequest(BaseModel):
 
 
 @router.get("/pipelines")
-def list_pipelines():
-    """The pipelines this subsystem can run, with their provider chains.
+def list_pipelines(current_user=Depends(get_current_user)):
+    """The pipelines this subsystem knows, their provider chains, and availability.
 
     Cinematic is a fan-in DAG built per request; a representative 1-clip shape is
-    shown here for discovery.
+    shown here for discovery. ``availability`` says, per pipeline, whether this
+    instance can run it (MEDIA-WIZARD-01). Superusers also see which environment
+    variable is missing; everyone else gets a generic reason.
     """
     pipelines = {
         name: [{"kind": kind.value, "provider": provider} for kind, provider in stages]
@@ -101,7 +103,11 @@ def list_pipelines():
     }
     sample = orchestrator._build_cinematic({"scenes": ["scene"], "script": "voiceover"})
     pipelines["cinematic"] = [{"kind": s.kind.value, "provider": s.provider} for s in sample]
-    return {"pipelines": pipelines}
+    return {
+        "pipelines": pipelines,
+        "availability": availability.availability_for(bool(current_user.is_superuser)),
+        "image_credits": availability.IMAGE_CREDITS,
+    }
 
 
 # ── Generate ──────────────────────────────────────────────────────────────────
@@ -121,6 +127,13 @@ def generate(
     pipeline = body.pipeline or body.kind
     if not pipeline:
         raise HTTPException(status_code=400, detail="Provide a 'pipeline' or a standalone 'kind'")
+    known = set(orchestrator.PIPELINES) | {"cinematic"}
+    if body.confirm and pipeline in known and not availability.is_available(pipeline):
+        # Refuse before any job exists: the provider would only fail later.
+        raise HTTPException(
+            status_code=400,
+            detail=f"This media type isn't available: {availability.GENERIC_REASON}.",
+        )
 
     # Strip reserved internal orchestration fields from untrusted input. `_`-prefixed
     # keys (`_source_key`, `_source_url`, `_depends_on`, …) are set by the orchestrator

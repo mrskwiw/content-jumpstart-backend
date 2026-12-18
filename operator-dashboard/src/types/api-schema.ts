@@ -2899,10 +2899,12 @@ export interface paths {
         };
         /**
          * List Pipelines
-         * @description The pipelines this subsystem can run, with their provider chains.
+         * @description The pipelines this subsystem knows, their provider chains, and availability.
          *
          *     Cinematic is a fan-in DAG built per request; a representative 1-clip shape is
-         *     shown here for discovery.
+         *     shown here for discovery. ``availability`` says, per pipeline, whether this
+         *     instance can run it (MEDIA-WIZARD-01). Superusers also see which environment
+         *     variable is missing; everyone else gets a generic reason.
          */
         get: operations["list_pipelines_api_media_pipelines_get"];
         put?: never;

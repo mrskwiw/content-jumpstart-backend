@@ -170,6 +170,50 @@ RUN_REFUND_UNIQUE_INDEX_DDL = (
 )
 
 
+# MEDIA-WIZARD-01: additive, nullable (or defaulted) columns for post visuals.
+# Kept as data + one helper so it is testable without a full init_db run.
+MEDIA_VISUAL_COLUMNS = (
+    ("posts", "media_asset_id", "VARCHAR"),
+    ("media_jobs", "post_id", "VARCHAR"),
+    ("media_jobs", "credits_charged", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+
+def ensure_media_visual_columns(conn, inspector) -> None:
+    """Add the MEDIA-WIZARD-01 columns to an existing database when missing.
+
+    Idempotent; skips tables that do not exist yet (create_all builds them whole).
+    A failure is logged and the boot continues, like the other column adds.
+    """
+    from sqlalchemy import text
+
+    tables = set(inspector.get_table_names())
+    added_post_id = False
+    for table, column, ddl in MEDIA_VISUAL_COLUMNS:
+        if table not in tables:
+            continue
+        if column in {c["name"] for c in inspector.get_columns(table)}:
+            continue
+        print(f">> Running migration: Adding {column} column to {table} table")
+        try:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+            conn.commit()
+            added_post_id = added_post_id or column == "post_id"
+        except Exception as e:
+            conn.rollback()
+            print(f">> Migration for {table}.{column} failed: {e}")
+    # Only when we just added the column: create_all already indexes a new table.
+    if added_post_id:
+        try:
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS idx_media_jobs_post_id ON media_jobs(post_id)")
+            )
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            print(f">> Index idx_media_jobs_post_id not created: {e}")
+
+
 def init_db():
     """
     Initialize database by creating all tables.
@@ -696,6 +740,8 @@ def init_db():
                         print(f">> Migration for {_tbl}.team_id completed")
                     except Exception as e:
                         print(f">> Migration for {_tbl}.team_id failed: {e}")
+
+        ensure_media_visual_columns(conn, inspector)
 
         # BUGS #286 backstop: at most one refund per generation run, whichever path
         # (worker partial, worker failure, reconciler) records it first. Idempotent,

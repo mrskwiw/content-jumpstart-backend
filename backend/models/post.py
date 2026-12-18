@@ -60,6 +60,10 @@ class Post(Base, SoftDeleteMixin):
     # one is not. NULL on posts created before this column (treated as unedited).
     ai_draft_content = Column(Text, nullable=True)
 
+    # MEDIA-WIZARD-01: the chosen visual (a MediaAsset id, plain string like the
+    # other media links). Scheduling uses it when no media_url is given.
+    media_asset_id = Column(String, nullable=True)
+
     # Relationships (using fully qualified paths to avoid conflicts with Pydantic models in src.models)
     project = relationship("backend.models.project.Project", back_populates="posts")
     run = relationship("backend.models.run.Run", back_populates="posts")

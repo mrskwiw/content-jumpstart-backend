@@ -57,6 +57,11 @@ class MediaJob(Base):
     cost_cents = Column(Integer, nullable=False, default=0)
     error_message = Column(Text, nullable=True)
     retry_count = Column(Integer, nullable=False, default=0)
+    # MEDIA-WIZARD-01: the post this generation is for (drives the composer's
+    # progress view), and the credits charged for it and not yet refunded. The
+    # refund sweep zeroes credits_charged atomically, so a refund happens once.
+    post_id = Column(String, nullable=True, index=True)
+    credits_charged = Column(Integer, nullable=False, default=0, server_default="0")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

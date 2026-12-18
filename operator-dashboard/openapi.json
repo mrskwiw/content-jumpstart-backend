@@ -6654,7 +6654,7 @@
           "Media Generation"
         ],
         "summary": "List Pipelines",
-        "description": "The pipelines this subsystem can run, with their provider chains.\n\nCinematic is a fan-in DAG built per request; a representative 1-clip shape is\nshown here for discovery.",
+        "description": "The pipelines this subsystem knows, their provider chains, and availability.\n\nCinematic is a fan-in DAG built per request; a representative 1-clip shape is\nshown here for discovery. ``availability`` says, per pipeline, whether this\ninstance can run it (MEDIA-WIZARD-01). Superusers also see which environment\nvariable is missing; everyone else gets a generic reason.",
         "operationId": "list_pipelines_api_media_pipelines_get",
         "responses": {
           "200": {
@@ -6665,7 +6665,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/media/generate": {

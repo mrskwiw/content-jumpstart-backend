@@ -254,6 +254,7 @@ CREATE TABLE IF NOT EXISTS posts (
     twitter_share_copy VARCHAR(280),
     is_placeholder   BOOLEAN DEFAULT false,
     ai_draft_content TEXT,                        -- COMPLIANCE-01 (app schema v10): AI draft snapshot
+    media_asset_id   TEXT,                        -- MEDIA-WIZARD-01: chosen visual (media_assets.id)
     deleted_at       TIMESTAMP WITH TIME ZONE,
     is_deleted       BOOLEAN DEFAULT false NOT NULL
 );
@@ -746,10 +747,13 @@ CREATE TABLE IF NOT EXISTS media_jobs (
     cost_cents        INTEGER NOT NULL DEFAULT 0,
     error_message     TEXT,
     retry_count       INTEGER NOT NULL DEFAULT 0,
+    post_id           TEXT,                     -- MEDIA-WIZARD-01: post this generation is for
+    credits_charged   INTEGER NOT NULL DEFAULT 0, -- MEDIA-WIZARD-01: charged, not yet refunded
     created_at        TIMESTAMP WITH TIME ZONE DEFAULT now(),
     updated_at        TIMESTAMP WITH TIME ZONE
 );
 CREATE INDEX IF NOT EXISTS idx_media_jobs_user_id     ON media_jobs(user_id);
+CREATE INDEX IF NOT EXISTS idx_media_jobs_post_id     ON media_jobs(post_id);
 CREATE INDEX IF NOT EXISTS idx_media_jobs_run          ON media_jobs(pipeline_run_id);
 CREATE INDEX IF NOT EXISTS idx_media_jobs_client_id   ON media_jobs(client_id);
 CREATE INDEX IF NOT EXISTS idx_media_jobs_project_id  ON media_jobs(project_id);

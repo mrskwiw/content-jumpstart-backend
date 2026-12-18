@@ -41,7 +41,8 @@ def _dry_run(monkeypatch):
 
 
 def test_list_pipelines(client, db_session):
-    r = client.get("/api/media/pipelines")
+    u = _make_user(db_session, "media-pl@example.com", "user-mediapl")
+    r = client.get("/api/media/pipelines", headers=_hdr(u))
     assert r.status_code == 200, r.text
     pipelines = r.json()["pipelines"]
     assert "talking_head" in pipelines and "cinematic" in pipelines
@@ -216,6 +217,11 @@ def test_generate_over_budget_returns_402(client, db_session, monkeypatch):
 def test_fail_closed_without_dry_run(client, db_session, monkeypatch):
     # A real provider without credentials fails closed (no silent fallback). The
     # cinematic clip stage (kling) fails at submit; the terminal stage stays waiting.
+    # MEDIA-WIZARD-01: the API now refuses an unavailable type before any job exists
+    # (test_media_availability), so drive the orchestrator directly to keep proving
+    # the provider layer still fails closed on its own.
+    from backend.services.media import orchestrator
+
     monkeypatch.delenv("MEDIA_DRY_RUN", raising=False)
     monkeypatch.delenv("KLING_API_KEY", raising=False)
     user = _make_user(db_session, "media-real@example.com", "user-mediareal")
@@ -224,7 +230,8 @@ def test_fail_closed_without_dry_run(client, db_session, monkeypatch):
         json={"pipeline": "cinematic", "spec": {"prompt": "x"}, "confirm": True},
         headers=_hdr(user),
     )
-    assert r.status_code == 200, r.text
+    assert r.status_code == 400, r.text
+    orchestrator.submit_pipeline(db_session, user.id, pipeline="cinematic", spec={"prompt": "x"})
     jobs = client.get("/api/media/jobs?pipeline=cinematic", headers=_hdr(user)).json()
     clip = next(j for j in jobs if j["kind"] == "gen_clip")
     assert clip["status"] == "failed"
