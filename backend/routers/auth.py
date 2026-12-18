@@ -655,9 +655,9 @@ async def register_user(
     """
 
     # A workspace wiped for a client exit stays closed (workspace_wipe).
-    from backend.services.workspace_wipe import is_workspace_closed
+    from backend.services.workspace_wipe import is_workspace_locked
 
-    if is_workspace_closed(db):
+    if is_workspace_locked(db):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This workspace has been closed and no longer accepts sign-ups.",

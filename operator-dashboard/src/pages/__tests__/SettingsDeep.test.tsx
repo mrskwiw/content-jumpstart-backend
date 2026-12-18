@@ -8,7 +8,7 @@
  * - Notification settings
  * - Preferences (theme, timezone)
  * - Security features
- * - Database backup/restore
+ * - Data tab (administrators only): whole-database download, workspace close
  * - User interactions
  */
 
@@ -64,7 +64,9 @@ describe('Settings Page', () => {
       expect(screen.getByText('Notifications')).toBeInTheDocument();
       expect(screen.getByText('Preferences')).toBeInTheDocument();
       expect(screen.getByText('Security')).toBeInTheDocument();
-      expect(screen.getByText('Database')).toBeInTheDocument();
+      // Data is administrators-only (whole-database download, workspace close).
+      expect(screen.queryByText('Data')).not.toBeInTheDocument();
+      expect(screen.queryByText('Database')).not.toBeInTheDocument(); // retired SQLite-era tab
     });
 
     it('should show integrations tab by default', () => {
@@ -133,19 +135,29 @@ describe('Settings Page', () => {
       });
     });
 
-    it('should switch to database tab', async () => {
+    it('shows the Data tab to administrators, with the whole-database download', async () => {
       const user = userEvent.setup();
+      localStorage.setItem('access_token', 'test-token');
+      localStorage.setItem('user', JSON.stringify({ isSuperuser: true }));
       renderWithProviders(<Settings />);
 
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
+      await user.click(await screen.findByRole('button', { name: /^data$/i }));
 
       await waitFor(() => {
-        // "Database Backup" is both a heading and part of a button label; use the
-        // exact heading text. "Database Restore" is unique.
-        expect(screen.getByText('Database Backup')).toBeInTheDocument();
-        expect(screen.getByText('Database Restore')).toBeInTheDocument();
+        expect(screen.getByText('Download whole database')).toBeInTheDocument();
+        expect(screen.getByText('Close workspace')).toBeInTheDocument();
       });
+      expect(window.location.search).toContain('tab=data');
+    });
+
+    it('does not open the Data tab for a non-administrator, even by deep link', () => {
+      localStorage.setItem('access_token', 'test-token');
+      localStorage.setItem('user', JSON.stringify({ isSuperuser: false }));
+      window.history.pushState({}, '', '/?tab=data');
+      renderWithProviders(<Settings />);
+
+      expect(screen.queryByRole('button', { name: /^data$/i })).not.toBeInTheDocument();
+      expect(screen.queryByText('Download whole database')).not.toBeInTheDocument();
     });
 
     it('should switch to users tab for admin', async () => {
@@ -551,7 +563,7 @@ describe('Settings Page', () => {
     // and user are present in localStorage, so each case seeds both. Split by role so a
     // removal/mislabel of the real export control — or an access-control regression that
     // shows the full-instance export to a non-superuser — fails the suite.
-    it('renders the full-instance export control for a superuser', async () => {
+    it('points a superuser to Settings → Data for the whole-database download', async () => {
       const user = userEvent.setup();
       localStorage.setItem('access_token', 'token');
       localStorage.setItem('user', JSON.stringify({ isSuperuser: true }));
@@ -561,14 +573,15 @@ describe('Settings Page', () => {
 
       await waitFor(() => {
         expect(screen.getByText(/data & privacy/i)).toBeInTheDocument();
-        expect(
-          screen.getByRole('button', { name: /export all data \(full instance\)/i })
-        ).toBeInTheDocument();
+        expect(screen.getByText(/settings → data/i)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /delete my account/i })).toBeInTheDocument();
       });
+      expect(
+        screen.queryByRole('button', { name: /export all data \(full instance\)/i })
+      ).not.toBeInTheDocument();
     });
 
-    it('hides the full-instance export from a non-superuser (admin-only note instead)', async () => {
+    it('offers a non-superuser only their own data (no whole-database download)', async () => {
       const user = userEvent.setup();
       localStorage.setItem('access_token', 'token');
       localStorage.setItem('user', JSON.stringify({ isSuperuser: false }));
@@ -578,224 +591,10 @@ describe('Settings Page', () => {
 
       await waitFor(() => {
         expect(screen.getByText(/data & privacy/i)).toBeInTheDocument();
-        expect(
-          screen.getByText(/full-instance data export is available to administrators/i)
-        ).toBeInTheDocument();
+        expect(screen.getByText(/per-client exports are available/i)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /delete my account/i })).toBeInTheDocument();
       });
-      // Access-control guard: the full-instance export button must NOT be offered here.
-      expect(
-        screen.queryByRole('button', { name: /export all data \(full instance\)/i })
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  describe('Database Tab', () => {
-    it('should render database backup section', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(() => {
-        // Exact heading — /database backup/i also matches the download button.
-        expect(screen.getByText('Database Backup')).toBeInTheDocument();
-        expect(screen.getByText(/download database backup/i)).toBeInTheDocument();
-      });
-    });
-
-    it('should render database restore section', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(() => {
-        expect(screen.getByText('Database Restore')).toBeInTheDocument();
-        // Both the restore and merge sections have a "Select Backup File" label.
-        expect(screen.getAllByText(/select backup file/i).length).toBeGreaterThan(0);
-      });
-    });
-
-    it('should render database information', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(() => {
-        expect(screen.getByText(/database information/i)).toBeInTheDocument();
-        expect(screen.getByText(/sqlite/i)).toBeInTheDocument();
-      });
-    });
-
-    it('should handle backup download', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(async () => {
-        const backupButton = screen.getByText(/download database backup/i);
-        await user.click(backupButton);
-      });
-
-      await waitFor(() => {
-        expect(global.fetch).toHaveBeenCalledWith(
-          '/api/database/backup',
-          expect.objectContaining({
-            headers: expect.objectContaining({
-              Authorization: expect.any(String),
-            }),
-          })
-        );
-      });
-    });
-
-    it('should show loading state during backup', async () => {
-      const user = userEvent.setup();
-
-      // Mock delayed response
-      (global.fetch).mockImplementation(
-        () => new Promise(resolve => setTimeout(() => resolve({
-          ok: true,
-          blob: async () => new Blob(['mock']),
-          headers: { get: () => 'attachment; filename="backup.db"' },
-        } as Response), 1000))
-      );
-
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(async () => {
-        const backupButton = screen.getByText(/download database backup/i);
-        await user.click(backupButton);
-      });
-
-      expect(screen.getByText(/creating backup/i)).toBeInTheDocument();
-    });
-
-    it('should handle file selection for restore', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(async () => {
-        // The file-input <label>s aren't associated (no htmlFor/id); the restore
-        // section's input is the first file input in the DOM.
-        const fileInput = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
-        const file = new File(['database content'], 'backup.db', { type: 'application/x-sqlite3' });
-        await user.upload(fileInput, file);
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('backup.db')).toBeInTheDocument();
-      });
-    });
-
-    it('should show restore confirmation modal', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(async () => {
-        // The file-input <label>s aren't associated (no htmlFor/id); the restore
-        // section's input is the first file input in the DOM.
-        const fileInput = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
-        const file = new File(['database content'], 'backup.db', { type: 'application/x-sqlite3' });
-        await user.upload(fileInput, file);
-      });
-
-      await waitFor(async () => {
-        const restoreButton = screen.getByText(/restore database from backup/i);
-        await user.click(restoreButton);
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText(/confirm database restore/i)).toBeInTheDocument();
-      });
-    });
-
-    it('should handle restore confirmation', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      // Upload file
-      await waitFor(async () => {
-        // The file-input <label>s aren't associated (no htmlFor/id); the restore
-        // section's input is the first file input in the DOM.
-        const fileInput = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
-        const file = new File(['database content'], 'backup.db', { type: 'application/x-sqlite3' });
-        await user.upload(fileInput, file);
-      });
-
-      // Click restore
-      await waitFor(async () => {
-        const restoreButton = screen.getByText(/restore database from backup/i);
-        await user.click(restoreButton);
-      });
-
-      // Confirm
-      await waitFor(async () => {
-        const confirmButtons = screen.getAllByText(/restore database/i);
-        const confirmButton = confirmButtons[confirmButtons.length - 1];
-        await user.click(confirmButton);
-      });
-
-      await waitFor(() => {
-        expect(global.fetch).toHaveBeenCalledWith(
-          '/api/database/restore',
-          expect.objectContaining({
-            method: 'POST',
-          })
-        );
-      });
-    });
-
-    it('should cancel restore confirmation', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      // Upload file
-      await waitFor(async () => {
-        // The file-input <label>s aren't associated (no htmlFor/id); the restore
-        // section's input is the first file input in the DOM.
-        const fileInput = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
-        const file = new File(['database content'], 'backup.db', { type: 'application/x-sqlite3' });
-        await user.upload(fileInput, file);
-      });
-
-      // Click restore
-      await waitFor(async () => {
-        const restoreButton = screen.getByText(/restore database from backup/i);
-        await user.click(restoreButton);
-      });
-
-      // Cancel
-      await waitFor(async () => {
-        const cancelButton = screen.getByRole('button', { name: /cancel/i });
-        await user.click(cancelButton);
-      });
-
-      await waitFor(() => {
-        expect(screen.queryByText(/confirm database restore/i)).not.toBeInTheDocument();
-      });
+      expect(screen.queryByText(/settings → data/i)).not.toBeInTheDocument();
     });
   });
 
@@ -838,89 +637,6 @@ describe('Settings Page', () => {
       await waitFor(() => {
         expect(screen.queryByText(/integration settings/i)).not.toBeInTheDocument();
       });
-    });
-  });
-
-  describe('Error Handling', () => {
-    it('should handle backup download error', async () => {
-      const user = userEvent.setup();
-      const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => {});
-
-      (global.fetch).mockResolvedValue({
-        ok: false,
-        status: 500,
-        statusText: 'Internal Server Error',
-        json: async () => ({ detail: 'Backup failed' }),
-      } as Response);
-
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      await waitFor(async () => {
-        const backupButton = screen.getByText(/download database backup/i);
-        await user.click(backupButton);
-      });
-
-      await waitFor(() => {
-        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('Backup failed'));
-      });
-
-      alertSpy.mockRestore();
-    });
-
-    it('should handle restore error', async () => {
-      const user = userEvent.setup();
-      const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => {});
-
-      (global.fetch).mockImplementation((url) => {
-        if (url === '/api/database/restore') {
-          return Promise.resolve({
-            ok: false,
-            json: async () => ({ detail: 'Restore failed' }),
-          } as Response);
-        }
-        // Return backup success for the automatic backup before restore
-        return Promise.resolve({
-          ok: true,
-          blob: async () => new Blob(['mock']),
-          headers: { get: () => 'attachment; filename="backup.db"' },
-        } as Response);
-      });
-
-      renderWithProviders(<Settings />);
-
-      const databaseTab = screen.getByRole('button', { name: /database/i });
-      await user.click(databaseTab);
-
-      // Upload file
-      await waitFor(async () => {
-        // The file-input <label>s aren't associated (no htmlFor/id); the restore
-        // section's input is the first file input in the DOM.
-        const fileInput = document.querySelectorAll('input[type="file"]')[0] as HTMLInputElement;
-        const file = new File(['database content'], 'backup.db', { type: 'application/x-sqlite3' });
-        await user.upload(fileInput, file);
-      });
-
-      // Click restore
-      await waitFor(async () => {
-        const restoreButton = screen.getByText(/restore database from backup/i);
-        await user.click(restoreButton);
-      });
-
-      // Confirm
-      await waitFor(async () => {
-        const confirmButtons = screen.getAllByText(/restore database/i);
-        const confirmButton = confirmButtons[confirmButtons.length - 1];
-        await user.click(confirmButton);
-      });
-
-      await waitFor(() => {
-        expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('Restore failed'));
-      });
-
-      alertSpy.mockRestore();
     });
   });
 });

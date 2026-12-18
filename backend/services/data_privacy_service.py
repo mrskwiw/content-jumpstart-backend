@@ -228,6 +228,12 @@ def _export_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _new_export_id() -> str:
+    from backend.services.workspace_wipe import new_export_id
+
+    return new_export_id()
+
+
 def export_full_instance(db: Session) -> Dict:
     """Dump the entire instance database into one JSON bundle for migration.
 
@@ -278,6 +284,8 @@ def export_full_instance(db: Session) -> Dict:
             "format": "json",
             "version": "1.1",
             "scope": "instance",
+            # Presented back to the client-exit wipe as proof this export arrived.
+            "export_id": _new_export_id(),
             "partial": bool(missing_tables),
             "missing_tables": missing_tables,
             "row_counts": counts,

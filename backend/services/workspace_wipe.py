@@ -4,34 +4,52 @@ Each customer runs as its own instance with its own database, so when a customer
 leaves, "their workspace" is the entire instance database plus the files its rows
 point at. The exit flow is:
 
-1. **Export** — ``GET /api/privacy/instance/export`` (superuser) hands the
-   customer everything; a *complete* export records ``last_full_export_at``.
-2. **Wipe** — ``POST /api/privacy/instance/wipe`` (superuser). Dry run by default
-   (per-table counts, files, export status). A real wipe needs the typed phrase
-   ``CONFIRM_PHRASE`` and an export no older than ``export_max_age_hours()``, or
-   an explicit override with a written reason.
-3. **Teardown** — the operator deletes the Render service and the Supabase
+1. **Export the data** — ``GET /api/privacy/instance/export`` (superuser): every
+   table as JSON. A *complete* (non-partial) export records a random export id
+   and returns it (``X-Export-Id`` header and ``export_metadata.export_id``).
+2. **Export the files** — ``GET /api/privacy/instance/files`` (superuser): a zip
+   of every media object and deliverable file the rows point at, plus a
+   manifest. Records its own export id. Skipped when there are no files.
+3. **Close** — ``POST /api/privacy/instance/close`` (superuser), from Settings →
+   Data. ``GET /api/privacy/instance/close`` is the dry run (what would go).
+   Closing needs the typed phrase ``CONFIRM_PHRASE`` and the export ids of a
+   data export (and, when files exist, a files export) taken within
+   ``export_max_age_hours()``. The browser only presents an id once its download
+   has fully arrived (Codex review of 079ef4a). An explicit override with a
+   written reason skips the export check.
+4. **30 days** — the same rule as a deleted account (``RECOVERY_DAYS``).
+   Closing deletes nothing yet: it deactivates every active account and revokes
+   its sessions, and the publishing and media schedulers stop. Until
+   ``erase_after`` the operator can ``restore`` it on the customer's request
+   (CLI below). After that, the hourly loop (``erase_due_workspace``) erases it;
+   ``erase-now`` does it sooner when the customer asks.
+5. **Teardown** — the operator deletes the Render service and the Supabase
    project (runbook: ``docs/RUNBOOK_WORKSPACE_EXIT.md``). That destroys the
-   database, its backups, the storage bucket and the encryption key for good.
+   database, its backups, the storage bucket and the encryption key for good,
+   including any object a still-running worker uploaded during the erase.
 
-The wipe itself:
+The erase itself:
 
-* deletes every row of every table classified ``WIPE`` in ``TABLE_POLICY``
-  (every ORM table and the raw-SQL cost tables), children before parents, in
-  **one transaction** (on Postgres all of them are locked first, so a concurrent
-  request can't slip a row in) — a failure rolls the whole thing back and no
-  file is touched;
-* then deletes the files those rows pointed at: media objects in storage and
-  deliverable exports under ``data/outputs``. Files are deleted only after the
-  rows are gone, so a rollback never leaves rows pointing at missing files.
-  Failures are kept in the tombstone and retried by ``retry_file_purge``
-  (calling the endpoint again does that);
+* locks every wiped table (Postgres; SQLite's first write locks the database),
+  *then* collects the files the rows point at, then deletes every row of every
+  table classified ``WIPE`` in ``TABLE_POLICY``, children before parents, in
+  **one transaction** — a failure rolls the whole thing back and no file is
+  touched (the hourly loop tries again);
+* then deletes those files: media objects in storage and deliverable exports
+  under ``data/outputs``. Failures are kept in the tombstone and retried
+  automatically by the hourly background loop (``retry_pending_file_purge``),
+  or by the operator with ``python -m backend.services.workspace_wipe
+  retry-files`` — no login is needed, because no account survives;
 * keeps only non-personal instance rows: the credit-package catalog, the schema
   version, and unencrypted instance config (plan tier, domain) — encrypted
   instance secrets are deleted — plus a **tombstone** (when, by which opaque
   user id, counts, export check), with no names or emails;
 * leaves the instance closed: no users can log in (there are none), and the
-  startup admin seed and self-registration refuse to reopen it.
+  startup admin seed and self-registration refuse to reopen it — as they do
+  during the 30 days.
+
+Operator CLI (Render shell): ``python -m backend.services.workspace_wipe
+status | restore | erase-now | retry-files``.
 
 ``TABLE_POLICY`` must classify every table: a test fails when a new table is
 added to the models or the provisioning schema without a decision here.
@@ -42,6 +60,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
+import tempfile
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, cast
@@ -51,7 +72,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.database import Base
-from backend.models import Deliverable, InstanceConfig, MediaAsset
+from backend.models import Deliverable, InstanceConfig, MediaAsset, User
+from backend.services.account_erasure import RECOVERY_DAYS
 from backend.services.media.storage import MediaStorage, StorageError, get_storage
 
 logger = logging.getLogger(__name__)
@@ -61,8 +83,8 @@ RETAIN = "retain"
 
 CONFIRM_PHRASE = "DELETE ALL WORKSPACE DATA"
 TOMBSTONE_KEY = "workspace_closed"
-EXPORT_AT_KEY = "last_full_export_at"
-EXPORT_BY_KEY = "last_full_export_by"
+CLOSING_KEY = "workspace_closing"  # closed, still restorable (RECOVERY_DAYS)
+EXPORT_KINDS = ("data", "files")
 DEFAULT_EXPORT_MAX_AGE_HOURS = 24
 _MEDIA_DELIVERABLE_FORMATS = {"audio", "video", "image"}  # same set as routers/deliverables.py
 _REASON_MAX = 500
@@ -162,19 +184,45 @@ def _invalidate_config_cache() -> None:
     invalidate_instance_config_cache(None)
 
 
-def record_full_export(db: Session, actor_id: str, now: Optional[datetime] = None) -> None:
-    """Record that a complete full-instance export was handed out (and by whom)."""
+def _export_keys(kind: str) -> Tuple[str, str, str]:
+    if kind not in EXPORT_KINDS:
+        raise ValueError(f"unknown export kind {kind!r}")
+    return (f"last_{kind}_export_at", f"last_{kind}_export_by", f"last_{kind}_export_id")
+
+
+def new_export_id() -> str:
+    """A random id handed to the client with a complete export."""
+    return secrets.token_hex(16)
+
+
+def record_full_export(
+    db: Session,
+    actor_id: str,
+    export_id: str,
+    kind: str = "data",
+    now: Optional[datetime] = None,
+) -> None:
+    """Record a complete export (``kind`` "data" or "files") and its id."""
     now = now or datetime.now(timezone.utc)
-    _put_config(db, EXPORT_AT_KEY, now.isoformat())
-    _put_config(db, EXPORT_BY_KEY, actor_id)
+    at_key, by_key, id_key = _export_keys(kind)
+    _put_config(db, at_key, now.isoformat())
+    _put_config(db, by_key, actor_id)
+    _put_config(db, id_key, export_id)
     db.commit()
     _invalidate_config_cache()
 
 
-def export_status(db: Session, now: Optional[datetime] = None) -> Dict[str, Any]:
-    """When the last complete export was taken and whether it's recent enough."""
+def export_status(
+    db: Session, now: Optional[datetime] = None, kind: str = "data"
+) -> Dict[str, Any]:
+    """When the last complete export of ``kind`` was taken, and whether it's recent.
+
+    The export id itself is never returned here: presenting it is the proof
+    that the export reached the client.
+    """
     now = now or datetime.now(timezone.utc)
-    row = _config_row(db, EXPORT_AT_KEY)
+    at_key, _, _ = _export_keys(kind)
+    row = _config_row(db, at_key)
     at: Optional[datetime] = None
     if row is not None and row.value:
         try:
@@ -190,6 +238,13 @@ def export_status(db: Session, now: Optional[datetime] = None) -> Dict[str, Any]
         "max_age_hours": max_age,
         "fresh": fresh,
     }
+
+
+def _export_id_matches(db: Session, kind: str, presented: Optional[str]) -> bool:
+    _, _, id_key = _export_keys(kind)
+    row = _config_row(db, id_key)
+    recorded = str(row.value) if row is not None and row.value else ""
+    return bool(presented) and bool(recorded) and secrets.compare_digest(recorded, presented or "")
 
 
 # ── closed state ───────────────────────────────────────────────────────────────
@@ -212,12 +267,38 @@ def is_workspace_closed(db: Session) -> bool:
     return tombstone(db) is not None
 
 
+def closing_record(db: Session) -> Optional[Dict[str, Any]]:
+    """The pending close (inside its 30-day recovery window), or None."""
+    row = _config_row(db, CLOSING_KEY)
+    if row is None or not row.value:
+        return None
+    try:
+        data = json.loads(str(row.value))
+    except ValueError:
+        return {"erase_after": None, "corrupt": True}
+    return data if isinstance(data, dict) else {"erase_after": None, "corrupt": True}
+
+
+def is_workspace_locked(db: Session) -> bool:
+    """Closed (pending erasure) or already erased: no logins, no sign-ups, no
+    background publishing or media work."""
+    return closing_record(db) is not None or is_workspace_closed(db)
+
+
+def _erase_after(record: Dict[str, Any]) -> Optional[datetime]:
+    try:
+        at = datetime.fromisoformat(str(record.get("erase_after")))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
 def admin_seed_blocked(db: Session) -> bool:
     """Startup admin seeding must not reopen a wiped workspace (zero users looks
     exactly like a fresh install). The operator reopens deliberately by deleting
     the ``workspace_closed`` instance-config row; see the exit runbook."""
     try:
-        return is_workspace_closed(db)
+        return is_workspace_locked(db)
     except Exception:  # noqa: BLE001 - table missing on a brand-new database
         db.rollback()
         return False
@@ -308,98 +389,268 @@ def _purge_files(
     return len(keys) - len(pending_keys), pending_keys, deleted_local, pending_local
 
 
-def _check_preconditions(
+def _check_request(
     db: Session,
     confirm: Optional[str],
     skip_export_check: bool,
     override_reason: Optional[str],
-    now: datetime,
-) -> Tuple[str, Dict[str, Any], Optional[str]]:
-    if is_workspace_closed(db):
+) -> Optional[str]:
+    """Checks that need no lock. Returns the cleaned override reason, if any."""
+    if is_workspace_locked(db):
         raise WipeRefused("This workspace is already closed.")
     if confirm != CONFIRM_PHRASE:
         raise WipeRefused(f'To wipe the workspace, type "{CONFIRM_PHRASE}" exactly.')
-    status = export_status(db, now)
     if skip_export_check:
         reason = (override_reason or "").strip()
         if not reason:
             raise WipeRefused("Skipping the export check needs a written reason.")
-        return "skipped", status, reason[:_REASON_MAX]
-    if not status["fresh"]:
+        return reason[:_REASON_MAX]
+    return None
+
+
+def _check_exports(
+    db: Session,
+    now: datetime,
+    export_id: Optional[str],
+    files_export_id: Optional[str],
+    files_exist: bool,
+) -> Dict[str, Any]:
+    """The export-first check: a recent data export (and files export, when there
+    are files) whose id the caller presents."""
+    data = export_status(db, now, "data")
+    if not data["fresh"] or not _export_id_matches(db, "data", export_id):
         raise WipeRefused(
-            "Download the full-instance export first (none in the last "
-            f"{status['max_age_hours']} hours), or skip the check with a reason."
+            "Download the full-instance data export first (one from the last "
+            f"{data['max_age_hours']} hours, presented by its export id), or skip "
+            "the check with a reason."
         )
-    return "passed", status, None
+    files = export_status(db, now, "files")
+    if files_exist and (not files["fresh"] or not _export_id_matches(db, "files", files_export_id)):
+        raise WipeRefused(
+            "Download the files export first: the wipe deletes the workspace's media "
+            "and deliverable files, and the data export only references them."
+        )
+    return {"data": data, "files": files if files_exist else None}
 
 
-def wipe_workspace(
+def wipe_plan(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    outputs_dir: Path = Path("data/outputs"),
+) -> Dict[str, Any]:
+    """Dry run: what closing the workspace would erase, and the export status."""
+    now = now or datetime.now(timezone.utc)
+    existing = _existing_tables(db)
+    present, missing = _wipe_order(existing)
+    keys, local = _file_targets(db, outputs_dir)
+    return {
+        "dry_run": True,
+        "tables": {t: _count(db, t) for t in present},
+        "missing_tables": missing,
+        "retained": _retained(existing),
+        "files": {"storage_objects": len(keys), "local_files": len(local)},
+        "export": {
+            "data": export_status(db, now, "data"),
+            "files": export_status(db, now, "files"),
+            "files_required": bool(keys or local),
+        },
+        "closed": is_workspace_closed(db),
+        "closing": closing_record(db) is not None,
+        "recovery_days": RECOVERY_DAYS,
+        "confirm_phrase": CONFIRM_PHRASE,
+    }
+
+
+def _retained(existing: set) -> Dict[str, str]:
+    return {
+        name: reason
+        for name, (action, reason) in TABLE_POLICY.items()
+        if action == RETAIN and name in existing
+    }
+
+
+def close_workspace(
     db: Session,
     *,
     actor_id: str,
     confirm: Optional[str],
-    dry_run: bool = True,
+    export_id: Optional[str] = None,
+    files_export_id: Optional[str] = None,
     skip_export_check: bool = False,
     override_reason: Optional[str] = None,
     now: Optional[datetime] = None,
-    storage: Optional[MediaStorage] = None,
     outputs_dir: Path = Path("data/outputs"),
 ) -> Dict[str, Any]:
-    """Wipe every customer row and file in this instance, or report what would go.
+    """Close the workspace for a client exit: lock it now, erase it in 30 days.
+
+    The same rule as a deleted account. Every active account is deactivated
+    and its sessions revoked, so nobody can sign in, and the background
+    publishing and media workers stop. Nothing is deleted yet: within
+    ``RECOVERY_DAYS`` the operator can ``restore`` it (on the customer's
+    request). After that, the hourly loop erases it (``erase_due_workspace``).
 
     Args:
-        db: Session; the wipe commits on it.
-        actor_id: The superuser running it (recorded as an opaque id only).
-        confirm: Must equal ``CONFIRM_PHRASE`` for a real wipe.
-        dry_run: Report counts only (the default).
-        skip_export_check: Proceed without a fresh export (needs ``override_reason``).
-        override_reason: Why the export check is skipped; kept in the tombstone.
+        db: Session; commits on it.
+        actor_id: The superuser closing it (recorded as an opaque id only).
+        confirm: Must equal ``CONFIRM_PHRASE``.
+        export_id: Id returned with the data export (proof it was received).
+        files_export_id: Id returned with the files export (needed when files exist).
+        skip_export_check: Proceed without the exports (needs ``override_reason``).
+        override_reason: Why the export check is skipped; kept in the record.
         now: Clock override for tests.
-        storage: Media storage override for tests (default: configured backend).
         outputs_dir: Where deliverable export files live.
 
     Raises:
         WipeRefused: A precondition failed (nothing was changed).
     """
     now = now or datetime.now(timezone.utc)
-    existing = _existing_tables(db)
-    present, missing = _wipe_order(existing)
-    retained = {
-        name: reason
-        for name, (action, reason) in TABLE_POLICY.items()
-        if action == RETAIN and name in existing
+    reason = _check_request(db, confirm, skip_export_check, override_reason)
+    try:
+        # Lock accounts first, so no one is activated or added between the
+        # deactivation below and the commit.
+        _lock_tables(db, ["users"])
+        if reason is None:
+            keys, local = _file_targets(db, outputs_dir)
+            statuses = _check_exports(db, now, export_id, files_export_id, bool(keys or local))
+            export_check = "passed"
+        else:
+            statuses = {"data": export_status(db, now, "data"), "files": None}
+            export_check = "skipped"
+        users = db.query(User).filter(User.is_active.is_(True)).all()
+        for user in users:
+            setattr(user, "is_active", False)
+            setattr(user, "password_changed_at", now)  # revokes every session
+        erase_after = now + timedelta(days=RECOVERY_DAYS)
+        record: Dict[str, Any] = {
+            "version": 1,
+            "requested_at": now.isoformat(),
+            "requested_by": actor_id,
+            "erase_after": erase_after.isoformat(),
+            "export_check": export_check,
+            "export_at": statuses["data"]["last_export_at"],
+            "files_export_at": (statuses["files"] or {}).get("last_export_at"),
+            "override_reason": reason,
+            # Exactly who a restore reactivates: accounts already inactive stay so.
+            "deactivated_user_ids": [str(u.id) for u in users],
+        }
+        _put_config(db, CLOSING_KEY, json.dumps(record))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        _invalidate_config_cache()
+    logger.warning("workspace closed; erasure after %s", erase_after.isoformat())
+    return {
+        "dry_run": False,
+        "closing": True,
+        "erase_after": erase_after.isoformat(),
+        "recovery_days": RECOVERY_DAYS,
+        "accounts_deactivated": len(users),
     }
 
-    if dry_run:
-        keys, local = _file_targets(db, outputs_dir)
-        return {
-            "dry_run": True,
-            "tables": {t: _count(db, t) for t in present},
-            "missing_tables": missing,
-            "retained": retained,
-            "files": {"storage_objects": len(keys), "local_files": len(local)},
-            "export": export_status(db, now),
-            "closed": is_workspace_closed(db),
-            "confirm_phrase": CONFIRM_PHRASE,
-        }
 
-    export_check, status, reason = _check_preconditions(
-        db, confirm, skip_export_check, override_reason, now
-    )
-    keys, local = _file_targets(db, outputs_dir)
+def restore_workspace(db: Session, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Undo a close inside its recovery window (operator action, on request).
+
+    Reactivates exactly the accounts the close deactivated (not ones deleted
+    since). Sessions stay revoked, so everyone signs in again.
+
+    Raises:
+        WipeRefused: Not closing, already erased, or past the recovery window.
+    """
+    now = now or datetime.now(timezone.utc)
+    if is_workspace_closed(db):
+        raise WipeRefused("This workspace has already been erased; it cannot be restored.")
+    record = closing_record(db)
+    if record is None:
+        raise WipeRefused("This workspace is not closed.")
+    erase_after = _erase_after(record)
+    if erase_after is not None and now >= erase_after:
+        raise WipeRefused(
+            f"This workspace is past its {RECOVERY_DAYS}-day recovery window and cannot be restored."
+        )
+    ids = [str(i) for i in record.get("deactivated_user_ids") or []]
     try:
+        _lock_tables(db, ["users"])
+        restored = 0
+        if ids:
+            for user in db.query(User).filter(User.id.in_(ids)).all():
+                if getattr(user, "is_deleted", False):
+                    continue
+                setattr(user, "is_active", True)
+                restored += 1
+        db.query(InstanceConfig).filter(InstanceConfig.key == CLOSING_KEY).delete(
+            synchronize_session=False
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        _invalidate_config_cache()
+    logger.warning("workspace restored: %s accounts reactivated", restored)
+    return {"restored": True, "accounts_reactivated": restored}
+
+
+def erase_due_workspace(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    force: bool = False,
+    storage: Optional[MediaStorage] = None,
+    outputs_dir: Path = Path("data/outputs"),
+) -> Optional[Dict[str, Any]]:
+    """Erase a closed workspace once its recovery window is over.
+
+    Called by the hourly loop. ``force`` erases now (operator, when the customer
+    asks for erasure sooner). Returns None when there is nothing to do.
+    """
+    now = now or datetime.now(timezone.utc)
+    record = closing_record(db)
+    if record is None or is_workspace_closed(db):
+        return None
+    erase_after = _erase_after(record)
+    if not force and (erase_after is None or now < erase_after):
+        # A corrupt record never auto-erases: the operator decides (force).
+        return None
+    return _erase(db, record, now=now, storage=storage, outputs_dir=outputs_dir)
+
+
+def _erase(
+    db: Session,
+    closing: Dict[str, Any],
+    *,
+    now: datetime,
+    storage: Optional[MediaStorage],
+    outputs_dir: Path,
+) -> Dict[str, Any]:
+    """Delete every customer row, then the files they pointed at; leave a tombstone."""
+    existing = _existing_tables(db)
+    present, missing = _wipe_order(existing)
+    retained = _retained(existing)
+    try:
+        # Lock first, then read what the rows point at: a writer can't add a file
+        # row between the scan and the delete (Codex review of 079ef4a).
         _lock_tables(db, present)
+        keys, local = _file_targets(db, outputs_dir)
         deleted = {t: _delete_rows(db, t) for t in present}
         db.query(InstanceConfig).filter(InstanceConfig.is_encrypted.is_(True)).delete(
             synchronize_session=False
         )
+        db.query(InstanceConfig).filter(InstanceConfig.key == CLOSING_KEY).delete(
+            synchronize_session=False
+        )
         record: Dict[str, Any] = {
-            "version": 1,
-            "closed_at": now.isoformat(),
-            "closed_by": actor_id,
-            "export_check": export_check,
-            "export_at": status["last_export_at"],
-            "override_reason": reason,
+            "version": 2,
+            "closed_at": closing.get("requested_at"),
+            "closed_by": closing.get("requested_by"),
+            "erased_at": now.isoformat(),
+            "export_check": closing.get("export_check"),
+            "export_at": closing.get("export_at"),
+            "files_export_at": closing.get("files_export_at"),
+            "override_reason": closing.get("override_reason"),
             "rows_deleted": deleted,
             "missing_tables": missing,
             "retained": sorted(retained),
@@ -416,11 +667,13 @@ def wipe_workspace(
     finally:
         _invalidate_config_cache()
     db.expire_all()
-    logger.warning("workspace wiped: %s rows across %s tables", sum(deleted.values()), len(deleted))
+    logger.warning(
+        "workspace erased: %s rows across %s tables", sum(deleted.values()), len(deleted)
+    )
 
     # Files only now that the rows are gone for good.
     record = _apply_file_purge(db, record, storage)
-    return {"dry_run": False, "tables": deleted, "missing_tables": missing, **_file_summary(record)}
+    return {"erased": True, "tables": deleted, "missing_tables": missing, **_file_summary(record)}
 
 
 def _apply_file_purge(
@@ -453,8 +706,117 @@ def retry_file_purge(db: Session, storage: Optional[MediaStorage] = None) -> Dic
     record = tombstone(db)
     if record is None:
         raise WipeRefused("This workspace has not been wiped.")
-    return {
-        "dry_run": False,
-        "retried": True,
-        **_file_summary(_apply_file_purge(db, record, storage)),
+    return {"retried": True, **_file_summary(_apply_file_purge(db, record, storage))}
+
+
+def retry_pending_file_purge(
+    db: Session, storage: Optional[MediaStorage] = None
+) -> Optional[Dict[str, Any]]:
+    """Background retry: re-run the file purge only if a wipe left files pending.
+
+    Called by the hourly loop in ``account_erasure``. No login is involved, which
+    matters: the wipe deleted every account (Codex review of 079ef4a).
+    """
+    record = tombstone(db)
+    if not record or not (record.get("pending_storage_keys") or record.get("pending_local_files")):
+        return None
+    return retry_file_purge(db, storage)
+
+
+# ── files export ───────────────────────────────────────────────────────────────
+
+
+def build_files_archive(
+    db: Session,
+    *,
+    storage: Optional[MediaStorage] = None,
+    outputs_dir: Path = Path("data/outputs"),
+) -> Tuple[Path, str, Dict[str, Any]]:
+    """Zip every media object and deliverable file the workspace's rows point at.
+
+    The data export only references these files, and the wipe deletes them, so a
+    client exit needs them too (Codex review of 079ef4a). Objects that no longer
+    exist (404) are listed as missing — there is nothing left to preserve — but
+    any other storage error aborts: an incomplete archive must not satisfy the
+    wipe's export check.
+
+    Returns:
+        (path to a temporary zip the caller must delete, export id, manifest).
+
+    Raises:
+        StorageError: A storage object could not be read.
+    """
+    keys, local = _file_targets(db, outputs_dir)
+    export_id = new_export_id()
+    manifest: Dict[str, Any] = {
+        "export_id": export_id,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "storage_objects": [],
+        "local_files": [],
+        "missing": [],
     }
+    fd, name = tempfile.mkstemp(suffix=".zip", prefix="workspace-files-")
+    os.close(fd)
+    path = Path(name)
+    try:
+        backend = storage if storage is not None else (get_storage() if keys else None)
+        base = outputs_dir.resolve()
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for key in keys:
+                data = backend.get_bytes(key) if backend is not None else None
+                if data is None:
+                    manifest["missing"].append(key)
+                    continue
+                archive.writestr(f"storage/{key}", data)
+                manifest["storage_objects"].append(key)
+            for file in local:
+                rel = file.relative_to(base).as_posix()
+                archive.write(file, f"deliverables/{rel}")
+                manifest["local_files"].append(rel)
+            archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return path, export_id, manifest
+
+
+# ── operator CLI ───────────────────────────────────────────────────────────────
+
+
+def _main(argv: Optional[List[str]] = None) -> int:
+    """Operator CLI (Render shell): ``python -m backend.services.workspace_wipe
+    status | restore | erase-now | retry-files``. No login involved: a closed
+    workspace has no active account."""
+    import argparse
+
+    from backend.database import SessionLocal
+
+    parser = argparse.ArgumentParser(prog="python -m backend.services.workspace_wipe")
+    parser.add_argument("command", choices=["status", "restore", "erase-now", "retry-files"])
+    args = parser.parse_args(argv)
+    db = SessionLocal()
+    try:
+        if args.command == "status":
+            print(json.dumps({"closing": closing_record(db), "erased": tombstone(db)}, indent=2))
+            return 0
+        if args.command == "restore":
+            print(json.dumps(restore_workspace(db), indent=2))
+            return 0
+        if args.command == "erase-now":
+            result = erase_due_workspace(db, force=True)
+            if result is None:
+                print("Nothing to erase: the workspace is not closed, or is already erased.")
+                return 1
+            print(json.dumps(result, indent=2))
+            return 0
+        print(json.dumps(retry_file_purge(db), indent=2))
+        return 0
+    except WipeRefused as exc:
+        print(str(exc))
+        return 1
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(_main())

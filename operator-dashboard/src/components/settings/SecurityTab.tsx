@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { authApi } from '@/api/auth';
-import { exportInstanceData, exportMyData, deleteMyAccount, downloadJson } from '@/api/privacyApi';
+import { exportMyData, deleteMyAccount, downloadJson } from '@/api/privacyApi';
 import { MFAPanel } from './MFAPanel';
 
 /** Extract a human-readable message from an axios-style error. */
@@ -81,7 +81,6 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
 export function SecurityTab() {
   const { user, logout } = useAuth();
   const [showChangePassword, setShowChangePassword] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportingMine, setExportingMine] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -135,20 +134,6 @@ export function SecurityTab() {
     }
   };
 
-  const handleInstanceExport = async () => {
-    setExportError(null);
-    setExporting(true);
-    try {
-      const data = await exportInstanceData();
-      const stamp = new Date().toISOString().slice(0, 10);
-      downloadJson(data, `instance_export_${stamp}`);
-    } catch (err) {
-      setExportError(errorMessage(err, 'Export failed'));
-    } finally {
-      setExporting(false);
-    }
-  };
-
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
@@ -185,17 +170,11 @@ export function SecurityTab() {
             {exportingMine ? 'Preparing your data…' : 'Download My Data'}
           </button>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">Your account record plus the clients, projects and content you created, as JSON. Secrets are redacted.</p>
-          {isSuperuser ? (
-            <>
-              <button onClick={handleInstanceExport} disabled={exporting}
-                className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-left disabled:opacity-60">
-                {exporting ? 'Preparing export…' : 'Export All Data (full instance)'}
-              </button>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">Downloads the entire instance database as JSON for migration. Password hashes and other secrets are redacted.</p>
-            </>
-          ) : (
-            <p className="text-sm text-neutral-500 dark:text-neutral-400">Full-instance data export is available to administrators. Per-client exports are available from each client's page.</p>
-          )}
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {isSuperuser
+              ? 'The whole-database download and closing the workspace are under Settings → Data.'
+              : "Per-client exports are available from each client's page."}
+          </p>
           {exportError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{exportError}</p>}
           {/* BUGS #287: the privacy notice (section 15) points here for deletion, so this
               must work — it was a disabled "coming soon" stub, a dead end. */}

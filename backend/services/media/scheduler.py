@@ -46,6 +46,11 @@ def _tick() -> None:
     """One synchronous scheduler pass (run off the event loop via to_thread)."""
     db = SessionLocal()
     try:
+        # A closed workspace (client exit) publishes / renders nothing more.
+        from backend.services.workspace_wipe import is_workspace_locked
+
+        if is_workspace_locked(db):
+            return
         dialect = db.bind.dialect.name if db.bind is not None else ""
         if dialect == "postgresql":
             got = db.execute(

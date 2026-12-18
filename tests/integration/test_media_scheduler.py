@@ -136,6 +136,8 @@ class _PgDB:
 def test_tick_postgres_lock_acquired_processes_and_unlocks(monkeypatch):
     db = _PgDB(lock_granted=True)
     monkeypatch.setattr(scheduler, "SessionLocal", lambda: db)
+    # The fake DB models only the advisory lock; the workspace is open.
+    monkeypatch.setattr("backend.services.workspace_wipe.is_workspace_locked", lambda db: False)
     calls = {"n": 0}
 
     def spy(d, **kw):
@@ -152,6 +154,8 @@ def test_tick_postgres_lock_acquired_processes_and_unlocks(monkeypatch):
 def test_tick_postgres_lock_contended_returns_early(monkeypatch):
     db = _PgDB(lock_granted=False)
     monkeypatch.setattr(scheduler, "SessionLocal", lambda: db)
+    # The fake DB models only the advisory lock; the workspace is open.
+    monkeypatch.setattr("backend.services.workspace_wipe.is_workspace_locked", lambda db: False)
     calls = {"n": 0}
 
     monkeypatch.setattr(

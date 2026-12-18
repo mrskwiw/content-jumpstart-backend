@@ -1,20 +1,25 @@
-"""Request schema for the client-exit workspace wipe (``POST /api/privacy/instance/wipe``)."""
+"""Request schema for closing the workspace at a client exit (``POST /api/privacy/instance/close``)."""
 
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class WorkspaceWipeRequest(BaseModel):
-    """Dry run by default; a real wipe needs ``dry_run=false`` and the typed phrase."""
+class WorkspaceCloseRequest(BaseModel):
+    """The typed phrase plus proof of export (or a written reason to skip it)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    dry_run: bool = True
     confirm: Optional[str] = Field(default=None, max_length=100)
     skip_export_check: bool = False
     override_reason: Optional[str] = Field(default=None, max_length=500)
-    retry_files: bool = Field(
-        default=False,
-        description="On an already-wiped workspace: retry the file deletes it could not finish.",
+    export_id: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="X-Export-Id of the data export (proof it was received).",
+    )
+    files_export_id: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="X-Export-Id of the files export; needed when the workspace has files.",
     )

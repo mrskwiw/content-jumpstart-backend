@@ -104,6 +104,102 @@ export async function deleteMyAccount(): Promise<void> {
   await apiClient.delete('/api/privacy/account');
 }
 
+/** Export bookkeeping the wipe checks ("export first"). */
+export interface WorkspaceExportStatus {
+  last_export_at: string | null;
+  max_age_hours: number;
+  fresh: boolean;
+}
+
+/**
+ * A client-exit export that has fully arrived. `exportId` is the X-Export-Id
+ * header — the wipe needs it back as proof of receipt; null when the server
+ * didn't count the export (e.g. a partial data export).
+ */
+export interface ReceivedExport<T> {
+  body: T;
+  exportId: string | null;
+}
+
+function exportIdOf(headers: unknown): string | null {
+  const value = (headers as Record<string, unknown> | undefined)?.['x-export-id'];
+  return typeof value === 'string' && value ? value : null;
+}
+
+/** Full-instance data export for a client exit, with its export id. */
+export async function exportInstanceForExit(): Promise<ReceivedExport<unknown>> {
+  const response = await apiClient.get('/api/privacy/instance/export');
+  return { body: response.data, exportId: exportIdOf(response.headers) };
+}
+
+/**
+ * Zip of every media object and deliverable file (superuser only). The data
+ * export only references these, and the wipe deletes them.
+ */
+export async function exportInstanceFiles(): Promise<ReceivedExport<Blob>> {
+  const response = await apiClient.get('/api/privacy/instance/files', { responseType: 'blob' });
+  return { body: response.data as Blob, exportId: exportIdOf(response.headers) };
+}
+
+/** GET /api/privacy/instance/close: what closing the workspace would erase. */
+export interface WorkspaceWipePlan {
+  dry_run: true;
+  tables: Record<string, number>;
+  missing_tables: string[];
+  retained: Record<string, string>;
+  files: { storage_objects: number; local_files: number };
+  export: {
+    data: WorkspaceExportStatus;
+    files: WorkspaceExportStatus;
+    /** True when the workspace has files, so a files export is needed too. */
+    files_required: boolean;
+  };
+  /** Already erased. */
+  closed: boolean;
+  /** Closed and waiting out its recovery window. */
+  closing: boolean;
+  /** Days between closing and automatic erasure (the account rule: 30). */
+  recovery_days: number;
+  confirm_phrase: string;
+}
+
+/** Outcome of closing the workspace: locked now, erased after `erase_after`. */
+export interface WorkspaceCloseResult {
+  dry_run: false;
+  closing: true;
+  erase_after: string;
+  recovery_days: number;
+  accounts_deactivated: number;
+}
+
+export interface WorkspaceCloseRequest {
+  confirm: string;
+  /** X-Export-Id of the data export. */
+  export_id?: string;
+  /** X-Export-Id of the files export (needed when the workspace has files). */
+  files_export_id?: string;
+  skip_export_check?: boolean;
+  override_reason?: string;
+}
+
+/** What closing the workspace would erase (superuser only; changes nothing). */
+export async function getWorkspaceClosePlan(): Promise<WorkspaceWipePlan> {
+  const response = await apiClient.get('/api/privacy/instance/close');
+  return response.data;
+}
+
+/**
+ * Close the workspace for a client exit (superuser only). The same 30-day rule
+ * as a deleted account: every account is deactivated and signed out now,
+ * support can restore it within the window, and it is erased automatically
+ * after. Needs the typed phrase and the export ids of a recent data export
+ * (and files export, when there are files). Refusals are 409 with a `detail`.
+ */
+export async function closeWorkspace(body: WorkspaceCloseRequest): Promise<WorkspaceCloseResult> {
+  const response = await apiClient.post('/api/privacy/instance/close', body);
+  return response.data;
+}
+
 /**
  * Trigger a browser download of an arbitrary JSON payload.
  */
@@ -126,4 +222,16 @@ export function downloadJson(data: unknown, filename: string) {
  */
 export function downloadClientData(data: ExportClientDataResponse, clientName: string) {
   downloadJson(data, `${clientName}_data_export`);
+}
+
+/** Trigger a browser download of a Blob (e.g. the files export zip). */
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

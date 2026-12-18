@@ -2,10 +2,11 @@
 Privacy API Router - GDPR/CCPA Compliance Endpoints
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from backend.database import get_db
-from backend.schemas.workspace_wipe import WorkspaceWipeRequest
+from backend.schemas.workspace_wipe import WorkspaceCloseRequest
 from backend.services import data_privacy_service, workspace_wipe
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models import Client
@@ -33,6 +34,7 @@ def _require_client_access(client_id: str, db: Session, current_user) -> None:
 
 @router.get("/instance/export")
 def export_instance(
+    response: Response,
     db: Session = Depends(get_db),
     current_user=Depends(require_superuser),
 ):
@@ -50,41 +52,95 @@ def export_instance(
     get large.
     """
     bundle = data_privacy_service.export_full_instance(db)
-    # The "export first" half of a client exit: the wipe checks this timestamp.
-    workspace_wipe.record_full_export(db, actor_id=str(current_user.id))
+    meta = bundle["export_metadata"]
+    # The "export first" half of a client exit. Only a complete export counts,
+    # and the wipe must present this id, which the client holds only once the
+    # response has fully arrived (Codex review of 079ef4a).
+    if not meta["partial"]:
+        workspace_wipe.record_full_export(
+            db, actor_id=str(current_user.id), export_id=meta["export_id"], kind="data"
+        )
+        response.headers["X-Export-Id"] = meta["export_id"]
     return bundle
 
 
-@router.post("/instance/wipe")
-def wipe_instance(
-    body: WorkspaceWipeRequest,
+@router.get("/instance/files")
+def export_instance_files(
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user=Depends(require_superuser),
 ):
     """
-    Wipe the whole workspace for a client exit (GDPR Art. 17, every table).
+    Download every media object and deliverable file of the workspace as a zip.
 
-    Superuser-only. **Dry run by default**: returns per-table row counts, the
-    files that would go, and whether a full-instance export is recent enough.
-    A real wipe (``dry_run: false``) needs ``confirm`` set to the exact phrase
-    and a full export (``GET /instance/export``) taken within
-    ``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24), unless ``skip_export_check`` is
-    set with an ``override_reason``. Deletes every customer row in one
-    transaction, then the media/deliverable files they point at, and leaves a
-    tombstone with no personal data. The caller's own account goes too, so the
-    session ends. ``retry_files: true`` on a wiped workspace retries file deletes
-    that failed. Afterwards the operator tears the instance down (exit runbook).
+    Superuser-only. The data export (``GET /instance/export``) only references
+    these files, and the client-exit wipe deletes them, so a client exit needs
+    this too. Includes ``manifest.json``. The ``X-Export-Id`` header is presented
+    to the wipe as proof the archive was received. 502 if storage can't be read.
+    """
+    from backend.services.media.storage import StorageError
+
+    try:
+        path, export_id, _ = workspace_wipe.build_files_archive(db)
+    except StorageError as e:
+        raise HTTPException(status_code=502, detail=f"Could not read the media files: {e}")
+    background.add_task(path.unlink, missing_ok=True)
+    workspace_wipe.record_full_export(
+        db, actor_id=str(current_user.id), export_id=export_id, kind="files"
+    )
+    return FileResponse(
+        path,
+        media_type="application/zip",
+        filename="content-jumpstart-workspace-files.zip",
+        headers={"X-Export-Id": export_id},
+    )
+
+
+@router.get("/instance/close")
+def close_instance_plan(
+    db: Session = Depends(get_db),
+    current_user=Depends(require_superuser),
+):
+    """
+    What closing the workspace would erase (a dry run; changes nothing).
+
+    Superuser-only. Per-table row counts, the files that would go, whether the
+    data and files exports are recent, the 30-day recovery window, and the
+    phrase to type.
+    """
+    return workspace_wipe.wipe_plan(db)
+
+
+@router.post("/instance/close")
+def close_instance(
+    body: WorkspaceCloseRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_superuser),
+):
+    """
+    Close the whole workspace for a client exit (GDPR Art. 17, every table).
+
+    Superuser-only. Needs ``confirm`` set to the exact phrase and the
+    ``X-Export-Id`` values of a complete data export (``GET /instance/export``)
+    and, when the workspace has files, a files export (``GET /instance/files``),
+    taken within ``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24) — unless
+    ``skip_export_check`` is set with an ``override_reason``.
+
+    The same 30-day rule as a deleted account: closing deactivates every account
+    and revokes every session (the caller's too) and stops background
+    publishing, but deletes nothing yet. Within 30 days support can restore it
+    on request; after that everything is erased automatically, then the
+    operator tears the instance down (exit runbook).
 
     Refusals are 409 with the reason.
     """
     try:
-        if body.retry_files:
-            return workspace_wipe.retry_file_purge(db)
-        return workspace_wipe.wipe_workspace(
+        return workspace_wipe.close_workspace(
             db,
             actor_id=str(current_user.id),
             confirm=body.confirm,
-            dry_run=body.dry_run,
+            export_id=body.export_id,
+            files_export_id=body.files_export_id,
             skip_export_check=body.skip_export_check,
             override_reason=body.override_reason,
         )

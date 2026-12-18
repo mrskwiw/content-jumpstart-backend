@@ -57,6 +57,10 @@ class MediaStorage:
         """Delete objects by key; returns the keys that could NOT be deleted."""
         raise NotImplementedError
 
+    def get_bytes(self, key: str) -> Optional[bytes]:  # pragma: no cover
+        """Read an object; None if it doesn't exist. Raises StorageError otherwise."""
+        raise NotImplementedError
+
 
 class StubStorage(MediaStorage):
     """No-network backend for dry-run/tests. Echoes deterministic stub URLs."""
@@ -75,6 +79,9 @@ class StubStorage(MediaStorage):
 
     def delete_objects(self, keys: List[str]) -> List[str]:
         return []  # nothing was ever stored
+
+    def get_bytes(self, key: str) -> Optional[bytes]:
+        return None  # dry-run never stores bytes
 
 
 class SupabaseStorage(MediaStorage):
@@ -159,6 +166,26 @@ class SupabaseStorage(MediaStorage):
                 logger.warning("Supabase delete failed: %s", exc)
                 failed.extend(batch)
         return failed
+
+    def get_bytes(self, key: str) -> Optional[bytes]:
+        """Download an object with the service role; None on 404 (already gone)."""
+        import requests
+
+        try:
+            resp = requests.get(
+                f"{self.base}/storage/v1/object/{self.bucket}/{key}",
+                headers=self._auth(),
+                timeout=_HTTP_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise StorageError(f"Supabase read failed: {exc}") from exc
+        if resp.status_code == 404 or (
+            resp.status_code == 400 and "not found" in resp.text.lower()
+        ):
+            return None
+        if resp.status_code >= 400:
+            raise StorageError(f"Supabase read {resp.status_code}: {resp.text[:300]}")
+        return bytes(resp.content)
 
 
 def signed_url_for(key: str, *, expires_s: int = 3600) -> str:

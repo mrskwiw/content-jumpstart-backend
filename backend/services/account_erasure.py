@@ -314,6 +314,25 @@ def _tick() -> None:
         summary = erase_expired_accounts(db)
         if summary["erased"]:
             logger.warning("account erasure: %s", summary)
+        # A closed workspace is erased once its 30 days are up (the same rule as
+        # accounts). The erase deletes every account, so its leftover file
+        # deletes can't be retried through the API; retry them here too (Codex
+        # review of 079ef4a).
+        from backend.services.workspace_wipe import (
+            erase_due_workspace,
+            retry_pending_file_purge,
+        )
+
+        try:
+            erased = erase_due_workspace(db)
+            if erased is not None:
+                logger.warning("workspace erased after its recovery window: %s", erased)
+            retried = retry_pending_file_purge(db)
+            if retried is not None:
+                logger.warning("workspace wipe file retry: %s", retried)
+        except Exception:  # noqa: BLE001 - logged; the next pass retries
+            db.rollback()
+            logger.exception("workspace erasure pass failed")
     finally:
         db.close()
 

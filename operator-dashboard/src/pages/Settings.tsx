@@ -8,10 +8,10 @@ import { NotificationsTab } from '@/components/settings/NotificationsTab';
 import { PreferencesTab } from '@/components/settings/PreferencesTab';
 import { SecurityTab } from '@/components/settings/SecurityTab';
 import { CreditsTab } from '@/components/settings/CreditsTab';
-import { DatabaseTab } from '@/components/settings/DatabaseTab';
+import { DataTab } from '@/components/settings/DataTab';
 import UsersTab from '@/components/settings/UsersTab';
 
-type TabId = 'integrations' | 'workflows' | 'notifications' | 'preferences' | 'security' | 'credits' | 'database' | 'users';
+type TabId = 'integrations' | 'workflows' | 'notifications' | 'preferences' | 'security' | 'credits' | 'data' | 'users';
 
 const TABS: Array<{ id: TabId; label: string; icon: React.ElementType; adminOnly?: boolean }> = [
   { id: 'integrations', label: 'Integrations', icon: Server },
@@ -20,8 +20,9 @@ const TABS: Array<{ id: TabId; label: string; icon: React.ElementType; adminOnly
   { id: 'preferences', label: 'Preferences', icon: SettingsIcon },
   { id: 'security', label: 'Security', icon: Shield },
   { id: 'credits', label: 'Credits', icon: Coins },
-  { id: 'database', label: 'Database', icon: HardDrive },
   { id: 'users', label: 'Users', icon: Users, adminOnly: true },
+  // Whole-database download and the client-exit close (administrators only).
+  { id: 'data', label: 'Data', icon: HardDrive, adminOnly: true },
 ];
 
 export default function Settings() {
@@ -90,8 +91,8 @@ export default function Settings() {
       {activeTab === 'preferences' && <PreferencesTab />}
       {activeTab === 'security' && <SecurityTab />}
       {activeTab === 'credits' && <CreditsTab isSuperAdmin={isSuperAdmin} />}
-      {activeTab === 'database' && <DatabaseTab />}
       {activeTab === 'users' && isAdmin && <UsersTab />}
+      {activeTab === 'data' && isAdmin && <DataTab />}
 
       <div className="flex justify-end gap-3">
         <button className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700">Reset to Defaults</button>

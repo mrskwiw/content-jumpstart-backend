@@ -2281,33 +2281,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/privacy/instance/wipe": {
+    "/api/privacy/instance/files": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Export Instance Files
+         * @description Download every media object and deliverable file of the workspace as a zip.
+         *
+         *     Superuser-only. The data export (``GET /instance/export``) only references
+         *     these files, and the client-exit wipe deletes them, so a client exit needs
+         *     this too. Includes ``manifest.json``. The ``X-Export-Id`` header is presented
+         *     to the wipe as proof the archive was received. 502 if storage can't be read.
+         */
+        get: operations["export_instance_files_api_privacy_instance_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/privacy/instance/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Close Instance Plan
+         * @description What closing the workspace would erase (a dry run; changes nothing).
+         *
+         *     Superuser-only. Per-table row counts, the files that would go, whether the
+         *     data and files exports are recent, the 30-day recovery window, and the
+         *     phrase to type.
+         */
+        get: operations["close_instance_plan_api_privacy_instance_close_get"];
         put?: never;
         /**
-         * Wipe Instance
-         * @description Wipe the whole workspace for a client exit (GDPR Art. 17, every table).
+         * Close Instance
+         * @description Close the whole workspace for a client exit (GDPR Art. 17, every table).
          *
-         *     Superuser-only. **Dry run by default**: returns per-table row counts, the
-         *     files that would go, and whether a full-instance export is recent enough.
-         *     A real wipe (``dry_run: false``) needs ``confirm`` set to the exact phrase
-         *     and a full export (``GET /instance/export``) taken within
-         *     ``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24), unless ``skip_export_check`` is
-         *     set with an ``override_reason``. Deletes every customer row in one
-         *     transaction, then the media/deliverable files they point at, and leaves a
-         *     tombstone with no personal data. The caller's own account goes too, so the
-         *     session ends. ``retry_files: true`` on a wiped workspace retries file deletes
-         *     that failed. Afterwards the operator tears the instance down (exit runbook).
+         *     Superuser-only. Needs ``confirm`` set to the exact phrase and the
+         *     ``X-Export-Id`` values of a complete data export (``GET /instance/export``)
+         *     and, when the workspace has files, a files export (``GET /instance/files``),
+         *     taken within ``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24) — unless
+         *     ``skip_export_check`` is set with an ``override_reason``.
+         *
+         *     The same 30-day rule as a deleted account: closing deactivates every account
+         *     and revokes every session (the caller's too) and stops background
+         *     publishing, but deletes nothing yet. Within 30 days support can restore it
+         *     on request; after that everything is erased automatically, then the
+         *     operator tears the instance down (exit runbook).
          *
          *     Refusals are 409 with the reason.
          */
-        post: operations["wipe_instance_api_privacy_instance_wipe_post"];
+        post: operations["close_instance_api_privacy_instance_close_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8766,15 +8800,10 @@ export interface components {
             serpapi_api_key?: string | null;
         };
         /**
-         * WorkspaceWipeRequest
-         * @description Dry run by default; a real wipe needs ``dry_run=false`` and the typed phrase.
+         * WorkspaceCloseRequest
+         * @description The typed phrase plus proof of export (or a written reason to skip it).
          */
-        WorkspaceWipeRequest: {
-            /**
-             * Dry Run
-             * @default true
-             */
-            dry_run: boolean;
+        WorkspaceCloseRequest: {
             /** Confirm */
             confirm?: string | null;
             /**
@@ -8785,11 +8814,15 @@ export interface components {
             /** Override Reason */
             override_reason?: string | null;
             /**
-             * Retry Files
-             * @description On an already-wiped workspace: retry the file deletes it could not finish.
-             * @default false
+             * Export Id
+             * @description X-Export-Id of the data export (proof it was received).
              */
-            retry_files: boolean;
+            export_id?: string | null;
+            /**
+             * Files Export Id
+             * @description X-Export-Id of the files export; needed when the workspace has files.
+             */
+            files_export_id?: string | null;
         };
         /**
          * Platform
@@ -12014,7 +12047,47 @@ export interface operations {
             };
         };
     };
-    wipe_instance_api_privacy_instance_wipe_post: {
+    export_instance_files_api_privacy_instance_files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    close_instance_plan_api_privacy_instance_close_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    close_instance_api_privacy_instance_close_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -12023,7 +12096,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkspaceWipeRequest"];
+                "application/json": components["schemas"]["WorkspaceCloseRequest"];
             };
         };
         responses: {

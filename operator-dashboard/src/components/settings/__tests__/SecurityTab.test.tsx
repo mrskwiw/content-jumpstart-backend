@@ -115,4 +115,17 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     expect(screen.getByLabelText(/type delete to confirm/i)).toHaveValue('');
     expect(api.deleteMyAccount).not.toHaveBeenCalled();
   });
+
+  it('points administrators to Settings → Data; the workspace close is not here', () => {
+    isSuperuser = true;
+    const { unmount } = renderWithRouter(<SecurityTab />);
+    expect(screen.getByText(/settings → data/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /close workspace/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /export all data/i })).not.toBeInTheDocument();
+    unmount();
+
+    isSuperuser = false;
+    renderWithRouter(<SecurityTab />);
+    expect(screen.queryByText(/settings → data/i)).not.toBeInTheDocument();
+  });
 });

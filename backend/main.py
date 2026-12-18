@@ -484,6 +484,7 @@ else:
             "X-Process-Time",
             "X-Total-Count",
             "Content-Disposition",
+            "X-Export-Id",  # client-exit exports: proof of receipt for the wipe
         ],  # Content-Disposition needed for file downloads
         max_age=3600,
     )
