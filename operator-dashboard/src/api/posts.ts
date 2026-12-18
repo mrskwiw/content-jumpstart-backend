@@ -31,6 +31,7 @@ interface PostListWire {
   cache_read_tokens?: number | null;
   cost_usd?: number | null;
   twitter_share_copy?: string | null;
+  media_asset_id?: string | null;
   approval_status?: string | null;
 }
 
@@ -68,6 +69,7 @@ export function fromPostListWire(wire: PostListWire): PostListItem {
     cacheReadTokens: wire.cache_read_tokens,
     costUsd: wire.cost_usd,
     twitterShareCopy: wire.twitter_share_copy,
+    mediaAssetId: wire.media_asset_id,
     approval_status: wire.approval_status,
   };
 }

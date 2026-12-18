@@ -59,10 +59,99 @@ export interface PipelineShape {
   [name: string]: { kind: string; provider: string }[];
 }
 
+/** Whether this instance can run a pipeline (MEDIA-WIZARD-01). `reason` is generic for
+ * regular users; administrators also get the missing environment variable names. */
+export interface PipelineAvailability {
+  available: boolean;
+  reason: string | null;
+  missing_env?: string[] | null;
+}
+
+export interface PipelinesInfo {
+  pipelines: PipelineShape;
+  availability: Record<string, PipelineAvailability>;
+  image_credits: number;
+}
+
+/** One drafted image prompt for a post; size is chosen by the server per platform. */
+export interface VisualPrompt {
+  post_id: string;
+  platform?: string | null;
+  prompt: string;
+  width: number;
+  height: number;
+}
+
+export interface VisualItem {
+  post_id: string;
+  prompt: string;
+}
+
+export interface VisualsEstimate {
+  images: number;
+  credits: number;
+  cost_cents: number;
+  confirmed: false;
+}
+
+export interface VisualsSubmitted {
+  batch_id: string;
+  images: number;
+  credits: number;
+  job_ids: string[];
+  confirmed: true;
+}
+
+export interface VisualJob {
+  id: string;
+  status: string;
+  asset_id: string | null;
+  thumbnail_url: string | null;
+  error: string | null;
+}
+
+export interface PostVisualStatus {
+  post_id: string;
+  media_asset_id: string | null;
+  visual_url: string | null;
+  jobs: VisualJob[];
+}
+
+/** Statuses after which a job will not change again. */
+export const TERMINAL_JOB_STATUSES = ['done', 'failed', 'canceled'] as const;
+
 export const mediaApi = {
-  async pipelines(): Promise<PipelineShape> {
-    const { data } = await apiClient.get<{ pipelines: PipelineShape }>('/api/media/pipelines');
-    return data.pipelines;
+  async pipelines(): Promise<PipelinesInfo> {
+    const { data } = await apiClient.get<PipelinesInfo>('/api/media/pipelines');
+    return data;
+  },
+  async visualPrompts(postIds: string[]): Promise<VisualPrompt[]> {
+    const { data } = await apiClient.post<{ prompts: VisualPrompt[] }>('/api/media/visuals/prompts', {
+      post_ids: postIds,
+    });
+    return data.prompts;
+  },
+  async estimateVisuals(items: VisualItem[]): Promise<VisualsEstimate> {
+    const { data } = await apiClient.post<VisualsEstimate>('/api/media/visuals', { items, confirm: false });
+    return data;
+  },
+  /** Charge and start one image per item. Reuse `idempotencyKey` when retrying the same confirm. */
+  async createVisuals(items: VisualItem[], idempotencyKey?: string): Promise<VisualsSubmitted> {
+    const { data } = await apiClient.post<VisualsSubmitted>('/api/media/visuals', {
+      items,
+      confirm: true,
+      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    });
+    return data;
+  },
+  async visualStatus(postIds: string[]): Promise<PostVisualStatus[]> {
+    const { data } = await apiClient.get<{ posts: PostVisualStatus[] }>('/api/media/visuals', {
+      params: { post_ids: postIds.join(',') },
+    });
+    return data.posts;
+  },
+  async setPostVisual(postId: string, mediaAssetId: string | null): Promise<void> {
+    await apiClient.put(`/api/posts/${postId}/visual`, { media_asset_id: mediaAssetId });
   },
   async generate(body: GenerateBody): Promise<GenerateResponse> {
     const { data } = await apiClient.post<GenerateResponse>('/api/media/generate', body);

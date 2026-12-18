@@ -1,0 +1,180 @@
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { VisualComposer, type ComposerPost } from '@/components/media/VisualComposer';
+import { mediaApi } from '@/api/media';
+import { creditsApi } from '@/api/credits';
+import { renderWithProviders } from '@/test-utils';
+
+jest.mock('@/api/media', () => ({
+  TERMINAL_JOB_STATUSES: ['done', 'failed', 'canceled'],
+  mediaApi: {
+    pipelines: jest.fn(),
+    visualPrompts: jest.fn(),
+    createVisuals: jest.fn(),
+    visualStatus: jest.fn(),
+    setPostVisual: jest.fn(),
+  },
+}));
+jest.mock('@/api/credits', () => ({
+  creditsApi: { getBalance: jest.fn() },
+}));
+
+const m = mediaApi as jest.Mocked<typeof mediaApi>;
+const balance = creditsApi.getBalance as jest.Mock;
+
+const POSTS: ComposerPost[] = [
+  { id: 'p1', content: 'Lighthouses keep ships safe.', targetPlatform: 'linkedin' },
+  { id: 'p2', content: 'Teamwork in a storm.', targetPlatform: 'twitter' },
+];
+
+function available(on: boolean) {
+  m.pipelines.mockResolvedValue({
+    pipelines: {},
+    image_credits: 10,
+    availability: { gen_image: on ? { available: true, reason: null } : { available: false, reason: 'Not set up on this workspace' } },
+  });
+}
+
+function renderComposer(props: Partial<React.ComponentProps<typeof VisualComposer>> = {}) {
+  const { wrapper } = renderWithProviders();
+  return render(<VisualComposer posts={POSTS} {...props} />, { wrapper });
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  available(true);
+  balance.mockResolvedValue({ balance: 100 });
+  m.visualStatus.mockResolvedValue([]);
+  m.visualPrompts.mockImplementation(async (ids: string[]) =>
+    ids.map((id) => ({ post_id: id, prompt: `prompt for ${id}`, width: 1024, height: 1024 })),
+  );
+  m.createVisuals.mockResolvedValue({ batch_id: 'b1', images: 2, credits: 20, job_ids: ['j1', 'j2'], confirmed: true });
+  m.setPostVisual.mockResolvedValue(undefined);
+});
+
+async function writePrompts() {
+  fireEvent.click(await screen.findByRole('button', { name: /write image prompts/i }));
+  return screen.findAllByRole('textbox', { name: /image prompt/i });
+}
+
+describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
+  it('shows "Coming soon" and never writes prompts when images are unavailable', async () => {
+    available(false);
+    renderComposer();
+    expect(await screen.findByText(/coming soon/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /write image prompts/i })).not.toBeInTheDocument();
+    expect(m.visualPrompts).not.toHaveBeenCalled();
+  });
+
+  it('preselects every post, writes one editable prompt each, and shows the cost', async () => {
+    renderComposer();
+    const boxes = await writePrompts();
+    expect(m.visualPrompts).toHaveBeenCalledWith(['p1', 'p2']);
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toHaveValue('prompt for p1');
+    expect(screen.getByText(/2 images · 20 credits/i)).toBeInTheDocument();
+  });
+
+  it('only writes prompts for the posts left selected', async () => {
+    renderComposer();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /teamwork in a storm/i }));
+    await writePrompts();
+    expect(m.visualPrompts).toHaveBeenCalledWith(['p1']);
+    expect(screen.getByText(/1 image · 10 credits/i)).toBeInTheDocument();
+  });
+
+  it('generates with the edited prompts and an idempotency key', async () => {
+    renderComposer();
+    const boxes = await writePrompts();
+    fireEvent.change(boxes[1], { target: { value: 'a ship in a storm, cinematic' } });
+    fireEvent.click(screen.getByRole('button', { name: /generate 2 images/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalled());
+    const [items, key] = m.createVisuals.mock.calls[0];
+    expect(items).toEqual([
+      { post_id: 'p1', prompt: 'prompt for p1' },
+      { post_id: 'p2', prompt: 'a ship in a storm, cinematic' },
+    ]);
+    expect(typeof key).toBe('string');
+    expect((key as string).length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('reuses the same idempotency key when retrying a failed confirm', async () => {
+    m.createVisuals.mockRejectedValueOnce(new Error('network down'));
+    renderComposer();
+    await writePrompts();
+    fireEvent.click(screen.getByRole('button', { name: /generate 2 images/i }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /generate 2 images/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(2));
+    expect(m.createVisuals.mock.calls[0][1]).toBe(m.createVisuals.mock.calls[1][1]);
+  });
+
+  it('blocks generating when the balance is too low', async () => {
+    balance.mockResolvedValue({ balance: 15 });
+    renderComposer();
+    await writePrompts();
+    expect(await screen.findByText(/not enough credits/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /generate 2 images/i })).toBeDisabled();
+  });
+
+  it("shows the server's reason on a 402", async () => {
+    m.createVisuals.mockRejectedValue({ response: { status: 402, data: { detail: 'over the cap 10¢' } } });
+    renderComposer();
+    await writePrompts();
+    fireEvent.click(screen.getByRole('button', { name: /generate 2 images/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/over the cap 10¢/);
+  });
+
+  it('lets the user choose a finished image as the post visual', async () => {
+    m.visualStatus.mockResolvedValue([
+      {
+        post_id: 'p1',
+        media_asset_id: null,
+        visual_url: null,
+        jobs: [{ id: 'j1', status: 'done', asset_id: 'a1', thumbnail_url: 'https://img/1.png', error: null }],
+      },
+      { post_id: 'p2', media_asset_id: null, visual_url: null, jobs: [] },
+    ]);
+    const onChosen = jest.fn();
+    renderComposer({ onChosen });
+    const use = await screen.findByRole('button', { name: /use this image/i });
+    fireEvent.click(use);
+    await waitFor(() => expect(m.setPostVisual).toHaveBeenCalledWith('p1', 'a1'));
+    await waitFor(() => expect(onChosen).toHaveBeenCalledWith('p1', 'a1'));
+  });
+
+  it('marks the chosen image and shows rendering and failed states', async () => {
+    m.visualStatus.mockResolvedValue([
+      {
+        post_id: 'p1',
+        media_asset_id: 'a1',
+        visual_url: 'https://img/1.png',
+        jobs: [
+          { id: 'j3', status: 'processing', asset_id: null, thumbnail_url: null, error: null },
+          { id: 'j2', status: 'failed', asset_id: null, thumbnail_url: null, error: 'Flux Error' },
+          { id: 'j1', status: 'done', asset_id: 'a1', thumbnail_url: 'https://img/1.png', error: null },
+        ],
+      },
+    ]);
+    renderComposer({ posts: [POSTS[0]] });
+    const gallery = await screen.findByRole('region', { name: /images/i });
+    expect(within(gallery).getByText(/rendering/i)).toBeInTheDocument();
+    expect(within(gallery).getByText(/couldn.t make this image/i)).toBeInTheDocument();
+    expect(within(gallery).getByText(/chosen/i)).toBeInTheDocument();
+  });
+
+  it('regenerates one post with its last prompt', async () => {
+    m.visualStatus.mockResolvedValue([
+      {
+        post_id: 'p1',
+        media_asset_id: null,
+        visual_url: null,
+        jobs: [{ id: 'j1', status: 'done', asset_id: 'a1', thumbnail_url: 'https://img/1.png', error: null }],
+      },
+    ]);
+    renderComposer({ posts: [POSTS[0]] });
+    await writePrompts();
+    fireEvent.click(await screen.findByRole('button', { name: /regenerate/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalled());
+    expect(m.createVisuals.mock.calls[0][0]).toEqual([{ post_id: 'p1', prompt: 'prompt for p1' }]);
+  });
+});

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -9,14 +9,10 @@ import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { mediaApi, Estimate, GenerateBody } from '@/api/media';
 
-// Image/video/TTS generation is under development — none of the backing
-// provider API keys (ElevenLabs, HeyGen, Kling, BFL/Flux, Sync, Auphonic) are
-// configured on this instance yet, so every pipeline here would fail on
-// confirm (see BUGS.md / the stuck Media Jobs this exact gap already
-// produced). The form still renders so the roadmap is visible, but estimating
-// and confirming are disabled until at least one provider is wired up.
-const MEDIA_GENERATION_AVAILABLE = false;
-
+// MEDIA-WIZARD-01 step 9: which types this instance can run comes from the server
+// (GET /api/media/pipelines → availability), per type. Unavailable types stay listed
+// so the roadmap is visible, but are disabled and labelled "Coming soon"; the server
+// refuses them on confirm anyway.
 // Pipelines that generate from a prompt/script vs. standalone ops on an existing asset.
 const PIPELINES = [
   { id: 'gen_image', label: 'Image (Flux)' },
@@ -40,8 +36,19 @@ export default function MediaGenerate() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
+  const availability = pipelines.data?.availability ?? {};
+  const isAvailable = (id: string) => availability[id]?.available === true;
+  const allTypes = [...PIPELINES, ...AUDIO_OPS];
+  const firstAvailable = allTypes.find((t) => isAvailable(t.id))?.id ?? null;
+  const anyAvailable = firstAvailable !== null;
+  const unavailable = allTypes.filter((t) => !isAvailable(t.id) && availability[t.id]);
 
-  const [choice, setChoice] = useState<string>('talking_head');
+  const [choice, setChoice] = useState<string>('gen_image');
+  // Once availability loads, move off a type this instance can't run.
+  useEffect(() => {
+    if (firstAvailable && !isAvailable(choice)) setChoice(firstAvailable);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstAvailable]);
   const [script, setScript] = useState('');
   const [scenes, setScenes] = useState('');
   const [sourceAssetId, setSourceAssetId] = useState('');
@@ -88,7 +95,7 @@ export default function MediaGenerate() {
   });
 
   const canEstimate =
-    MEDIA_GENERATION_AVAILABLE &&
+    isAvailable(choice) &&
     (isAudioOp ? sourceAssetId.trim().length > 0 : choice === 'cinematic' ? scenes.trim().length > 0 : script.trim().length > 0);
 
   return (
@@ -101,15 +108,14 @@ export default function MediaGenerate() {
         </p>
       </div>
 
-      {!MEDIA_GENERATION_AVAILABLE && (
+      {!pipelines.isLoading && !anyAvailable && (
         <div className="flex items-start gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
-            <p className="font-medium">Media generation is under development</p>
+            <p className="font-medium">Media generation is coming soon</p>
             <p className="mt-1 text-amber-800 dark:text-amber-300">
-              Image, video, and voiceover/TTS generation aren't available on this instance yet — the
-              form below is disabled until they're live. Existing jobs are still visible on the{' '}
-              <span className="font-medium">Jobs</span> page.
+              Image, video, and voiceover generation aren't set up on this workspace yet. Existing
+              jobs are still visible on the <span className="font-medium">Jobs</span> page.
             </p>
           </div>
         </div>
@@ -127,7 +133,7 @@ export default function MediaGenerate() {
               estimateMut.mutate();
             }}
           >
-            <fieldset disabled={!MEDIA_GENERATION_AVAILABLE} className="space-y-4 disabled:opacity-60">
+            <fieldset disabled={!anyAvailable} className="space-y-4 disabled:opacity-60">
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">Type</span>
               <select
@@ -140,20 +146,30 @@ export default function MediaGenerate() {
               >
                 <optgroup label="Generate">
                   {PIPELINES.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
+                    <option key={p.id} value={p.id} disabled={!isAvailable(p.id)}>
+                      {isAvailable(p.id) ? p.label : `${p.label} — Coming soon`}
                     </option>
                   ))}
                 </optgroup>
                 <optgroup label="Process an existing audio asset">
                   {AUDIO_OPS.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
+                    <option key={o.id} value={o.id} disabled={!isAvailable(o.id)}>
+                      {isAvailable(o.id) ? o.label : `${o.label} — Coming soon`}
                     </option>
                   ))}
                 </optgroup>
               </select>
             </label>
+            {unavailable.length > 0 && (
+              <ul className="space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                {unavailable.map((t) => (
+                  <li key={t.id}>
+                    <span className="font-medium">{t.label}:</span>{' '}
+                    {availability[t.id]?.reason ?? 'Coming soon'}
+                  </li>
+                ))}
+              </ul>
+            )}
 
             {choice === 'cinematic' && (
               <label className="block text-sm">
@@ -213,7 +229,7 @@ export default function MediaGenerate() {
             )}
 
             <Button type="submit" loading={estimateMut.isPending} disabled={!canEstimate}>
-              {MEDIA_GENERATION_AVAILABLE ? 'Estimate cost' : 'Under development'}
+              {anyAvailable ? 'Estimate cost' : 'Coming soon'}
             </Button>
             </fieldset>
           </form>

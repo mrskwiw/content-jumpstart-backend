@@ -71,6 +71,15 @@ jest.mock('@/api/generator', () => ({
   },
 }));
 
+jest.mock('@/components/wizard/VisualsPanel', () => ({
+  VisualsPanel: ({ onSkip }: { onSkip: () => void }) => (
+    <div>
+      <p>Visuals step</p>
+      <button onClick={onSkip}>Skip visuals</button>
+    </div>
+  ),
+}));
+
 const WIZARD_STORAGE_KEY = 'wizard_state_v1';
 
 describe('Wizard page', () => {
@@ -162,5 +171,37 @@ describe('Wizard page', () => {
     await waitFor(() => {
       expect(clientsApi.get).toHaveBeenCalledWith('c1');
     });
+  });
+
+  it('MEDIA-WIZARD-01: has a Visuals step between Quality Gate and Export, and skipping goes to Export', async () => {
+    localStorage.setItem(
+      WIZARD_STORAGE_KEY,
+      JSON.stringify({
+        projectId: 'p1',
+        clientId: 'c1',
+        activeStep: 'visuals',
+        maxReachedStep: 'visuals',
+        isCreatingNewClient: false,
+        templateQuantities: {},
+        includeResearch: false,
+        totalPrice: 0,
+        customTopics: [],
+        targetPlatform: 'linkedin',
+      })
+    );
+    const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+    render(<Wizard />, { wrapper });
+
+    const labels = screen.getAllByRole('button').map((b) => b.textContent ?? '');
+    const quality = labels.findIndex((t) => /Quality Gate/.test(t));
+    const visuals = labels.findIndex((t) => /Visuals/.test(t));
+    const exportIdx = labels.findIndex((t) => /^.*Export$/.test(t));
+    expect(quality).toBeGreaterThanOrEqual(0);
+    expect(visuals).toBeGreaterThan(quality);
+    expect(exportIdx).toBeGreaterThan(visuals);
+
+    expect(await screen.findByText('Visuals step')).toBeInTheDocument();
+    screen.getByRole('button', { name: /skip visuals/i }).click();
+    await waitFor(() => expect(screen.queryByText('Visuals step')).not.toBeInTheDocument());
   });
 });

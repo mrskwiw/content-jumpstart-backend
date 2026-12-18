@@ -1,0 +1,353 @@
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ImageIcon, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { Textarea } from '@/components/ui/Textarea';
+import { creditsApi } from '@/api/credits';
+import {
+  mediaApi,
+  TERMINAL_JOB_STATUSES,
+  type PostVisualStatus,
+  type VisualItem,
+  type VisualJob,
+} from '@/api/media';
+
+/** The slice of a post the composer needs. */
+export interface ComposerPost {
+  id: string;
+  content: string;
+  targetPlatform?: string | null;
+}
+
+export interface VisualComposerProps {
+  /** Posts that can get an image. All are preselected unless `preselectedIds` says otherwise. */
+  posts: ComposerPost[];
+  preselectedIds?: string[];
+  /** Called after an image is chosen as a post's visual. */
+  onChosen?: (postId: string, assetId: string) => void;
+}
+
+type ApiError = { response?: { status?: number; data?: { detail?: string } }; message?: string };
+
+/**
+ * Readable message for a failed request: the server's detail when there is one.
+ *
+ * @param e - The thrown error
+ * @returns A sentence to show the user
+ */
+function errorText(e: unknown): string {
+  const err = e as ApiError;
+  const detail = err?.response?.data?.detail;
+  if (err?.response?.status === 402) {
+    return `Not enough credits, or over the media budget${detail ? `: ${detail}` : '.'}`;
+  }
+  return detail ?? 'Something went wrong. Try again.';
+}
+
+/** A fresh idempotency key for one confirm (reused on retry of that same confirm). */
+function newKey(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c?.randomUUID) return c.randomUUID();
+  return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** First line of a post, shortened, for labels. */
+function snippet(text: string, max = 70): string {
+  const first = (text ?? '').trim().split('\n')[0] ?? '';
+  return first.length > max ? `${first.slice(0, max - 1)}…` : first;
+}
+
+const isPending = (j: VisualJob) =>
+  !(TERMINAL_JOB_STATUSES as readonly string[]).includes(j.status);
+
+/**
+ * MEDIA-WIZARD-01: make images for posts and choose one per post.
+ *
+ * Flow: pick posts → write prompts (editable, no credits) → see the cost against the
+ * balance → generate (charged; images render in the background) → choose an image per
+ * post, or regenerate. When this workspace can't generate images it shows "Coming soon"
+ * and never calls the generators.
+ *
+ * @param props - Posts to work on, optional preselection, and a choice callback
+ */
+export function VisualComposer({ posts, preselectedIds, onChosen }: VisualComposerProps) {
+  const qc = useQueryClient();
+  const postIds = useMemo(() => posts.map((p) => p.id), [posts]);
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set(preselectedIds ?? postIds),
+  );
+  const [prompts, setPrompts] = useState<Record<string, string> | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
+  const imagesAvailable = pipelines.data?.availability?.gen_image?.available === true;
+  const imageCredits = pipelines.data?.image_credits ?? 10;
+
+  const balance = useQuery({
+    queryKey: ['credits', 'balance'],
+    queryFn: () => creditsApi.getBalance(),
+    enabled: imagesAvailable,
+  });
+
+  const status = useQuery({
+    queryKey: ['media', 'visuals', postIds],
+    queryFn: () => mediaApi.visualStatus(postIds),
+    enabled: imagesAvailable && postIds.length > 0,
+    refetchInterval: (q) =>
+      (q.state.data as PostVisualStatus[] | undefined)?.some((p) => p.jobs.some(isPending))
+        ? 4000
+        : false,
+  });
+
+  const promptOrder = postIds.filter((id) => prompts && id in prompts);
+  const count = promptOrder.length;
+  const credits = count * imageCredits;
+  const available = balance.data?.balance;
+  const tooPoor = available !== undefined && available < credits;
+
+  const writeMut = useMutation({
+    mutationFn: (ids: string[]) => mediaApi.visualPrompts(ids),
+    onMutate: () => setError(null),
+    onSuccess: (items) => {
+      setPrompts(Object.fromEntries(items.map((i) => [i.post_id, i.prompt])));
+      setConfirmKey(newKey());
+    },
+    onError: (e) => setError(errorText(e)),
+  });
+
+  const createMut = useMutation({
+    mutationFn: ({ items, key }: { items: VisualItem[]; key: string }) =>
+      mediaApi.createVisuals(items, key),
+    onMutate: () => setError(null),
+    onSuccess: (_r, vars) => {
+      // A finished confirm gets a fresh key; only a retry of the same one reuses it.
+      if (vars.key === confirmKey) setConfirmKey(newKey());
+      qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
+      qc.invalidateQueries({ queryKey: ['credits', 'balance'] });
+    },
+    onError: (e) => setError(errorText(e)),
+  });
+
+  const chooseMut = useMutation({
+    mutationFn: ({ postId, assetId }: { postId: string; assetId: string }) =>
+      mediaApi.setPostVisual(postId, assetId),
+    onMutate: () => setError(null),
+    onSuccess: (_r, { postId, assetId }) => {
+      qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
+      qc.invalidateQueries({ queryKey: ['posts'] });
+      onChosen?.(postId, assetId);
+    },
+    onError: (e) => setError(errorText(e)),
+  });
+
+  const regenerate = async (postId: string) => {
+    let prompt = prompts?.[postId];
+    if (!prompt) {
+      try {
+        const [fresh] = await mediaApi.visualPrompts([postId]);
+        prompt = fresh?.prompt;
+      } catch (e) {
+        setError(errorText(e));
+        return;
+      }
+    }
+    if (prompt) createMut.mutate({ items: [{ post_id: postId, prompt }], key: newKey() });
+  };
+
+  if (pipelines.isLoading) {
+    return <p className="text-sm text-neutral-500">Checking image generation…</p>;
+  }
+
+  if (!imagesAvailable) {
+    return (
+      <div className="flex items-start gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-4 text-sm dark:border-neutral-700 dark:bg-neutral-900">
+        <ImageIcon className="mt-0.5 h-5 w-5 shrink-0 text-neutral-400" />
+        <div>
+          <p className="font-medium text-neutral-800 dark:text-neutral-200">Images: coming soon</p>
+          <p className="mt-1 text-neutral-600 dark:text-neutral-400">
+            {pipelines.data?.availability?.gen_image?.reason ??
+              'Image generation is not set up on this workspace yet.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const statusById = new Map((status.data ?? []).map((s) => [s.post_id, s]));
+  const postById = new Map(posts.map((p) => [p.id, p]));
+  const galleryPosts = (status.data ?? []).filter((s) => s.jobs.length > 0);
+
+  return (
+    <div className="space-y-5">
+      {error && (
+        <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
+          {error}
+        </div>
+      )}
+
+      {prompts === null ? (
+        <section className="space-y-3">
+          {posts.length > 1 && (
+            <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-neutral-200 p-2 dark:border-neutral-700">
+              {posts.map((p) => (
+                <li key={p.id}>
+                  <label className="flex items-start gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={selected.has(p.id)}
+                      onChange={(e) => {
+                        const next = new Set(selected);
+                        if (e.target.checked) next.add(p.id);
+                        else next.delete(p.id);
+                        setSelected(next);
+                      }}
+                    />
+                    <span>{snippet(p.content)}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Button
+            onClick={() => writeMut.mutate(postIds.filter((id) => selected.has(id)))}
+            loading={writeMut.isPending}
+            disabled={selected.size === 0}
+          >
+            Write image prompts
+          </Button>
+          <p className="text-xs text-neutral-500">
+            Writing prompts is free. You'll see the cost before anything is generated.
+          </p>
+        </section>
+      ) : (
+        <section className="space-y-3">
+          {promptOrder.map((id) => (
+            <div key={id} className="space-y-1">
+              <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                {snippet(postById.get(id)?.content ?? '')}
+              </p>
+              <Textarea
+                aria-label={`Image prompt for: ${snippet(postById.get(id)?.content ?? '', 40)}`}
+                rows={3}
+                value={prompts[id]}
+                onChange={(e) => setPrompts({ ...prompts, [id]: e.target.value })}
+              />
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              {count} {count === 1 ? 'image' : 'images'} · {credits} credits
+              {available !== undefined && (
+                <span className="text-neutral-500"> (you have {available})</span>
+              )}
+            </p>
+            {tooPoor && <p className="text-sm text-red-600 dark:text-red-400">Not enough credits.</p>}
+          </div>
+          <div className="flex gap-2">
+            <Button
+              onClick={() =>
+                createMut.mutate({
+                  items: promptOrder.map((id) => ({ post_id: id, prompt: prompts[id].trim() })),
+                  key: confirmKey ?? newKey(),
+                })
+              }
+              loading={createMut.isPending}
+              disabled={count === 0 || tooPoor || promptOrder.some((id) => !prompts[id].trim())}
+            >
+              Generate {count} {count === 1 ? 'image' : 'images'}
+            </Button>
+            <Button variant="secondary" onClick={() => setPrompts(null)}>
+              Back
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {galleryPosts.length > 0 && (
+        <section aria-label="Images" className="space-y-4">
+          {galleryPosts.map((s) => (
+            <div key={s.post_id} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                  {snippet(postById.get(s.post_id)?.content ?? '')}
+                </p>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => regenerate(s.post_id)}
+                  disabled={createMut.isPending}
+                >
+                  Regenerate
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                {s.jobs.map((j) => (
+                  <JobTile
+                    key={j.id}
+                    job={j}
+                    chosen={!!j.asset_id && statusById.get(s.post_id)?.media_asset_id === j.asset_id}
+                    choosing={chooseMut.isPending}
+                    onChoose={() =>
+                      j.asset_id && chooseMut.mutate({ postId: s.post_id, assetId: j.asset_id })
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+interface JobTileProps {
+  job: VisualJob;
+  chosen: boolean;
+  choosing: boolean;
+  onChoose: () => void;
+}
+
+/** One generated image (or its rendering / failed state). */
+function JobTile({ job, chosen, choosing, onChoose }: JobTileProps) {
+  const [broken, setBroken] = useState(false);
+  const box = 'flex h-32 w-32 flex-col items-center justify-center rounded-md border text-xs';
+  if (job.status === 'failed' || job.status === 'canceled') {
+    return (
+      <div className={`${box} border-red-200 bg-red-50 p-2 text-center text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300`} title={job.error ?? undefined}>
+        Couldn't make this image{job.status === 'failed' ? '. Your credits were refunded.' : ' (canceled).'}
+      </div>
+    );
+  }
+  if (job.status !== 'done') {
+    return (
+      <div className={`${box} border-neutral-200 text-neutral-500 dark:border-neutral-700`}>
+        <Loader2 className="mb-1 h-4 w-4 animate-spin" />
+        Rendering…
+      </div>
+    );
+  }
+  return (
+    <div className="w-32 space-y-1">
+      {job.thumbnail_url && !broken ? (
+        <img
+          src={job.thumbnail_url}
+          alt="Generated image"
+          onError={() => setBroken(true)}
+          className={`h-32 w-32 rounded-md border object-cover ${chosen ? 'border-primary-500 ring-2 ring-primary-500' : 'border-neutral-200 dark:border-neutral-700'}`}
+        />
+      ) : (
+        <div className={`${box} border-neutral-200 text-neutral-500 dark:border-neutral-700`}>Preview unavailable</div>
+      )}
+      {chosen ? (
+        <p className="text-center text-xs font-medium text-primary-600 dark:text-primary-400">Chosen</p>
+      ) : (
+        <Button size="xs" variant="secondary" className="w-full" onClick={onChoose} disabled={choosing}>
+          Use this image
+        </Button>
+      )}
+    </div>
+  );
+}

@@ -13,6 +13,11 @@ import { clientsApi } from '@/api/clients';
 jest.mock('@/api/posts', () => ({ postsApi: { list: jest.fn() } }));
 jest.mock('@/api/projects', () => ({ projectsApi: { list: jest.fn() } }));
 jest.mock('@/api/clients', () => ({ clientsApi: { list: jest.fn() } }));
+jest.mock('@/components/media/PostVisualButton', () => ({
+  PostVisualButton: ({ post }: { post: { id: string; mediaAssetId?: string | null } }) => (
+    <span data-testid={`visual-${post.id}`}>{post.mediaAssetId ?? 'none'}</span>
+  ),
+}));
 
 const mockedPosts = postsApi.list as jest.Mock;
 const mockedProjects = projectsApi.list as jest.Mock;
@@ -93,6 +98,24 @@ describe('ContentReview uses real post data (BUGS #276)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^flagged$/i }));
     expect(screen.getByText('REALLY FLAGGED POST')).toBeInTheDocument();
     expect(screen.queryByText('REALLY APPROVED POST')).not.toBeInTheDocument();
+  });
+});
+
+describe('ContentReview post visuals (MEDIA-WIZARD-01 step 8)', () => {
+  it('puts the visual action on each post card with its current visual', async () => {
+    mockedPosts.mockResolvedValue({
+      items: [
+        { id: 'p-a', content: 'POST WITH IMAGE', projectId: 'proj1', status: 'approved', mediaAssetId: 'a1' },
+        { id: 'p-b', content: 'POST WITHOUT IMAGE', projectId: 'proj1', status: 'approved' },
+      ],
+      metadata: {},
+    });
+    mockedProjects.mockResolvedValue({ items: [{ id: 'proj1', name: 'Proj', clientId: 'c1', status: 'qa' }] });
+    mockedClients.mockResolvedValue([{ id: 'c1', name: 'Client' }]);
+
+    renderWithProviders(<ContentReview />);
+    expect(await screen.findByTestId('visual-p-a')).toHaveTextContent('a1');
+    expect(screen.getByTestId('visual-p-b')).toHaveTextContent('none');
   });
 });
 

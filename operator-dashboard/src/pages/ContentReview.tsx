@@ -19,6 +19,7 @@ import { postsApi } from '@/api/posts';
 import { projectsApi } from '@/api/projects';
 import { clientsApi } from '@/api/clients';
 import PostReviewPanel from '@/components/review/PostReviewPanel';
+import { PostVisualButton } from '@/components/media/PostVisualButton';
 import { approvalBadge } from '@/pages/contentReviewHelpers';
 import type { PostDraft, Project, Client } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
@@ -41,6 +42,8 @@ interface PostWithContext {
   approvalStatus?: string | null;
   createdAt?: string;
   isEditing?: boolean;
+  // MEDIA-WIZARD-01: the chosen visual (a media asset id), or null.
+  mediaAssetId?: string | null;
 }
 
 export default function ContentReview() {
@@ -108,6 +111,7 @@ export default function ContentReview() {
         platform: post.targetPlatform ?? undefined,
         // Snake_case in the batched list payload; surface it as the team-review badge.
         approvalStatus: (post as { approval_status?: string | null }).approval_status ?? null,
+        mediaAssetId: post.mediaAssetId ?? null,
       };
     });
   }, [posts, projects, clients]);
@@ -539,6 +543,9 @@ export default function ContentReview() {
                       <Eye className="h-3 w-3" />
                       View Full
                     </button>
+                    <PostVisualButton
+                      post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId }}
+                    />
                   </div>
                   <div className="flex items-center gap-2">
                     {post.status === 'pending' && (
@@ -794,6 +801,9 @@ export default function ContentReview() {
                       <Edit2 className="h-4 w-4" />
                       Edit Post
                     </button>
+                    <PostVisualButton
+                      post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId }}
+                    />
                     {post.status === 'flagged' && (
                       <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
                         <RefreshCw className="h-4 w-4" />

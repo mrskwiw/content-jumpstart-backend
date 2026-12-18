@@ -8,6 +8,7 @@ import { TemplateQuantitySelector } from '@/components/wizard/TemplateQuantitySe
 import { GenerationPanel } from '@/components/wizard/GenerationPanel';
 import { QualityGatePanel } from '@/components/wizard/QualityGatePanel';
 import { ExportPanel } from '@/components/wizard/ExportPanel';
+import { VisualsPanel } from '@/components/wizard/VisualsPanel';
 import { postsApi } from '@/api/posts';
 import { runsApi } from '@/api/runs';
 import { projectsApi } from '@/api/projects';
@@ -19,13 +20,14 @@ import { Button, Card, CardContent, Select, SelectTrigger, SelectValue, SelectCo
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SUBSCRIPTION_CREDIT_RATE_USD } from '@/config/pricing';
 
-type StepKey = 'profile' | 'research' | 'templates' | 'quality' | 'export';
+type StepKey = 'profile' | 'research' | 'templates' | 'quality' | 'visuals' | 'export';
 
 const steps: { key: StepKey; label: string }[] = [
   { key: 'profile', label: 'Client Profile' },
   { key: 'research', label: 'Research' },
   { key: 'templates', label: 'Templates' },
   { key: 'quality', label: 'Quality Gate' },
+  { key: 'visuals', label: 'Visuals' },
   { key: 'export', label: 'Export' },
 ];
 
@@ -486,7 +488,7 @@ export default function Wizard() {
       <header>
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">Project Wizard</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          Multi-step flow for client profile → templates → generation → quality gate → export.
+          Multi-step flow for client profile → templates → generation → quality gate → visuals → export.
         </p>
       </header>
 
@@ -719,16 +721,24 @@ export default function Wizard() {
               />
               <div className="flex justify-end">
                 <button
-                  onClick={() => advanceToStep('export')}
+                  onClick={() => advanceToStep('visuals')}
                   disabled={flagged.length > 0}
                   className="rounded-md bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {flagged.length > 0 ? `${flagged.length} posts flagged - fix before exporting` : 'Continue to Export'}
+                  {flagged.length > 0 ? `${flagged.length} posts flagged - fix before exporting` : 'Continue to Visuals'}
                 </button>
               </div>
             </>
           )}
         </div>
+      )}
+
+      {activeStep === 'visuals' && projectId && clientId && (
+        <VisualsPanel
+          posts={posts}
+          onSkip={() => advanceToStep('export')}
+          onContinue={() => advanceToStep('export')}
+        />
       )}
 
       {activeStep === 'export' && projectId && clientId && (
