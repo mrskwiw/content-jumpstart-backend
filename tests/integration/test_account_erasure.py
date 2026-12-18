@@ -392,3 +392,51 @@ class TestCodexReview991994c:
         call(team_service, db_session)
 
         assert locked == ["team-lk"]
+
+
+class TestCodexReviewE2465ba:
+    def test_a_member_reactivated_later_inherits_on_the_next_pass(self, db_session):
+        _deleted_user(db_session, "orph-t", days_ago=40)
+        db_session.add(
+            User(id="dormant", email="dormant@example.com", hashed_password="x", is_active=False)
+        )
+        db_session.add(TeamMember(team_id="team-orph-t", user_id="dormant", role="admin"))
+        db_session.commit()
+
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+        assert db_session.get(Team, "team-orph-t").owner_user_id == "orph-t"
+
+        db_session.get(User, "dormant").is_active = True
+        db_session.commit()
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        team = db_session.get(Team, "team-orph-t")
+        db_session.refresh(team)
+        assert team.owner_user_id == "dormant"
+        heir = db_session.query(TeamMember).filter_by(user_id="dormant").one()
+        assert heir.role == "owner"
+
+    def test_repair_returns_how_many_teams_moved(self, db_session):
+        _deleted_user(db_session, "orph-2", days_ago=40)
+        account_erasure.erase_expired_accounts(db_session, now=NOW)  # solo team: stays
+        assert account_erasure.repair_orphaned_teams(db_session) == 0
+
+    def test_a_deactivated_but_not_erased_owner_keeps_the_team(self, db_session):
+        owner = _deleted_user(db_session, "paused-own", days_ago=0, deleted=False)
+        owner.is_active = False
+        db_session.add(User(id="pm", email="pm@example.com", hashed_password="x", is_active=True))
+        db_session.add(TeamMember(team_id="team-paused-own", user_id="pm", role="admin"))
+        db_session.commit()
+
+        assert account_erasure.repair_orphaned_teams(db_session) == 0
+        assert db_session.get(Team, "team-paused-own").owner_user_id == "paused-own"
+
+    def test_one_bad_team_does_not_stop_the_repair(self, db_session, monkeypatch):
+        _deleted_user(db_session, "orph-x", days_ago=40)
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        def boom(*a, **k):
+            raise RuntimeError("lock timeout")
+
+        monkeypatch.setattr(account_erasure, "_hand_off_owned_teams", boom)
+        assert account_erasure.repair_orphaned_teams(db_session) == 0

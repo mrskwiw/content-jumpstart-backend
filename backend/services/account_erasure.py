@@ -80,7 +80,7 @@ def recovery_window_over(user: User, now: Optional[datetime] = None) -> bool:
     return _as_utc(deleted_at) <= now - timedelta(days=RECOVERY_DAYS)
 
 
-def _hand_off_owned_teams(db: Session, uid: str) -> None:
+def _hand_off_owned_teams(db: Session, uid: str, only_team: Optional[str] = None) -> None:
     """Give each team ``uid`` owns to its longest-standing active admin, else member.
 
     Self-deletion is refused while the user owns a team with other members, but
@@ -92,11 +92,16 @@ def _hand_off_owned_teams(db: Session, uid: str) -> None:
     member added or removed concurrently is either seen here or waits for this
     commit (Codex review of 991994c). Only active, undeleted users can inherit:
     a deactivated or deleted heir couldn't act either. A team with no eligible
-    member is left as it is and logged, since no active user is on it.
+    member is left as it is and logged; ``repair_orphaned_teams`` retries it on
+    every pass, so a member who is reactivated or restored later still inherits
+    it (Codex review of e2465ba).
     """
     from backend.services.team_service import lock_team
 
-    for team in db.query(Team).filter(Team.owner_user_id == uid).all():
+    teams = db.query(Team).filter(Team.owner_user_id == uid)
+    if only_team is not None:
+        teams = teams.filter(Team.id == only_team)
+    for team in teams.all():
         lock_team(db, cast(str, team.id))
         db.refresh(team)
         if team.owner_user_id != uid:
@@ -120,8 +125,8 @@ def _hand_off_owned_teams(db: Session, uid: str) -> None:
             )
             if others:
                 logger.warning(
-                    "account erasure: team %s keeps its erased owner; none of its %s "
-                    "other members is active",
+                    "account erasure: team %s keeps its erased owner for now; none of "
+                    "its %s other members is active (retried every pass)",
                     team.id,
                     others,
                 )
@@ -204,6 +209,34 @@ def _erase_one(db: Session, user: User) -> None:
     db.commit()
 
 
+def repair_orphaned_teams(db: Session) -> int:
+    """Hand off every team still owned by an erased account; returns how many moved.
+
+    Runs on every pass, one commit per team. Catches teams whose members were
+    all inactive at erasure and later came back, and teams whose heir was itself
+    deleted and erased afterwards (Codex review of e2465ba). An owner who is only
+    deactivated is left alone: an administrator can reactivate them.
+    """
+    orphaned = (
+        db.query(Team.id, Team.owner_user_id)
+        .join(User, User.id == Team.owner_user_id)
+        .filter(User.email.like(f"%@{ERASED_EMAIL_DOMAIN}"))
+        .all()
+    )
+    moved = 0
+    for team_id, owner_id in orphaned:
+        try:
+            _hand_off_owned_teams(db, cast(str, owner_id), only_team=cast(str, team_id))
+            team = db.get(Team, team_id)
+            changed = team is not None and team.owner_user_id != owner_id
+            db.commit()
+            moved += int(changed)
+        except Exception:  # noqa: BLE001 - one bad team must not stop the others
+            db.rollback()
+            logger.exception("team ownership repair failed for team %s", team_id)
+    return moved
+
+
 def erase_expired_accounts(db: Session, now: Optional[datetime] = None) -> Dict[str, int]:
     """Erase every deleted account past its recovery window; one commit each.
 
@@ -232,6 +265,9 @@ def erase_expired_accounts(db: Session, now: Optional[datetime] = None) -> Dict[
         except Exception:  # noqa: BLE001 - one bad row must not stop the others
             db.rollback()
             logger.exception("account erasure failed for user %s", user.id)
+    repaired = repair_orphaned_teams(db)
+    if repaired:
+        logger.warning("account erasure: handed off %s orphaned team(s)", repaired)
     return {"erased": erased}
 
 
