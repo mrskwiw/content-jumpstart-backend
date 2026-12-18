@@ -858,8 +858,13 @@ def _regenerated_post_ids(logs: Any) -> Optional[list[str]]:
     return None
 
 
-def _unresolved_regeneration_overlap(db: Session, project_id: str, post_ids: list[str]) -> bool:
-    """Whether an active regeneration of this project already covers any of these posts.
+def _unresolved_regeneration_overlap(
+    db: Session, project_id: str, post_ids: list[str]
+) -> list[tuple[str, datetime]]:
+    """The active regenerations of this project that already cover any of these posts.
+
+    Returns:
+        ``(run_id, started_at)`` for each overlapping run; empty when none.
 
     A regeneration whose outcome couldn't be confirmed stays active until the
     reconciler settles it; charging again for the same posts meanwhile would
@@ -869,11 +874,54 @@ def _unresolved_regeneration_overlap(db: Session, project_id: str, post_ids: lis
     (``lock_active_run``) (Codex review of a4df8f8).
     """
     wanted = set(post_ids)
-    active = db.query(Run.logs).filter(
+    active = db.query(Run.id, Run.started_at, Run.logs).filter(
         Run.project_id == project_id,
         Run.status.in_(ACTIVE_RUN_STATUSES),
     )
-    return any(wanted.intersection(_regenerated_post_ids(logs) or []) for (logs,) in active)
+    return [
+        (cast(str, run_id), started_at)
+        for run_id, started_at, logs in active
+        if wanted.intersection(_regenerated_post_ids(logs) or [])
+    ]
+
+
+ABANDONED_CLAIM_MESSAGE = (
+    "⚠️ REFUND NEEDS REVIEW: this regeneration was still open after "
+    "{days} days, past the reconciler's reach, and was closed when its posts were "
+    "requested again; check its posts and the credit ledger before crediting the user"
+)
+
+
+def _close_abandoned_claims(db: Session, overlapping: list[tuple[str, datetime]]) -> list[str]:
+    """Close overlapping runs older than the reconciler's lookback; return the rest.
+
+    The reconciler never selects runs older than ``RECONCILE_LOOKBACK_DAYS``, so
+    such a run would block its posts forever. Closing it fences any save
+    (``lock_active_run``) before the posts are claimed again, and its note
+    flags the charge for review (Codex review of d759011). Runs in the caller's
+    transaction; the caller commits.
+
+    Returns:
+        The ids of overlapping runs that are still within reach (they block).
+    """
+    floor = datetime.now(timezone.utc) - timedelta(days=RECONCILE_LOOKBACK_DAYS)
+    blocking = []
+    for run_id, started_at in overlapping:
+        started = started_at
+        if started is not None and started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)  # SQLite returns naive UTC
+        if started is None or started >= floor:
+            blocking.append(run_id)
+            continue
+        db.query(Run).filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES)).update(
+            {
+                Run.status: "failed",
+                Run.error_message: ABANDONED_CLAIM_MESSAGE.format(days=RECONCILE_LOOKBACK_DAYS),
+            },
+            synchronize_session=False,
+        )
+        logger.error(f"Closed abandoned regeneration run {run_id} for manual review")
+    return blocking
 
 
 def _claim_regeneration_run(db: Session, project_id: str, post_ids: list[str]) -> Optional[Run]:
@@ -890,8 +938,18 @@ def _claim_regeneration_run(db: Session, project_id: str, post_ids: list[str]) -
     """
     try:
         _bound_lock_wait(db)
-        db.query(Project.id).filter(Project.id == project_id).with_for_update().first()
-        if _unresolved_regeneration_overlap(db, project_id, post_ids):
+        if db.get_bind().dialect.name == "sqlite":
+            # SQLite ignores FOR UPDATE; a write takes its database write lock,
+            # held until commit, so claims serialize there too (Codex review of
+            # d759011).
+            db.execute(
+                text("UPDATE projects SET id = id WHERE id = :project_id"),
+                {"project_id": project_id},
+            )
+        else:
+            db.query(Project.id).filter(Project.id == project_id).with_for_update().first()
+        overlapping = _unresolved_regeneration_overlap(db, project_id, post_ids)
+        if _close_abandoned_claims(db, overlapping):
             db.rollback()
             return None
         run = Run(

@@ -3371,23 +3371,22 @@ class TestCodexReviewA4df8f8:
     def test_the_claim_locks_the_project_before_checking_overlap(
         self, project_with_brief, db_session, monkeypatch
     ):
-        from sqlalchemy.orm import Query
-
         from backend.routers import generator as gen_router
 
         order = []
-        real_lock = Query.with_for_update
+        real_execute = db_session.execute
         real_overlap = gen_router._unresolved_regeneration_overlap
 
-        def spy_lock(self, *a, **k):
-            order.append("lock")
-            return real_lock(self, *a, **k)
+        def spy_execute(statement, *a, **k):
+            if "UPDATE projects" in str(statement):
+                order.append("lock")  # SQLite: the write lock (Codex review of d759011)
+            return real_execute(statement, *a, **k)
 
         def spy_overlap(*a, **k):
             order.append("overlap")
             return real_overlap(*a, **k)
 
-        monkeypatch.setattr(Query, "with_for_update", spy_lock)
+        monkeypatch.setattr(db_session, "execute", spy_execute)
         monkeypatch.setattr(gen_router, "_unresolved_regeneration_overlap", spy_overlap)
         run = gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p1"])
         assert order == ["lock", "overlap"]
@@ -3474,3 +3473,104 @@ class TestCodexReviewA4df8f8:
         assert summary["refunded"] == 1 and summary["manual"] == 0
         db_session.expire_all()
         assert db_session.get(User, test_user_a.id).credit_balance == before
+
+
+class TestCodexReviewD759011:
+    """Codex review of d759011: claims serialize on SQLite too, and a claim the
+    reconciler can no longer reach is closed for review instead of blocking."""
+
+    def test_concurrent_claims_on_sqlite_let_only_one_through(self, tmp_path, monkeypatch):
+        import threading
+
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+
+        from backend.database import Base
+        from backend.routers import generator as gen_router
+
+        engine = create_engine(
+            f"sqlite:///{tmp_path / 'claims.db'}",
+            connect_args={"check_same_thread": False, "timeout": 15},
+        )
+        Base.metadata.create_all(engine)
+        make_session = sessionmaker(bind=engine)
+        with make_session() as setup:
+            setup.add(Project(id="proj-c", user_id="u", client_id="c", name="Concurrent"))
+            setup.commit()
+
+        # Hold each claimant between its overlap check and its insert, so without
+        # serialization both would see no overlap and both would claim.
+        barrier = threading.Barrier(2)
+        real_overlap = gen_router._unresolved_regeneration_overlap
+
+        def overlap_then_wait(*a, **k):
+            found = real_overlap(*a, **k)
+            try:
+                barrier.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+            return found
+
+        monkeypatch.setattr(gen_router, "_unresolved_regeneration_overlap", overlap_then_wait)
+        results = []
+
+        def claim():
+            with make_session() as db:
+                try:
+                    run = gen_router._claim_regeneration_run(db, "proj-c", ["post-x"])
+                    results.append(run.id if run else None)
+                except Exception as err:  # a busy database is a refusal, not a claim
+                    results.append(err)
+
+        threads = [threading.Thread(target=claim) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        claimed = [r for r in results if isinstance(r, str)]
+        assert len(results) == 2
+        assert len(claimed) == 1, results
+        with make_session() as check:
+            assert check.query(Run).filter(Run.project_id == "proj-c").count() == 1
+        engine.dispose()
+
+    def test_a_claim_beyond_the_reconcilers_reach_is_closed_for_review(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-abandoned",
+            num_posts=1,
+            minutes_ago=(gen_router.RECONCILE_LOOKBACK_DAYS + 1) * 24 * 60,
+            description="Post regeneration: 1 posts",
+        )
+        _mark_regeneration(db_session, "run-abandoned", ["p-ab"])
+        run = gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p-ab"])
+        assert run is not None
+        db_session.expire_all()
+        old = db_session.get(Run, "run-abandoned")
+        assert old.status == "failed"  # fenced: it can no longer save
+        assert "REFUND NEEDS REVIEW" in old.error_message
+
+    def test_a_recent_claim_still_blocks(self, project_with_brief, test_user_a, db_session):
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-recent",
+            num_posts=1,
+            minutes_ago=(gen_router.RECONCILE_LOOKBACK_DAYS - 1) * 24 * 60,
+            description="Post regeneration: 1 posts",
+        )
+        _mark_regeneration(db_session, "run-recent", ["p-rc"])
+        assert (
+            gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p-rc"]) is None
+        )
+        db_session.expire_all()
+        assert db_session.get(Run, "run-recent").status == "running"
