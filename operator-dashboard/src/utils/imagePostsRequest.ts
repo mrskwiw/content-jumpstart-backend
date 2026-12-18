@@ -131,7 +131,9 @@ export function clearImagePostsRequest(input: ImagePostsInput, key?: string): vo
   const sig = signatureOf(input);
   const mine = sentHere.get(input.projectId);
   const resolved = key ?? mine?.get(sig)?.key;
-  mine?.delete(sig);
+  // Only this tab's own entry for that key: resolving another tab's same-input
+  // request must not drop ours (Codex review of 299c5d3).
+  if (mine?.get(sig)?.key === resolved) mine?.delete(sig);
   for (const [name, r] of storedRecords(input.projectId)) {
     const match = resolved ? r.key === resolved : signatureOf(r.input) === sig;
     if (!match) continue;

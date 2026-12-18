@@ -135,3 +135,22 @@ describe('imagePostsRequest lists every unresolved key (Codex review of 2123627)
     expect(pendingImagePostsRequests('p1').map((r) => r.key)).toEqual([mine.key]);
   });
 });
+
+describe('clearing another key keeps ours (Codex review of 299c5d3)', () => {
+  beforeEach(() => {
+    for (const r of pendingImagePostsRequests('p1')) clearImagePostsRequest(r.input, r.key);
+    localStorage.clear();
+  });
+
+  it("resolving tab B's same-input request leaves this tab's key, even if storage lost ours", () => {
+    const spy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    const mine = imagePostsRequest(input); // only in memory
+    spy.mockRestore();
+    storeElsewhere('tab-b-key-0004', { input, key: 'tab-b-key-0004' });
+    clearImagePostsRequest(input, 'tab-b-key-0004');
+    expect(pendingImagePostsRequests('p1').map((r) => r.key)).toEqual([mine.key]);
+    expect(imagePostsRequest(input).key).toBe(mine.key);
+  });
+});
