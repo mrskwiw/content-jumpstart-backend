@@ -519,18 +519,21 @@ def _submit_job(db: Session, job: MediaJob) -> MediaJob:
         db.commit()
         return job
     result = provider.start(spec)
-    # Apply the result only if our claim still holds: a cancel can land while the
-    # provider call is in flight, and must not be overwritten (Codex review of
-    # 8bcd2e5). The provider cost, if any, is already incurred either way.
+    # Apply the result only if our claim still holds, in ONE transaction with the
+    # re-check (Codex reviews of 8bcd2e5 and 6862f89). The re-check is an UPDATE
+    # that keeps the status "submitting": it takes the row's write lock (SQLite:
+    # the database's) without committing, so a cancel either landed before it (we
+    # skip) or waits until _apply_result commits the result. The job never reads
+    # "processing" before its external id is saved alongside.
     still_ours = db.execute(
         update(MediaJob)
         .where(MediaJob.id == job.id, MediaJob.status == "submitting")
-        .values(status="processing")
+        .values(status="submitting")
         .execution_options(synchronize_session=False)
     )
-    db.commit()
-    db.refresh(job)
     if getattr(still_ours, "rowcount", 0) != 1:
+        db.rollback()
+        db.refresh(job)
         logger.warning(
             "media job %s became %s during submission; provider result not applied",
             job.id,

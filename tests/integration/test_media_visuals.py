@@ -656,3 +656,62 @@ def test_same_key_from_another_user_is_independent(client, db_session, dry):
     assert ra.status_code == 200 and rb.status_code == 200
     assert set(ra.json()["job_ids"]).isdisjoint(rb.json()["job_ids"])
     assert _balance(db_session, b_user.id) == 90
+
+
+# ── Codex review of 6862f89 ───────────────────────────────────────────────────
+
+
+def test_job_is_not_processing_before_its_provider_handle_is_saved(db_session, dry, monkeypatch):
+    # A worker must never see "processing" without the external id to poll with.
+    from sqlalchemy import text
+
+    seen = []
+    real_apply = orchestrator._apply_result
+
+    def spy(db, job, result):
+        seen.append(
+            db.execute(
+                text("SELECT status, external_id FROM media_jobs WHERE id = :i"), {"i": job.id}
+            ).one()
+        )
+        return real_apply(db, job, result)
+
+    monkeypatch.setattr(orchestrator, "_apply_result", spy)
+    _submitted(db_session, "v-m1", "m1")
+    assert seen and seen[0][0] == "submitting"
+
+
+def test_claim_check_and_result_commit_together(db_session, dry):
+    # The ownership re-check and the result must land in ONE transaction, so a
+    # cancel can't slip in between (the re-check holds the row's write lock).
+    from sqlalchemy import event
+
+    u = _user(db_session, "v-m2", credits=100)
+    posts = _posts(db_session, u.id, "m2", n=1)
+    log = []
+    engine = db_session.get_bind()
+
+    def on_sql(conn, cursor, statement, params, context, executemany):
+        log.append(("sql", " ".join(statement.split())[:120]))
+
+    def on_commit(conn):
+        log.append(("commit", ""))
+
+    event.listen(engine, "before_cursor_execute", on_sql)
+    event.listen(engine, "commit", on_commit)
+    try:
+        visuals.submit_visuals(db_session, u, [visuals.VisualItem(post_id=posts[0].id, prompt="x")])
+    finally:
+        event.remove(engine, "before_cursor_execute", on_sql)
+        event.remove(engine, "commit", on_commit)
+    # The result write is the first statement carrying the provider's external id;
+    # the re-check is the last guarded status UPDATE before it.
+    result_write = next(
+        i for i, (kind, s) in enumerate(log) if kind == "sql" and "external_id=" in s
+    )
+    recheck = max(
+        i
+        for i, (kind, s) in enumerate(log[:result_write])
+        if kind == "sql" and s.startswith("UPDATE media_jobs SET status=?") and "status = ?" in s
+    )
+    assert not any(kind == "commit" for kind, _ in log[recheck:result_write])
