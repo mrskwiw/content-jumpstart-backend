@@ -49,3 +49,35 @@ describe('imagePostsRequest (Codex review of cbf2fe8)', () => {
     spy.mockRestore();
   });
 });
+
+describe('imagePostsRequest memory wins over stale storage (Codex review of 8d98ffd)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearImagePostsRequest('p1');
+  });
+
+  it('retries a new request with its own key when overwriting an older stored one failed', () => {
+    localStorage.setItem(
+      'wizard_image_posts_v1:p1',
+      JSON.stringify({ input: { ...input, count: 9 }, key: 'old-key-0001' }),
+    );
+    const spy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    const first = imagePostsRequest(input);
+    expect(first.key).not.toBe('old-key-0001');
+    expect(imagePostsRequest(input).key).toBe(first.key);
+    expect(pendingImagePostsRequest('p1')?.key).toBe(first.key);
+    spy.mockRestore();
+  });
+
+  it('stays cleared when removing the stored entry failed', () => {
+    imagePostsRequest(input);
+    const spy = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    clearImagePostsRequest('p1');
+    expect(pendingImagePostsRequest('p1')).toBeNull();
+    spy.mockRestore();
+  });
+});

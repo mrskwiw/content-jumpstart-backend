@@ -10,9 +10,11 @@ import type { ImagePostsInput } from '@/api/media';
  */
 const PREFIX = 'wizard_image_posts_v1:';
 
-// Fallback for a page whose storage refuses writes (private mode, quota): retries on
-// this page still reuse the key, though a reload can't (Codex review of 49ce613).
-const inMemory = new Map<string, StoredImagePostsRequest>();
+// This page's view, authoritative over storage once set: a write or removal that
+// storage refused (private mode, quota) can't bring back an older entry. null is a
+// tombstone for a cleared request. Only a reload falls back to storage
+// (Codex reviews of 49ce613, 8d98ffd).
+const inMemory = new Map<string, StoredImagePostsRequest | null>();
 
 export interface StoredImagePostsRequest {
   input: ImagePostsInput;
@@ -44,14 +46,14 @@ function isStored(v: unknown): v is StoredImagePostsRequest {
  * @returns The stored request, or null (none, or unreadable)
  */
 export function pendingImagePostsRequest(projectId: string): StoredImagePostsRequest | null {
-  const memory = inMemory.get(projectId) ?? null;
+  if (inMemory.has(projectId)) return inMemory.get(projectId) ?? null;
   try {
     const raw = localStorage.getItem(PREFIX + projectId);
-    if (!raw) return memory;
+    if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return isStored(parsed) ? parsed : memory;
+    return isStored(parsed) ? parsed : null;
   } catch {
-    return memory;
+    return null;
   }
 }
 
@@ -84,7 +86,7 @@ export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsReque
  * @param projectId - The wizard's project
  */
 export function clearImagePostsRequest(projectId: string): void {
-  inMemory.delete(projectId);
+  inMemory.set(projectId, null);
   try {
     localStorage.removeItem(PREFIX + projectId);
   } catch {
