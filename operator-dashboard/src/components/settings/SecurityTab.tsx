@@ -208,8 +208,12 @@ export function SecurityTab() {
             // second click that muscle memory can supply.
             <div className="rounded-lg border border-red-300 dark:border-red-700 p-4">
               <p className="text-sm text-neutral-700 dark:text-neutral-300">
-                This deactivates your account and signs you out everywhere. Clients and
-                projects you created stay with the workspace. Type <strong>DELETE</strong> to confirm.
+                This deactivates your account and signs you out everywhere. The account
+                record is kept, deactivated, so an administrator can restore it if you ask;
+                to have it erased completely, email{' '}
+                <a className="underline" href="mailto:support@content-jumpstart.com">support@content-jumpstart.com</a>.
+                Clients and projects you created stay with the workspace. Type{' '}
+                <strong>DELETE</strong> to confirm.
               </p>
               <input value={deleteText} onChange={(e) => setDeleteText(e.target.value)}
                 aria-label="Type DELETE to confirm" autoComplete="off"
@@ -218,7 +222,7 @@ export function SecurityTab() {
               <div className="mt-3 flex gap-2">
                 <button type="button" onClick={handleDelete} disabled={deleteText !== 'DELETE' || deleting}
                   className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
-                  {deleting ? 'Deleting…' : 'Permanently delete'}
+                  {deleting ? 'Deleting…' : 'Confirm deletion'}
                 </button>
                 <button type="button" onClick={closeDeleteConfirm} disabled={deleting}
                   className="flex-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300">

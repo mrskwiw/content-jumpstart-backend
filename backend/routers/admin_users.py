@@ -28,12 +28,25 @@ from backend.schemas.auth import (
     UserStatsResponse,
 )
 from backend.schemas.credit_schemas import GrantCreditsRequest, GrantCreditsResponse
-from backend.services import audit_service, credit_service, crud
+from backend.services import admin_guard, audit_service, credit_service, crud
 from backend.services.session_revocation_service import revoke_jti, revoke_user_sessions
 from backend.utils.auth import get_password_hash
 from backend.utils.logger import logger
 
 router = APIRouter()
+
+
+def _keep_an_admin(db: Session, user_id: str, action: str) -> None:
+    """Refuse (400) to remove the last active administrator.
+
+    Locks the active-admin set for the rest of this transaction, so two admins
+    deactivating or demoting each other at once can't both succeed and leave
+    none (Codex review of 73fc697). The caller's change must commit on ``db``.
+    """
+    try:
+        admin_guard.ensure_another_active_admin(db, user_id, action)
+    except admin_guard.LastAdministratorError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
@@ -173,6 +186,9 @@ async def deactivate_user(
         logger.warning(f"Deactivation failed: User {user_id} not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    if admin_guard.is_active_admin(user):
+        _keep_an_admin(db, user_id, "deactivate")
+
     # Update activation status
     user.is_active = False
     db.commit()
@@ -284,6 +300,9 @@ async def demote_from_admin(
     if not user.is_superuser:
         logger.warning(f"Demotion failed: User {user.email} is not an admin")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User is not an admin")
+
+    if admin_guard.is_active_admin(user):
+        _keep_an_admin(db, user_id, "demote")
 
     # Demote from admin
     user.is_superuser = False

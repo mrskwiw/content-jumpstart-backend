@@ -48,6 +48,17 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     );
   });
 
+  it('does not promise permanent erasure it does not perform (Codex review of 73fc697)', async () => {
+    renderWithRouter(<SecurityTab />);
+    await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
+    expect(screen.queryByText(/permanent/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/administrator can restore it/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /support@content-jumpstart.com/i })).toHaveAttribute(
+      'href',
+      'mailto:support@content-jumpstart.com'
+    );
+  });
+
   it('offers an enabled delete button, not a coming-soon stub', () => {
     renderWithRouter(<SecurityTab />);
     const button = screen.getByRole('button', { name: /delete my account/i });
@@ -60,7 +71,7 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     renderWithRouter(<SecurityTab />);
 
     await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
-    const confirm = screen.getByRole('button', { name: /permanently delete/i });
+    const confirm = screen.getByRole('button', { name: /confirm deletion/i });
     expect(confirm).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText(/type delete to confirm/i), 'delete');
@@ -83,7 +94,7 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
     await userEvent.type(screen.getByLabelText(/type delete to confirm/i), 'DELETE');
-    await userEvent.click(screen.getByRole('button', { name: /permanently delete/i }));
+    await userEvent.click(screen.getByRole('button', { name: /confirm deletion/i }));
 
     expect(
       await screen.findByText(/cannot delete the last active administrator/i)

@@ -391,9 +391,14 @@ export default function Subscribe() {
             // a second click that muscle memory can supply.
             <div className="mx-auto mt-5 max-w-md rounded-lg border border-error-500 p-4">
               <p className="text-sm text-neutral-700 dark:text-neutral-300">
-                This deactivates your account and revokes every session. Clients and
-                projects you created stay with the instance. Type <strong>DELETE</strong>{' '}
-                to confirm.
+                This deactivates your account and revokes every session. The account
+                record is kept, deactivated, so an administrator can restore it if you
+                ask; to have it erased completely, email{' '}
+                <a className="underline" href="mailto:support@content-jumpstart.com">
+                  support@content-jumpstart.com
+                </a>
+                . Clients and projects you created stay with the instance. Type{' '}
+                <strong>DELETE</strong> to confirm.
               </p>
               <input
                 value={deleteConfirmText}
@@ -408,7 +413,7 @@ export default function Subscribe() {
                   onClick={() => deleteAccount.mutate()}
                   className="rounded bg-error-600 px-4 py-2 text-sm text-white disabled:opacity-50"
                 >
-                  {deleteAccount.isPending ? 'Deleting…' : 'Permanently delete'}
+                  {deleteAccount.isPending ? 'Deleting…' : 'Confirm deletion'}
                 </button>
                 <button
                   type="button"

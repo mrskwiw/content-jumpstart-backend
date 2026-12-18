@@ -516,18 +516,11 @@ def delete_user_account(user_id: str, db: Session) -> Dict:
         raise ValueError(f"User {user_id} is already deleted")
 
     if user.is_superuser:
-        remaining_admins = (
-            db.query(User)
-            .filter(
-                User.is_superuser.is_(True),
-                User.is_active.is_(True),
-                User.is_deleted.is_(False),
-                User.id != user_id,
-            )
-            .count()
-        )
-        if remaining_admins == 0:
-            raise PermissionError("Cannot delete the last active administrator")
+        # Locked count, committed with the delete below, so the last two admins
+        # can't both pass (Codex review of 73fc697).
+        from backend.services.admin_guard import ensure_another_active_admin
+
+        ensure_another_active_admin(db, user_id, "delete")
 
     now = datetime.now(timezone.utc)
     user.is_active = False
