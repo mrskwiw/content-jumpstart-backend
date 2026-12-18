@@ -90,8 +90,10 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
   // unknown, even after trying others in between, reuses its key so the server
   // replays it; a new request gets a new key (Codex reviews of 1bc21d0, e747e07).
   const requestKeys = useRef<Map<string, string>>(new Map());
-  const keyFor = (items: VisualItem[]): string => {
-    const signature = JSON.stringify(items);
+  // Keyed by action as well: a Regenerate is a new image even with the same prompt
+  // as a Generate, so the two never share a key (Codex review of 8bc4465).
+  const keyFor = (action: 'generate' | 'regenerate', items: VisualItem[]): string => {
+    const signature = `${action}:${JSON.stringify(items)}`;
     let key = requestKeys.current.get(signature);
     if (!key) {
       key = newKey();
@@ -178,7 +180,7 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
       if (!prompt) return;
       regenPending.current[postId] = prompt;
       const items = [{ post_id: postId, prompt }];
-      await createMut.mutateAsync({ items, key: keyFor(items) });
+      await createMut.mutateAsync({ items, key: keyFor('regenerate', items) });
       delete regenPending.current[postId];
     } catch (e) {
       setError(errorText(e));
@@ -282,7 +284,7 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
             <Button
               onClick={() => {
                 const items = promptOrder.map((id) => ({ post_id: id, prompt: prompts[id].trim() }));
-                createMut.mutate({ items, key: keyFor(items) });
+                createMut.mutate({ items, key: keyFor('generate', items) });
               }}
               loading={createMut.isPending}
               disabled={count === 0 || tooPoor || promptOrder.some((id) => !prompts[id].trim())}

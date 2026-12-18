@@ -281,4 +281,21 @@ describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
     expect(keys[2]).toBe(keys[0]);
     expect(keys[1]).not.toBe(keys[0]);
   });
+
+  it('Generate and Regenerate never share a key, even with the same prompt (Codex review of 8bc4465)', async () => {
+    m.visualStatus.mockResolvedValue(doneStatus);
+    m.createVisuals.mockRejectedValueOnce(new Error('generate lost'));
+    renderComposer({ posts: [POSTS[0]] });
+    await writePrompts();
+    fireEvent.click(screen.getByRole('button', { name: /generate 1 image/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(1));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /regenerate/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: /generate 1 image/i })); // retry the lost Generate
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(3));
+    const keys = m.createVisuals.mock.calls.map((c) => c[1]);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(keys[2]).toBe(keys[0]);
+  });
 });
