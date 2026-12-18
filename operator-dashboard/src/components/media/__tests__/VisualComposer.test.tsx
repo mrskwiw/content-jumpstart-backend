@@ -259,4 +259,26 @@ describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
     expect(keys[0]).toBe(keys[1]);
     expect(keys[2]).not.toBe(keys[1]);
   });
+
+  it('keeps the key of every unresolved request, so going back to A replays A (Codex review of e747e07)', async () => {
+    m.createVisuals
+      .mockRejectedValueOnce(new Error('A lost'))
+      .mockRejectedValueOnce(new Error('B lost'));
+    renderComposer();
+    const boxes = await writePrompts();
+    const generate = () => fireEvent.click(screen.getByRole('button', { name: /generate 2 images/i }));
+    generate(); // A
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(1));
+    await screen.findByRole('alert');
+    fireEvent.change(boxes[0], { target: { value: 'prompt B' } });
+    generate(); // B
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(2));
+    await screen.findByRole('alert');
+    fireEvent.change(boxes[0], { target: { value: 'prompt for p1' } });
+    generate(); // A again
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(3));
+    const keys = m.createVisuals.mock.calls.map((c) => c[1]);
+    expect(keys[2]).toBe(keys[0]);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
 });

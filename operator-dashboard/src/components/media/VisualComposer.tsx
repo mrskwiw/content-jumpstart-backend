@@ -77,19 +77,28 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(posts.length === 1 ? postIds : (preselectedIds ?? postIds)),
   );
-  // Per post: the exact regeneration request (key + prompt) kept until it succeeds,
-  // so a retry after a lost response replays it instead of charging again. A changed
-  // prompt is a new request with a new key (Codex reviews of c90f6f6, d41b44a).
-  const regenPending = useRef<Record<string, { key: string; prompt: string }>>({});
+  // Per post: the prompt of a regeneration whose outcome is unknown, so a retry
+  // resends exactly it (its key comes from requestKeys, by the exact items).
+  const regenPending = useRef<Record<string, string>>({});
   // Posts with a regeneration in progress. The ref guards synchronously against a
   // double click; the state only drives the disabled button.
   const regenBusyRef = useRef<Set<string>>(new Set());
   const [regenBusy, setRegenBusy] = useState<Set<string>>(new Set());
   const [prompts, setPrompts] = useState<Record<string, string> | null>(null);
-  // The main Generate's key, bound to the exact items it was sent with: an unchanged
-  // retry reuses it (the server replays), a changed request gets a new one (the
-  // server would 409 a mismatch). Cleared on success (Codex review of 1bc21d0).
-  const confirmReq = useRef<{ key: string; signature: string } | null>(null);
+  // One idempotency key per distinct request (its exact items), kept for the whole
+  // session until that request succeeds. Any retry of a request whose outcome is
+  // unknown, even after trying others in between, reuses its key so the server
+  // replays it; a new request gets a new key (Codex reviews of 1bc21d0, e747e07).
+  const requestKeys = useRef<Map<string, string>>(new Map());
+  const keyFor = (items: VisualItem[]): string => {
+    const signature = JSON.stringify(items);
+    let key = requestKeys.current.get(signature);
+    if (!key) {
+      key = newKey();
+      requestKeys.current.set(signature, key);
+    }
+    return key;
+  };
   const [error, setError] = useState<string | null>(null);
 
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
@@ -123,7 +132,6 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
     onMutate: () => setError(null),
     onSuccess: (items) => {
       setPrompts(Object.fromEntries(items.map((i) => [i.post_id, i.prompt])));
-      confirmReq.current = null;
     },
     onError: (e) => setError(errorText(e)),
   });
@@ -133,8 +141,11 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
       mediaApi.createVisuals(items, key),
     onMutate: () => setError(null),
     onSuccess: (_r, vars) => {
-      // A finished confirm gets a fresh key next time; only a retry reuses one.
-      if (vars.key === confirmReq.current?.key) confirmReq.current = null;
+      // A request that succeeded is resolved: sending the same items again later is
+      // a deliberate new purchase, so it gets a new key.
+      for (const [sig, k] of requestKeys.current) {
+        if (k === vars.key) requestKeys.current.delete(sig);
+      }
       qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
       qc.invalidateQueries({ queryKey: ['credits', 'balance'] });
     },
@@ -159,19 +170,15 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
     setRegenBusy(new Set(regenBusyRef.current));
     try {
       const edited = prompts?.[postId]?.trim();
-      let pending: { key: string; prompt: string } | undefined = regenPending.current[postId];
-      if (pending && edited && edited !== pending.prompt) pending = undefined;
-      if (!pending) {
-        let prompt = edited;
-        if (!prompt) {
-          const [fresh] = await mediaApi.visualPrompts([postId]);
-          prompt = fresh?.prompt?.trim();
-        }
-        if (!prompt) return;
-        pending = { key: newKey(), prompt };
-        regenPending.current[postId] = pending;
+      let prompt = edited || regenPending.current[postId];
+      if (!prompt) {
+        const [fresh] = await mediaApi.visualPrompts([postId]);
+        prompt = fresh?.prompt?.trim();
       }
-      await createMut.mutateAsync({ items: [{ post_id: postId, prompt: pending.prompt }], key: pending.key });
+      if (!prompt) return;
+      regenPending.current[postId] = prompt;
+      const items = [{ post_id: postId, prompt }];
+      await createMut.mutateAsync({ items, key: keyFor(items) });
       delete regenPending.current[postId];
     } catch (e) {
       setError(errorText(e));
@@ -275,11 +282,7 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
             <Button
               onClick={() => {
                 const items = promptOrder.map((id) => ({ post_id: id, prompt: prompts[id].trim() }));
-                const signature = JSON.stringify(items);
-                if (confirmReq.current?.signature !== signature) {
-                  confirmReq.current = { key: newKey(), signature };
-                }
-                createMut.mutate({ items, key: confirmReq.current.key });
+                createMut.mutate({ items, key: keyFor(items) });
               }}
               loading={createMut.isPending}
               disabled={count === 0 || tooPoor || promptOrder.some((id) => !prompts[id].trim())}
