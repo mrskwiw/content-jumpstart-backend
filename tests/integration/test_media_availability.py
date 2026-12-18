@@ -120,3 +120,36 @@ def test_generate_refuses_unavailable_type(client, db_session, no_keys):
     from backend.models.media import MediaJob
 
     assert db_session.query(MediaJob).filter_by(user_id=u.id).count() == 0
+
+
+# ── Codex review of 11a4dff: cinematic is checked against the real request ──────
+
+
+def test_cinematic_discovery_needs_only_the_required_stages(client, db_session, no_keys):
+    # Clips (Kling) + stitching (ffmpeg) are the required core; voiceover and
+    # lip-sync are optional per request, so they don't govern the listing.
+    no_keys.setenv("KLING_API_KEY", SECRET_VALUE)
+    av = _get(client, _user(db_session, "u-cine-disc"))["availability"]
+    assert av["cinematic"]["available"] is True
+
+
+def test_cinematic_without_voiceover_needs_no_elevenlabs(no_keys):
+    no_keys.setenv("KLING_API_KEY", SECRET_VALUE)
+    assert availability.is_available("cinematic", {"prompt": "x"}) is True
+
+
+def test_cinematic_lipsync_request_needs_sync_key(client, db_session, no_keys):
+    no_keys.setenv("KLING_API_KEY", SECRET_VALUE)
+    no_keys.setenv("ELEVENLABS_API_KEY", SECRET_VALUE)
+    spec = {"prompt": "x", "script": "hello", "lipsync": True}
+    assert availability.is_available("cinematic", spec) is False
+    u = _user(db_session, "u-cine-lip")
+    r = client.post(
+        "/api/media/generate",
+        json={"pipeline": "cinematic", "spec": spec, "confirm": True},
+        headers=_hdr(u),
+    )
+    assert r.status_code == 400
+    from backend.models.media import MediaJob
+
+    assert db_session.query(MediaJob).filter_by(user_id=u.id).count() == 0

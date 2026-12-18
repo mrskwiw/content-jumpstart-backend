@@ -127,13 +127,6 @@ def generate(
     pipeline = body.pipeline or body.kind
     if not pipeline:
         raise HTTPException(status_code=400, detail="Provide a 'pipeline' or a standalone 'kind'")
-    known = set(orchestrator.PIPELINES) | {"cinematic"}
-    if body.confirm and pipeline in known and not availability.is_available(pipeline):
-        # Refuse before any job exists: the provider would only fail later.
-        raise HTTPException(
-            status_code=400,
-            detail=f"This media type isn't available: {availability.GENERIC_REASON}.",
-        )
 
     # Strip reserved internal orchestration fields from untrusted input. `_`-prefixed
     # keys (`_source_key`, `_source_url`, `_depends_on`, …) are set by the orchestrator
@@ -152,6 +145,14 @@ def generate(
 
     if not body.confirm:
         return {"estimate": est, "confirmed": False}
+
+    # Refuse before any job exists when a stage this request would run can't run
+    # here: the provider would only fail later, after earlier stages spent.
+    if not availability.is_available(pipeline, spec):
+        raise HTTPException(
+            status_code=400,
+            detail=f"This media type isn't available: {availability.GENERIC_REASON}.",
+        )
 
     try:
         root = orchestrator.submit_pipeline(

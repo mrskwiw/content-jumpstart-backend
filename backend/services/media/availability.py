@@ -47,12 +47,25 @@ class Availability(TypedDict):
     missing_env: Optional[List[str]]
 
 
-def _pipeline_providers() -> Dict[str, List[str]]:
-    """Provider chain per pipeline name, cinematic included (representative shape)."""
-    chains = {name: [p for _, p in stages] for name, stages in orchestrator.PIPELINES.items()}
-    sample = orchestrator._build_cinematic({"scenes": ["scene"], "script": "voiceover"})
-    chains["cinematic"] = [s.provider for s in sample]
-    return chains
+def _pipeline_names() -> List[str]:
+    """Every pipeline the API accepts, cinematic included."""
+    return [*orchestrator.PIPELINES, "cinematic"]
+
+
+def _providers_for(name: str, spec: Optional[dict] = None) -> Optional[List[str]]:
+    """Providers the pipeline would call for this request, or None if unknown.
+
+    Without a spec, the listing uses the pipeline's required core: cinematic's
+    voiceover and lip-sync stages are optional per request, so they don't govern
+    discovery. With a spec, the real stage DAG is checked (Codex review of 11a4dff).
+    """
+    if name not in _pipeline_names():
+        return None
+    try:
+        stages = orchestrator._pipeline_stages(name, spec or {"prompt": "x"})
+    except ValueError:
+        return None
+    return [s.provider for s in stages]
 
 
 def _missing_env(providers: List[str]) -> Optional[List[str]]:
@@ -68,12 +81,12 @@ def _missing_env(providers: List[str]) -> Optional[List[str]]:
     return missing
 
 
-def pipeline_availability(name: str) -> tuple[bool, List[str]]:
-    """Return (available, missing env var names) for one pipeline.
+def pipeline_availability(name: str, spec: Optional[dict] = None) -> tuple[bool, List[str]]:
+    """Return (available, missing env var names) for one pipeline (and request).
 
     Unknown pipelines and unknown providers are unavailable.
     """
-    providers = _pipeline_providers().get(name)
+    providers = _providers_for(name, spec)
     if providers is None:
         return False, []
     if dry_run_enabled():
@@ -84,15 +97,15 @@ def pipeline_availability(name: str) -> tuple[bool, List[str]]:
     return (not missing), missing
 
 
-def is_available(name: str) -> bool:
-    """True when this instance can run the named pipeline now."""
-    return pipeline_availability(name)[0]
+def is_available(name: str, spec: Optional[dict] = None) -> bool:
+    """True when this instance can run the named pipeline (for this spec) now."""
+    return pipeline_availability(name, spec)[0]
 
 
 def availability_for(is_admin: bool) -> Dict[str, Availability]:
     """Availability of every pipeline, with the reason detail the role may see."""
     out: Dict[str, Availability] = {}
-    for name in _pipeline_providers():
+    for name in _pipeline_names():
         ok, missing = pipeline_availability(name)
         if ok:
             out[name] = {"available": True, "reason": None, "missing_env": None}
