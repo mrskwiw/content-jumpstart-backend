@@ -5,7 +5,7 @@ import { mediaApi } from '@/api/media';
 import { getApiErrorMessage } from '@/utils/apiError';
 import {
   clearImagePostsRequest,
-  pendingImagePostsRequest,
+  pendingImagePostsRequests,
   type StoredImagePostsRequest,
 } from '@/utils/imagePostsRequest';
 
@@ -25,9 +25,11 @@ export interface PendingImagePostsProps {
  * @param props - The project and a completion callback
  */
 export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps) {
-  const [pending, setPending] = useState<StoredImagePostsRequest | null>(() =>
-    pendingImagePostsRequest(projectId),
+  // One request at a time; each is finished or dismissed on its own.
+  const [pending, setPending] = useState<StoredImagePostsRequest | null>(
+    () => pendingImagePostsRequests(projectId)[0] ?? null,
   );
+  const next = () => setPending(pendingImagePostsRequests(projectId)[0] ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,8 +40,8 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
     setError(null);
     try {
       await mediaApi.createImagePosts(pending.input, pending.key);
-      clearImagePostsRequest(projectId);
-      setPending(null);
+      clearImagePostsRequest(pending.input);
+      next();
       onDone();
     } catch (e) {
       setError(getApiErrorMessage(e));
@@ -64,8 +66,8 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
         size="sm"
         variant="secondary"
         onClick={() => {
-          clearImagePostsRequest(projectId);
-          setPending(null);
+          clearImagePostsRequest(pending.input);
+          next();
         }}
       >
         Dismiss

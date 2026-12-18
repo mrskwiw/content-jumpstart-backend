@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PendingImagePosts } from '@/components/wizard/PendingImagePosts';
 import { mediaApi } from '@/api/media';
-import { imagePostsRequest, pendingImagePostsRequest } from '@/utils/imagePostsRequest';
+import { clearImagePostsRequest, imagePostsRequest, pendingImagePostsRequests } from '@/utils/imagePostsRequest';
 
 jest.mock('@/api/media', () => ({ mediaApi: { createImagePosts: jest.fn() } }));
 const create = mediaApi.createImagePosts as jest.Mock;
@@ -9,6 +9,7 @@ const create = mediaApi.createImagePosts as jest.Mock;
 const input = { projectId: 'p1', count: 2, captions: false, topics: [] };
 
 beforeEach(() => {
+  for (const r of pendingImagePostsRequests('p1')) clearImagePostsRequest(r.input);
   localStorage.clear();
   jest.clearAllMocks();
 });
@@ -28,7 +29,7 @@ describe('PendingImagePosts (Codex review of cbf2fe8)', () => {
     fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(create).toHaveBeenCalledWith(input, key);
-    expect(pendingImagePostsRequest('p1')).toBeNull();
+    expect(pendingImagePostsRequests('p1')).toEqual([]);
     expect(screen.queryByRole('button', { name: /finish image posts/i })).not.toBeInTheDocument();
   });
 
@@ -38,14 +39,27 @@ describe('PendingImagePosts (Codex review of cbf2fe8)', () => {
     render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
     expect(await screen.findByText(/insufficient credits/i)).toBeInTheDocument();
-    expect(pendingImagePostsRequest('p1')).not.toBeNull();
+    expect(pendingImagePostsRequests('p1')).toHaveLength(1);
   });
 
   it('can be dismissed, forgetting the request', () => {
     imagePostsRequest(input);
     render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /dismiss/i }));
-    expect(pendingImagePostsRequest('p1')).toBeNull();
+    expect(pendingImagePostsRequests('p1')).toEqual([]);
     expect(screen.queryByText(/may not have been created/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('PendingImagePosts with two unfinished requests', () => {
+  it('finishes them one at a time', async () => {
+    imagePostsRequest(input);
+    imagePostsRequest({ ...input, count: 5 });
+    create.mockResolvedValue({ run: { id: 'r' }, post_ids: [], replayed: true });
+    render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole('button', { name: /finish image posts/i })).toBeInTheDocument();
+    expect(pendingImagePostsRequests('p1')).toHaveLength(1);
   });
 });
