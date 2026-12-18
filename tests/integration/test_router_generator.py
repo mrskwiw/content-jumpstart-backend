@@ -3476,8 +3476,8 @@ class TestCodexReviewA4df8f8:
 
 
 class TestCodexReviewD759011:
-    """Codex review of d759011: claims serialize on SQLite too, and a claim the
-    reconciler can no longer reach is closed for review instead of blocking."""
+    """Codex review of d759011 (and aef500b): claims serialize on SQLite too, and
+    the reconciler settles marked regenerations at any age, so none blocks forever."""
 
     def test_concurrent_claims_on_sqlite_let_only_one_through(self, tmp_path, monkeypatch):
         import threading
@@ -3534,7 +3534,36 @@ class TestCodexReviewD759011:
             assert check.query(Run).filter(Run.project_id == "proj-c").count() == 1
         engine.dispose()
 
-    def test_a_claim_beyond_the_reconcilers_reach_is_closed_for_review(
+    def test_an_old_marked_regeneration_blocks_until_the_reconciler_refunds_it(
+        self, project_with_brief, test_user_a, db_session
+    ):
+        """Codex review of aef500b: past the lookback, a marked regeneration is
+        still settled (refunded in full), and only then are its posts released."""
+        from backend.routers import generator as gen_router
+
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-old-regen",
+            num_posts=1,
+            minutes_ago=(gen_router.RECONCILE_LOOKBACK_DAYS + 1) * 24 * 60,
+            description="Post regeneration: 1 posts",
+        )
+        _mark_regeneration(db_session, "run-old-regen", ["p-ab"])
+        assert (
+            gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p-ab"]) is None
+        )
+        before = _balance(db_session, test_user_a)
+        summary = gen_router.reconcile_stale_runs(db_session)
+        assert summary["refunded"] == 1 and summary["manual"] == 0
+        assert _balance(db_session, test_user_a) == before + 5
+        db_session.expire_all()
+        assert db_session.get(Run, "run-old-regen").status == "failed"
+        run = gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p-ab"])
+        assert run is not None
+
+    def test_an_old_unmarked_run_is_still_left_alone(
         self, project_with_brief, test_user_a, db_session
     ):
         from backend.routers import generator as gen_router
@@ -3543,18 +3572,16 @@ class TestCodexReviewD759011:
             db_session,
             project_with_brief,
             test_user_a,
-            "run-abandoned",
+            "run-old-gen",
             num_posts=1,
             minutes_ago=(gen_router.RECONCILE_LOOKBACK_DAYS + 1) * 24 * 60,
-            description="Post regeneration: 1 posts",
         )
-        _mark_regeneration(db_session, "run-abandoned", ["p-ab"])
-        run = gen_router._claim_regeneration_run(db_session, project_with_brief.id, ["p-ab"])
-        assert run is not None
+        before = _balance(db_session, test_user_a)
+        summary = gen_router.reconcile_stale_runs(db_session)
+        assert summary == {"closed": 0, "refunded": 0, "manual": 0, "deferred": 0}
+        assert _balance(db_session, test_user_a) == before
         db_session.expire_all()
-        old = db_session.get(Run, "run-abandoned")
-        assert old.status == "failed"  # fenced: it can no longer save
-        assert "REFUND NEEDS REVIEW" in old.error_message
+        assert db_session.get(Run, "run-old-gen").status == "running"
 
     def test_a_recent_claim_still_blocks(self, project_with_brief, test_user_a, db_session):
         from backend.routers import generator as gen_router

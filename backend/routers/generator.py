@@ -91,7 +91,9 @@ SUPERSEDED_MESSAGE = "Superseded: no result after {minutes} minutes; a new gener
 # BUGS #286: runs the reconciler closed. Like a superseded run, a reconciled run no
 # longer owns its project's status.
 RECONCILED_PREFIX = "Reconciled:"
-RECONCILE_LOOKBACK_DAYS = 7  # older stuck runs are left for a person to settle
+# Older stuck runs are left for a person to settle, except marked regenerations,
+# which settle exactly at any age (Codex review of aef500b).
+RECONCILE_LOOKBACK_DAYS = 7
 # A settlement claim older than this (its reconciler died mid-way) can be taken
 # over and resumed; every step is idempotent (Codex review of 9138460).
 RECONCILE_LEASE_MINUTES = 10
@@ -858,70 +860,24 @@ def _regenerated_post_ids(logs: Any) -> Optional[list[str]]:
     return None
 
 
-def _unresolved_regeneration_overlap(
-    db: Session, project_id: str, post_ids: list[str]
-) -> list[tuple[str, datetime]]:
-    """The active regenerations of this project that already cover any of these posts.
-
-    Returns:
-        ``(run_id, started_at)`` for each overlapping run; empty when none.
+def _unresolved_regeneration_overlap(db: Session, project_id: str, post_ids: list[str]) -> bool:
+    """Whether an active regeneration of this project already covers any of these posts.
 
     A regeneration whose outcome couldn't be confirmed stays active until the
     reconciler settles it; charging again for the same posts meanwhile would
     bill twice and could overwrite what the first one delivered (Codex review
     of ff9c1d2). There is no age cutoff: an active run can still save, so its
     posts stay claimed until the run is closed, which also fences its saves
-    (``lock_active_run``) (Codex review of a4df8f8).
+    (``lock_active_run``) (Codex review of a4df8f8). The reconciler settles
+    marked regenerations of any age, so a dead one can't block its posts
+    forever (Codex review of aef500b).
     """
     wanted = set(post_ids)
-    active = db.query(Run.id, Run.started_at, Run.logs).filter(
+    active = db.query(Run.logs).filter(
         Run.project_id == project_id,
         Run.status.in_(ACTIVE_RUN_STATUSES),
     )
-    return [
-        (cast(str, run_id), started_at)
-        for run_id, started_at, logs in active
-        if wanted.intersection(_regenerated_post_ids(logs) or [])
-    ]
-
-
-ABANDONED_CLAIM_MESSAGE = (
-    "⚠️ REFUND NEEDS REVIEW: this regeneration was still open after "
-    "{days} days, past the reconciler's reach, and was closed when its posts were "
-    "requested again; check its posts and the credit ledger before crediting the user"
-)
-
-
-def _close_abandoned_claims(db: Session, overlapping: list[tuple[str, datetime]]) -> list[str]:
-    """Close overlapping runs older than the reconciler's lookback; return the rest.
-
-    The reconciler never selects runs older than ``RECONCILE_LOOKBACK_DAYS``, so
-    such a run would block its posts forever. Closing it fences any save
-    (``lock_active_run``) before the posts are claimed again, and its note
-    flags the charge for review (Codex review of d759011). Runs in the caller's
-    transaction; the caller commits.
-
-    Returns:
-        The ids of overlapping runs that are still within reach (they block).
-    """
-    floor = datetime.now(timezone.utc) - timedelta(days=RECONCILE_LOOKBACK_DAYS)
-    blocking = []
-    for run_id, started_at in overlapping:
-        started = started_at
-        if started is not None and started.tzinfo is None:
-            started = started.replace(tzinfo=timezone.utc)  # SQLite returns naive UTC
-        if started is None or started >= floor:
-            blocking.append(run_id)
-            continue
-        db.query(Run).filter(Run.id == run_id, Run.status.in_(ACTIVE_RUN_STATUSES)).update(
-            {
-                Run.status: "failed",
-                Run.error_message: ABANDONED_CLAIM_MESSAGE.format(days=RECONCILE_LOOKBACK_DAYS),
-            },
-            synchronize_session=False,
-        )
-        logger.error(f"Closed abandoned regeneration run {run_id} for manual review")
-    return blocking
+    return any(wanted.intersection(_regenerated_post_ids(logs) or []) for (logs,) in active)
 
 
 def _claim_regeneration_run(db: Session, project_id: str, post_ids: list[str]) -> Optional[Run]:
@@ -948,8 +904,7 @@ def _claim_regeneration_run(db: Session, project_id: str, post_ids: list[str]) -
             )
         else:
             db.query(Project.id).filter(Project.id == project_id).with_for_update().first()
-        overlapping = _unresolved_regeneration_overlap(db, project_id, post_ids)
-        if _close_abandoned_claims(db, overlapping):
+        if _unresolved_regeneration_overlap(db, project_id, post_ids):
             db.rollback()
             return None
         run = Run(
@@ -1109,6 +1064,15 @@ def _reconcile_run(
     return True, refunded, needs_review
 
 
+def _within_lookback(started_at: Optional[datetime], floor: datetime) -> bool:
+    """Whether a run started on or after ``floor`` (SQLite returns naive UTC)."""
+    if started_at is None:
+        return False
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    return started_at >= floor
+
+
 def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[str, int]:
     """Close and settle generation runs whose worker died (BUGS #286).
 
@@ -1119,7 +1083,9 @@ def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[st
     runs already refunded are only closed. Regeneration runs are flagged
     ``REFUND NEEDS REVIEW`` instead. A run whose settlement can't be decided
     safely (a lock or read failed) is deferred to a later pass. Runs older than
-    ``RECONCILE_LOOKBACK_DAYS`` are left alone.
+    ``RECONCILE_LOOKBACK_DAYS`` are left alone, except marked regenerations: they
+    settle exactly at any age, and until they close they block a paid retry of
+    their posts (Codex review of aef500b).
 
     Returns:
         Counts: ``closed``, ``refunded``, ``manual`` (needs review) and
@@ -1131,10 +1097,11 @@ def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[st
     summary = {"closed": 0, "refunded": 0, "manual": 0, "deferred": 0}
     try:
         run_ids = [
-            cast(str, r[0])
-            for r in db.query(Run.id)
-            .filter(Run.started_at >= floor, _reconcilable(cutoff, now))
+            cast(str, run_id)
+            for run_id, started_at, logs in db.query(Run.id, Run.started_at, Run.logs)
+            .filter(_reconcilable(cutoff, now))
             .all()
+            if _within_lookback(started_at, floor) or _regenerated_post_ids(logs) is not None
         ]
     except Exception as err:
         logger.error(f"Reconcile: could not list stale runs: {err}")
