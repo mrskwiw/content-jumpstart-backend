@@ -40,7 +40,7 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
     setError(null);
     try {
       await mediaApi.createImagePosts(pending.input, pending.key);
-      clearImagePostsRequest(pending.input);
+      clearImagePostsRequest(pending.input, pending.key);
       next();
       onDone();
     } catch (e) {
@@ -66,7 +66,7 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
         size="sm"
         variant="secondary"
         onClick={() => {
-          clearImagePostsRequest(pending.input);
+          clearImagePostsRequest(pending.input, pending.key);
           next();
         }}
       >

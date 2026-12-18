@@ -135,6 +135,8 @@ describe('GenerationPanel image posts (MEDIA-WIZARD-02)', () => {
   });
 });
 
+const storedRecords = () => Object.keys(localStorage).filter((k) => k.startsWith('wizard_image_posts_v2:proj-1:'));
+
 describe('GenerationPanel image-post key survives a reload (Codex review of cbf2fe8)', () => {
   beforeEach(() => localStorage.clear());
 
@@ -145,7 +147,7 @@ describe('GenerationPanel image-post key survives a reload (Codex review of cbf2
     fireEvent.click(generateButton());
     await screen.findByText(/network error/i);
     const firstKey = createImagePosts.mock.calls[0][1];
-    expect(localStorage.getItem('wizard_image_posts_v2:proj-1')).toContain(firstKey);
+    expect(storedRecords().map((k) => localStorage.getItem(k)).join()).toContain(firstKey);
 
     // "Reload": a fresh panel for the same request sends the same key.
     document.body.innerHTML = '';
@@ -154,6 +156,6 @@ describe('GenerationPanel image-post key survives a reload (Codex review of cbf2
     fireEvent.click(generateButton());
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
     expect(createImagePosts.mock.calls[1][1]).toBe(firstKey);
-    expect(localStorage.getItem('wizard_image_posts_v2:proj-1')).toBeNull();
+    expect(storedRecords()).toEqual([]);
   });
 });

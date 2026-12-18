@@ -2,16 +2,17 @@ import type { ImagePostsInput } from '@/api/media';
 
 /**
  * MEDIA-WIZARD-02: the wizard's unresolved image-posts requests, kept until each is
- * resolved (Codex reviews of cbf2fe8, 49ce613, 8d98ffd, fc69a45, 2facc78).
+ * resolved (Codex reviews of cbf2fe8, 49ce613, 8d98ffd, fc69a45, 2facc78, 184b60e).
  *
- * Every request is stored with its idempotency key BEFORE it is sent, under its own
- * signature (the exact input), never under one entry per project: two requests, in
- * one tab or two, can't overwrite each other's key. Resolving a request removes only
- * that request. So a retry after a lost response, even after a reload or from another
- * tab, sends the original key and the server replays the batch it already made.
+ * Every request is stored with its idempotency key BEFORE it is sent, as its own
+ * localStorage record. No write ever reads and rewrites a shared value, so tabs can't
+ * drop each other's keys; resolving a request removes only the records holding its
+ * key. A retry after a lost response, even after a reload or from another tab,
+ * therefore sends the original key, and the server replays the batch it already made.
  *
- * Within a tab, the key this tab sent for a signature always wins (it is the one the
- * server may already have). The tab's copy also covers storage that refuses writes.
+ * Within a tab, the key this tab sent for a request always wins (it is the one the
+ * server may already have). The tab's copy also covers storage that refuses writes,
+ * and a removal that storage refused is remembered so the request doesn't come back.
  */
 const PREFIX = 'wizard_image_posts_v2:';
 
@@ -20,10 +21,10 @@ export interface StoredImagePostsRequest {
   key: string;
 }
 
-type Entries = Record<string, StoredImagePostsRequest>;
-
-/** Requests this tab sent and hasn't resolved, by project then signature. */
-const sentHere = new Map<string, Entries>();
+/** Requests this tab sent and hasn't resolved: project → signature → request. */
+const sentHere = new Map<string, Map<string, StoredImagePostsRequest>>();
+/** Keys resolved on this page whose stored record couldn't be removed. */
+const resolvedKeys = new Set<string>();
 
 /** The exact request, as a stable string. */
 function signatureOf(input: ImagePostsInput): string {
@@ -33,6 +34,13 @@ function signatureOf(input: ImagePostsInput): string {
     captions: input.captions,
     topics: input.topics ?? [],
   });
+}
+
+/** A short, stable id for a signature (record names only; never security-relevant). */
+function hashOf(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i += 1) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
 }
 
 /** A fresh idempotency key (8-64 chars of [A-Za-z0-9_-], as the server requires). */
@@ -53,78 +61,89 @@ function isStored(v: unknown): v is StoredImagePostsRequest {
   );
 }
 
-/** The project's stored requests (empty when none or unreadable). */
-function readStored(projectId: string): Entries {
+/** The project's stored records, as [storage name, request], skipping resolved keys. */
+function storedRecords(projectId: string): [string, StoredImagePostsRequest][] {
+  const out: [string, StoredImagePostsRequest][] = [];
   try {
-    const raw = localStorage.getItem(PREFIX + projectId);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Entries = {};
-    for (const [sig, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isStored(entry)) out[sig] = entry;
+    const prefix = `${PREFIX}${projectId}:`;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const name = localStorage.key(i);
+      if (!name || !name.startsWith(prefix)) continue;
+      try {
+        const parsed: unknown = JSON.parse(localStorage.getItem(name) ?? '');
+        if (isStored(parsed) && !resolvedKeys.has(parsed.key)) out.push([name, parsed]);
+      } catch {
+        // a corrupt record is ignored
+      }
     }
-    return out;
   } catch {
-    return {};
+    // storage unreadable: only this tab's copy counts
   }
-}
-
-/** Apply one change to the stored set; false when storage refused it. */
-function updateStored(projectId: string, change: (entries: Entries) => void): boolean {
-  try {
-    const entries = readStored(projectId);
-    change(entries);
-    if (Object.keys(entries).length === 0) localStorage.removeItem(PREFIX + projectId);
-    else localStorage.setItem(PREFIX + projectId, JSON.stringify(entries));
-    return true;
-  } catch {
-    return false;
-  }
+  return out;
 }
 
 /**
- * Every unresolved image-posts request for a project: this tab's, then any stored
- * (by an earlier page load or another tab). This tab's key wins for a shared signature.
+ * Every unresolved image-posts request for a project: this tab's, plus any stored by
+ * an earlier page load or another tab. For a request this tab sent, its key wins.
  *
  * @param projectId - The wizard's project
- * @returns The requests, oldest first as stored
+ * @returns The requests
  */
 export function pendingImagePostsRequests(projectId: string): StoredImagePostsRequest[] {
-  const merged: Entries = { ...readStored(projectId), ...(sentHere.get(projectId) ?? {}) };
-  return Object.values(merged);
+  const mine = sentHere.get(projectId) ?? new Map<string, StoredImagePostsRequest>();
+  const out = [...mine.values()];
+  const seen = new Set(out.map((r) => r.key));
+  for (const [, r] of storedRecords(projectId)) {
+    if (mine.has(signatureOf(r.input)) || seen.has(r.key)) continue;
+    seen.add(r.key);
+    out.push(r);
+  }
+  return out;
 }
 
 /**
- * Record a request about to be sent and return it with its key: the key already
- * recorded for this exact request (this tab's first, then storage's), or a new one.
+ * Record a request about to be sent and return it with its key: the key this tab
+ * already sent for this exact request, else one stored for it, else a new one.
  *
  * @param input - What will be sent
  * @returns The request and the key to send with it
  */
 export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsRequest {
   const sig = signatureOf(input);
-  const mine = sentHere.get(input.projectId) ?? {};
-  const entry = mine[sig] ?? readStored(input.projectId)[sig] ?? { input, key: newKey() };
-  sentHere.set(input.projectId, { ...mine, [sig]: entry });
-  updateStored(input.projectId, (entries) => {
-    entries[sig] = entry;
-  });
+  const mine = sentHere.get(input.projectId) ?? new Map<string, StoredImagePostsRequest>();
+  const entry =
+    mine.get(sig) ??
+    storedRecords(input.projectId).find(([, r]) => signatureOf(r.input) === sig)?.[1] ??
+    { input, key: newKey() };
+  mine.set(sig, entry);
+  sentHere.set(input.projectId, mine);
+  try {
+    localStorage.setItem(`${PREFIX}${input.projectId}:${hashOf(sig)}`, JSON.stringify(entry));
+  } catch {
+    // Storage refused: this tab's copy still protects retries on this page.
+  }
   return entry;
 }
 
 /**
- * Forget one request once it has succeeded (or the user dismisses it). Other
- * requests for the project are untouched.
+ * Forget a request once it has succeeded (or the user dismisses it): every record
+ * holding its key. Other requests, including another tab's, are untouched.
  *
  * @param input - The resolved request
+ * @param key - Its key; defaults to the key this tab sent for it
  */
-export function clearImagePostsRequest(input: ImagePostsInput): void {
+export function clearImagePostsRequest(input: ImagePostsInput, key?: string): void {
   const sig = signatureOf(input);
-  const mine = { ...(sentHere.get(input.projectId) ?? {}) };
-  delete mine[sig];
-  sentHere.set(input.projectId, mine);
-  updateStored(input.projectId, (entries) => {
-    delete entries[sig];
-  });
+  const mine = sentHere.get(input.projectId);
+  const resolved = key ?? mine?.get(sig)?.key;
+  mine?.delete(sig);
+  for (const [name, r] of storedRecords(input.projectId)) {
+    const match = resolved ? r.key === resolved : signatureOf(r.input) === sig;
+    if (!match) continue;
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      resolvedKeys.add(r.key); // couldn't remove it: hide it on this page
+    }
+  }
 }

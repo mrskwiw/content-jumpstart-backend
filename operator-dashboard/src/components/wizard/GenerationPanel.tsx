@@ -109,7 +109,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
         startedAt: new Date().toISOString(),
         status: 'succeeded',
       };
-      clearImagePostsRequest(input);
+      clearImagePostsRequest(input, key);
       setImagePhase('done');
       onStartedCalledRef.current = true;
       onStartedRef.current?.(run);

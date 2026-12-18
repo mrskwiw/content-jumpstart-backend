@@ -4,31 +4,33 @@ import {
   pendingImagePostsRequests,
 } from '@/utils/imagePostsRequest';
 
-const STORE = 'wizard_image_posts_v2:p1';
+const PREFIX = 'wizard_image_posts_v2:p1:';
 const input = { projectId: 'p1', count: 2, captions: true, topics: ['a'] };
 const other = { ...input, count: 4 };
+const records = () => Object.keys(localStorage).filter((k) => k.startsWith(PREFIX));
+/** What another tab (or an earlier page load) leaves behind. */
+const storeElsewhere = (suffix: string, value: unknown) =>
+  localStorage.setItem(PREFIX + suffix, typeof value === 'string' ? value : JSON.stringify(value));
 
 beforeEach(() => {
-  localStorage.clear();
-  // Resolve anything earlier tests left in this tab's memory.
+  // Resolve anything earlier tests left in this tab's memory, then start clean.
   for (const r of pendingImagePostsRequests('p1')) clearImagePostsRequest(r.input);
   localStorage.clear();
 });
 
-describe('imagePostsRequest: one entry per request (Codex reviews of cbf2fe8 … 2facc78)', () => {
+describe('imagePostsRequest: one record per request (Codex reviews of cbf2fe8 … 184b60e)', () => {
   it('stores the request before it is sent and reuses its key on retry', () => {
     const first = imagePostsRequest(input);
     expect(pendingImagePostsRequests('p1')).toEqual([{ input, key: first.key }]);
     expect(imagePostsRequest(input).key).toBe(first.key);
-    expect(JSON.parse(localStorage.getItem(STORE) ?? '{}')).not.toEqual({});
+    expect(records()).toHaveLength(1);
   });
 
-  it('keeps two different requests side by side, each with its own key', () => {
+  it('keeps two requests in two records, each with its own key', () => {
     const a = imagePostsRequest(input);
     const b = imagePostsRequest(other);
     expect(a.key).not.toBe(b.key);
-    expect(pendingImagePostsRequests('p1').map((r) => r.key).sort()).toEqual([a.key, b.key].sort());
-    // Retrying the first after the second still sends the first's key.
+    expect(records()).toHaveLength(2);
     expect(imagePostsRequest(input).key).toBe(a.key);
   });
 
@@ -39,7 +41,7 @@ describe('imagePostsRequest: one entry per request (Codex reviews of cbf2fe8 …
     expect(pendingImagePostsRequests('p1')).toEqual([{ input, key: a.key }]);
     clearImagePostsRequest(input);
     expect(pendingImagePostsRequests('p1')).toEqual([]);
-    expect(localStorage.getItem(STORE)).toBeNull();
+    expect(records()).toEqual([]);
   });
 
   it('is per project', () => {
@@ -47,39 +49,31 @@ describe('imagePostsRequest: one entry per request (Codex reviews of cbf2fe8 …
     expect(pendingImagePostsRequests('other')).toEqual([]);
   });
 
-  it('adopts a key another tab (or an earlier page load) stored for the same request', () => {
-    localStorage.setItem(
-      STORE,
-      JSON.stringify({ [JSON.stringify({ ...input })]: { input, key: 'stored-key-0001' } }),
-    );
+  it('adopts the key a reload or another tab stored for the same request', () => {
+    storeElsewhere('earlier', { input, key: 'stored-key-0001' });
     expect(imagePostsRequest(input).key).toBe('stored-key-0001');
   });
 
-  it("never lets another tab's entry replace the key this tab sent", () => {
+  it("never lets another tab's record replace the key this tab sent", () => {
     const mine = imagePostsRequest(input);
-    // Another tab rewrites storage with a different key for the same request.
-    const sig = Object.keys(JSON.parse(localStorage.getItem(STORE) ?? '{}'))[0];
-    localStorage.setItem(STORE, JSON.stringify({ [sig]: { input, key: 'other-tab-key-1' } }));
+    storeElsewhere('tab-b', { input, key: 'other-tab-key-1' });
     expect(imagePostsRequest(input).key).toBe(mine.key);
   });
 
-  it("another tab's new request for the project doesn't touch ours", () => {
+  it("another tab's requests and clears never touch our record", () => {
     const mine = imagePostsRequest(input);
-    const stored = JSON.parse(localStorage.getItem(STORE) ?? '{}');
-    stored['tab-b'] = { input: other, key: 'tab-b-key-0001' };
-    localStorage.setItem(STORE, JSON.stringify(stored));
-    expect(imagePostsRequest(input).key).toBe(mine.key);
+    storeElsewhere('tab-b', { input: other, key: 'tab-b-key-0001' });
     expect(pendingImagePostsRequests('p1').map((r) => r.key).sort()).toEqual(
       [mine.key, 'tab-b-key-0001'].sort(),
     );
+    clearImagePostsRequest(other);
+    expect(pendingImagePostsRequests('p1').map((r) => r.key)).toContain(mine.key);
   });
 
-  it('ignores corrupt storage', () => {
-    localStorage.setItem(STORE, '{not json');
-    expect(pendingImagePostsRequests('p1')).toEqual([]);
-    localStorage.setItem(STORE, JSON.stringify(['a list']));
-    expect(pendingImagePostsRequests('p1')).toEqual([]);
-    localStorage.setItem(STORE, JSON.stringify({ x: { key: 5 } }));
+  it('ignores corrupt records', () => {
+    storeElsewhere('a', '{not json');
+    storeElsewhere('b', ['a list']);
+    storeElsewhere('c', { key: 5 });
     expect(pendingImagePostsRequests('p1')).toEqual([]);
     expect(imagePostsRequest(input).key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   });
@@ -94,5 +88,18 @@ describe('imagePostsRequest: one entry per request (Codex reviews of cbf2fe8 …
     clearImagePostsRequest(input);
     expect(pendingImagePostsRequests('p1')).toEqual([]);
     spy.mockRestore();
+  });
+
+  it('a failed clear does not bring the request back on this page', () => {
+    imagePostsRequest(input);
+    const spy = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    clearImagePostsRequest(input);
+    expect(pendingImagePostsRequests('p1')).toEqual([]);
+    spy.mockRestore();
+    // Sending the same request again after that is a new request with a new key.
+    const again = imagePostsRequest(input);
+    expect(pendingImagePostsRequests('p1')).toEqual([{ input, key: again.key }]);
   });
 });
