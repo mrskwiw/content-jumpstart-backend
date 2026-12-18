@@ -37,6 +37,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-testing-only-min-32-cha
 # tests that are ABOUT the gate turn it on explicitly (see test_email_verification_api.py).
 os.environ.setdefault("REQUIRE_EMAIL_VERIFICATION", "false")
 os.environ.setdefault("RUN_RECONCILER", "false")  # BUGS #286: no background reconciler in tests
+os.environ.setdefault("RUN_ACCOUNT_ERASURE", "false")  # BUGS #287: no background erasure in tests
 
 
 @pytest.fixture(autouse=True)

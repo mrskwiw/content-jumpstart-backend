@@ -208,9 +208,9 @@ export function SecurityTab() {
             // second click that muscle memory can supply.
             <div className="rounded-lg border border-red-300 dark:border-red-700 p-4">
               <p className="text-sm text-neutral-700 dark:text-neutral-300">
-                This deactivates your account and signs you out everywhere. The account
-                record is kept, deactivated, so an administrator can restore it if you ask;
-                to have it erased completely, email{' '}
+                This deactivates your account and signs you out everywhere. For 30 days
+                an administrator can restore it if you ask; after that your personal data is
+                erased automatically. To have it erased sooner, email{' '}
                 <a className="underline" href="mailto:support@content-jumpstart.com">support@content-jumpstart.com</a>.
                 Clients and projects you created stay with the workspace. Type{' '}
                 <strong>DELETE</strong> to confirm.

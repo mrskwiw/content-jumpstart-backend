@@ -1,0 +1,176 @@
+"""Final erasure of self-deleted accounts after the recovery window (BUGS #287).
+
+``DELETE /api/privacy/account`` deactivates an account and keeps it restorable
+for ``RECOVERY_DAYS``. Once that window has passed, this job erases it for good
+(user decision 2026-12-17: automatic, after 30 days):
+
+* **wiped on the user row:** email (replaced with a unique placeholder), name,
+  password (replaced with an unusable random hash), MFA secret and backup codes,
+  enterprise notes, email-verification state;
+* **deleted:** the person's settings (incl. encrypted integration keys),
+  connected-platform tokens, AI-assistant conversations, team membership;
+* **blanked in the audit log:** the email, name and IP address on this person's
+  entries (the entries themselves stay, under the anonymous id).
+
+The user row itself stays, anonymous, because clients, projects, posts and the
+credit ledger reference it with non-null foreign keys. Workspace content belongs
+to the instance; the ledger, payments and audit log are financial/security
+records the privacy notice allows us to keep.
+
+Runs in-process at startup and then every ``ACCOUNT_ERASURE_INTERVAL_SECONDS``
+(default 3600). On by default; ``RUN_ACCOUNT_ERASURE=false`` turns it off.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional, cast
+
+from sqlalchemy.orm import Session
+
+from backend.database import SessionLocal
+from backend.models import AuditLog, Conversation, PlatformCredential, Setting, TeamMember, User
+from backend.utils.auth import get_password_hash
+
+logger = logging.getLogger(__name__)
+
+RECOVERY_DAYS = 30
+ERASED_EMAIL_DOMAIN = "erased.invalid"  # RFC 2606: can never be a real mailbox
+
+
+def erased_email(user_id: str) -> str:
+    """The unique placeholder an erased account's email is replaced with."""
+    return f"erased-{user_id}@{ERASED_EMAIL_DOMAIN}"
+
+
+def is_erased(user: User) -> bool:
+    """Whether ``user`` has already been erased (its email is the placeholder)."""
+    return (cast(Optional[str], user.email) or "").endswith(f"@{ERASED_EMAIL_DOMAIN}")
+
+
+def _as_utc(moment: datetime) -> datetime:
+    """SQLite returns naive datetimes; they were stored as UTC."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def recovery_window_over(user: User, now: Optional[datetime] = None) -> bool:
+    """Whether a deleted account is past its recovery window (or already erased)."""
+    if is_erased(user):
+        return True
+    deleted_at = cast(Optional[datetime], user.deleted_at)
+    if not user.is_deleted or deleted_at is None:
+        return False
+    now = now or datetime.now(timezone.utc)
+    return _as_utc(deleted_at) <= now - timedelta(days=RECOVERY_DAYS)
+
+
+def _erase_one(db: Session, user: User) -> None:
+    """Erase one account and commit. The caller rolls back on failure."""
+    uid = cast(str, user.id)
+    for model in (Setting, PlatformCredential, TeamMember):
+        db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
+    # ORM delete, so each conversation's messages go with it (delete-orphan).
+    for convo in db.query(Conversation).filter(Conversation.user_id == uid).all():
+        db.delete(convo)
+
+    # The audit trail stays (security record), keyed by the anonymous id; the
+    # identifying columns on this person's entries are blanked.
+    db.query(AuditLog).filter(AuditLog.user_id == uid).update(
+        {
+            AuditLog.user_email: erased_email(uid),
+            AuditLog.user_name: None,
+            AuditLog.ip_address: None,
+        },
+        synchronize_session=False,
+    )
+
+    erased_fields = {
+        "email": erased_email(uid),
+        "full_name": None,
+        "hashed_password": get_password_hash(secrets.token_urlsafe(32)),
+        "mfa_enabled": False,
+        "mfa_secret": None,
+        "mfa_backup_codes": None,
+        "enterprise_notes": None,
+        "email_verified": False,
+        "email_verified_at": None,
+        "is_active": False,
+        "is_deleted": True,
+    }
+    for field, value in erased_fields.items():
+        setattr(user, field, value)
+    db.commit()
+
+
+def erase_expired_accounts(db: Session, now: Optional[datetime] = None) -> Dict[str, int]:
+    """Erase every deleted account past its recovery window; one commit each.
+
+    A failure on one account is logged and rolled back, and the rest still run;
+    the failed one is retried on the next pass.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=RECOVERY_DAYS)
+    candidates = (
+        db.query(User)
+        .filter(
+            User.is_deleted.is_(True),
+            User.deleted_at.isnot(None),
+            ~User.email.like(f"%@{ERASED_EMAIL_DOMAIN}"),
+        )
+        .all()
+    )
+    erased = 0
+    for user in candidates:
+        # Compared in Python: SQLite stores naive datetimes, Postgres aware ones.
+        if _as_utc(cast(datetime, user.deleted_at)) > cutoff:
+            continue
+        try:
+            _erase_one(db, user)
+            erased += 1
+        except Exception:  # noqa: BLE001 - one bad row must not stop the others
+            db.rollback()
+            logger.exception("account erasure failed for user %s", user.id)
+    return {"erased": erased}
+
+
+def enabled() -> bool:
+    """Whether the erasure loop runs (``RUN_ACCOUNT_ERASURE``, default true)."""
+    return os.getenv("RUN_ACCOUNT_ERASURE", "true").strip().lower() not in ("0", "false", "no")
+
+
+def _interval_seconds() -> int:
+    """Seconds between passes (``ACCOUNT_ERASURE_INTERVAL_SECONDS``, at least 60)."""
+    try:
+        return max(60, int(os.getenv("ACCOUNT_ERASURE_INTERVAL_SECONDS", "3600")))
+    except ValueError:
+        return 3600
+
+
+def _tick() -> None:
+    """One synchronous erasure pass (run off the event loop via to_thread)."""
+    db = SessionLocal()
+    try:
+        summary = erase_expired_accounts(db)
+        if summary["erased"]:
+            logger.warning("account erasure: %s", summary)
+    finally:
+        db.close()
+
+
+async def erasure_loop(stop: asyncio.Event) -> None:
+    """Run ``_tick`` now and then every interval until ``stop`` is set."""
+    interval = _interval_seconds()
+    logger.info("Account erasure started (every %ss)", interval)
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(_tick)
+        except Exception:  # noqa: BLE001 - never let one bad pass kill the loop
+            logger.exception("account erasure pass failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+        except asyncio.TimeoutError:
+            pass

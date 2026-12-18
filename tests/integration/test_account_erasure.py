@@ -1,0 +1,220 @@
+"""Final erasure of deleted accounts after 30 days (BUGS #287, user decision 2026-12-17).
+
+Self-deletion deactivates an account and keeps it restorable for 30 days. After
+that, ``account_erasure.erase_expired_accounts`` wipes the personal data on the
+user row and deletes the rows that are only about that person. Workspace content
+and financial/audit records stay, under their (now anonymous) owner id.
+"""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend.models import (
+    AuditLog,
+    Client,
+    Conversation,
+    CreditTransaction,
+    Message,
+    PlatformCredential,
+    Setting,
+    Team,
+    TeamMember,
+    User,
+)
+from backend.services import account_erasure, data_privacy_service
+from backend.utils.auth import get_password_hash, verify_password
+
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+PASSWORD = "Zx9!qWmp7Kt#"  # pragma: allowlist secret
+
+
+def _deleted_user(db, uid, *, days_ago, deleted=True):
+    user = User(
+        id=uid,
+        email=f"{uid}@example.com",
+        hashed_password=get_password_hash(PASSWORD),
+        full_name="Real Person",
+        is_active=not deleted,
+        is_superuser=False,
+        mfa_enabled=True,
+        mfa_secret="SECRETSECRET",  # pragma: allowlist secret
+        mfa_backup_codes='["h1","h2"]',
+        enterprise_notes="Signed by Real Person",
+        email_verified=True,
+        email_verified_at=NOW - timedelta(days=90),
+    )
+    db.add(user)
+    db.commit()
+    if deleted:
+        user.is_deleted = True
+        user.deleted_at = NOW - timedelta(days=days_ago)
+    db.add(Setting(user_id=uid, key="openai", value="enc", category="integrations"))
+    db.add(PlatformCredential(id=f"pc-{uid}", user_id=uid, platform="linkedin", access_token="tok"))
+    convo = Conversation(id=f"cv-{uid}", user_id=uid, title="About my life")
+    db.add(convo)
+    db.add(Message(id=f"m-{uid}", conversation_id=f"cv-{uid}", role="user", content="hi"))
+    team = Team(id=f"team-{uid}", name="T", owner_user_id=uid)
+    db.add(team)
+    db.add(TeamMember(team_id=team.id, user_id=uid, role="viewer"))
+    db.add(Client(id=f"cl-{uid}", user_id=uid, name="Acme"))
+    db.add(
+        AuditLog(
+            id=f"al-{uid}",
+            user_id=uid,
+            user_email=f"{uid}@example.com",
+            user_name="Real Person",
+            ip_address="203.0.113.7",
+            action="Signed in",
+            action_type="security",
+            resource_type="user",
+        )
+    )
+    db.add(CreditTransaction(id=f"ct-{uid}", user_id=uid, amount=100, transaction_type="purchase"))
+    db.commit()
+    return user
+
+
+def _count(db, model, **by):
+    return db.query(model).filter_by(**by).count()
+
+
+class TestErasure:
+    def test_an_account_deleted_over_30_days_ago_is_erased(self, db_session):
+        _deleted_user(db_session, "old-del", days_ago=31)
+
+        summary = account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        assert summary == {"erased": 1}
+        user = db_session.get(User, "old-del")
+        db_session.refresh(user)
+        assert user.email == "erased-old-del@erased.invalid"
+        assert user.full_name is None
+        assert not verify_password(PASSWORD, user.hashed_password)
+        assert user.mfa_enabled is False
+        assert user.mfa_secret is None and user.mfa_backup_codes is None
+        assert user.enterprise_notes is None
+        assert user.email_verified is False and user.email_verified_at is None
+        assert user.is_deleted is True and user.is_active is False
+        assert account_erasure.is_erased(user)
+        # Rows only about this person are gone.
+        for model in (Setting, PlatformCredential, Conversation, TeamMember):
+            assert _count(db_session, model, user_id="old-del") == 0, model
+        assert _count(db_session, Message, conversation_id="cv-old-del") == 0
+        # Workspace content and the financial record stay.
+        assert _count(db_session, Client, user_id="old-del") == 1
+        assert _count(db_session, CreditTransaction, user_id="old-del") == 1
+        # The audit entry stays but no longer identifies the person.
+        entry = db_session.get(AuditLog, "al-old-del")
+        db_session.refresh(entry)
+        assert entry.user_email == "erased-old-del@erased.invalid"
+        assert entry.user_name is None and entry.ip_address is None
+
+    def test_an_account_inside_the_30_day_window_is_left_alone(self, db_session):
+        _deleted_user(db_session, "recent-del", days_ago=29)
+
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 0}
+        user = db_session.get(User, "recent-del")
+        assert user.email == "recent-del@example.com"
+        assert _count(db_session, Setting, user_id="recent-del") == 1
+
+    def test_an_active_account_is_never_erased(self, db_session):
+        _deleted_user(db_session, "alive", days_ago=400, deleted=False)
+
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 0}
+        assert db_session.get(User, "alive").email == "alive@example.com"
+
+    def test_erasure_runs_once(self, db_session):
+        _deleted_user(db_session, "twice", days_ago=45)
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 1}
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 0}
+
+    def test_a_naive_deleted_at_is_read_as_utc(self, db_session):
+        user = _deleted_user(db_session, "naive", days_ago=0)
+        user.deleted_at = (NOW - timedelta(days=31)).replace(tzinfo=None)
+        db_session.commit()
+
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 1}
+
+    def test_one_bad_account_does_not_block_the_rest(self, db_session, monkeypatch):
+        _deleted_user(db_session, "bad-1", days_ago=40)
+        _deleted_user(db_session, "good-2", days_ago=40)
+        real = account_erasure._erase_one
+
+        def flaky(db, user):
+            if user.id == "bad-1":
+                raise RuntimeError("boom")
+            return real(db, user)
+
+        monkeypatch.setattr(account_erasure, "_erase_one", flaky)
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 1}
+        assert db_session.get(User, "bad-1").email == "bad-1@example.com"
+        assert account_erasure.is_erased(db_session.get(User, "good-2"))
+
+
+class TestRestoreWindow:
+    def test_restore_works_inside_the_window(self, db_session):
+        user = _deleted_user(db_session, "r-in", days_ago=0)
+        user.deleted_at = datetime.now(timezone.utc) - timedelta(days=10)
+        db_session.commit()
+        assert data_privacy_service.restore_user_account("r-in", db_session)["restored"] is True
+
+    def test_restore_is_refused_after_the_window(self, db_session):
+        user = _deleted_user(db_session, "r-out", days_ago=0)
+        user.deleted_at = datetime.now(timezone.utc) - timedelta(days=31)
+        db_session.commit()
+        with pytest.raises(ValueError, match="30-day recovery window"):
+            data_privacy_service.restore_user_account("r-out", db_session)
+
+    def test_restore_is_refused_for_an_erased_account(self, db_session):
+        _deleted_user(db_session, "r-gone", days_ago=40)
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+        with pytest.raises(ValueError):
+            data_privacy_service.restore_user_account("r-gone", db_session)
+
+    def test_the_delete_response_states_the_window(self, db_session):
+        db_session.add(
+            User(id="d-resp", email="d-resp@example.com", hashed_password="x", is_active=True)
+        )
+        db_session.commit()
+        out = data_privacy_service.delete_user_account("d-resp", db_session)
+        assert out["recovery_period_days"] == account_erasure.RECOVERY_DAYS == 30
+
+
+class TestLoop:
+    def test_enabled_by_default_and_can_be_turned_off(self, monkeypatch):
+        monkeypatch.delenv("RUN_ACCOUNT_ERASURE", raising=False)
+        assert account_erasure.enabled() is True
+        monkeypatch.setenv("RUN_ACCOUNT_ERASURE", "false")
+        assert account_erasure.enabled() is False
+
+    def test_the_loop_runs_a_pass_then_stops(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(account_erasure, "_tick", lambda: calls.append(1))
+
+        async def run():
+            stop = asyncio.Event()
+            task = asyncio.create_task(account_erasure.erasure_loop(stop))
+            await asyncio.sleep(0.05)
+            stop.set()
+            await asyncio.wait_for(task, timeout=2)
+
+        asyncio.run(run())
+        assert calls == [1]
+
+    def test_a_failing_pass_does_not_kill_the_loop(self, monkeypatch):
+        def boom():
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(account_erasure, "_tick", boom)
+
+        async def run():
+            stop = asyncio.Event()
+            task = asyncio.create_task(account_erasure.erasure_loop(stop))
+            await asyncio.sleep(0.05)
+            assert not task.done()
+            stop.set()
+            await asyncio.wait_for(task, timeout=2)
+
+        asyncio.run(run())

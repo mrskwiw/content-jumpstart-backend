@@ -501,6 +501,9 @@ def export_user_data(user_id: str, db: Session) -> Dict:
 def delete_user_account(user_id: str, db: Session) -> Dict:
     """Soft-delete and deactivate a user account, revoking its sessions.
 
+    Restorable by an administrator for ``RECOVERY_DAYS``; after that
+    ``account_erasure`` erases the account's personal data for good.
+
     Operators have no stake in the data, so this does NOT cascade to the
     clients/projects they created (those belong to the instance). Refuses to
     delete the last active superuser to avoid locking out the instance. Raises
@@ -508,6 +511,7 @@ def delete_user_account(user_id: str, db: Session) -> Dict:
     """
     from datetime import timezone
     from backend.models import User
+    from backend.services.account_erasure import RECOVERY_DAYS
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -532,7 +536,7 @@ def delete_user_account(user_id: str, db: Session) -> Dict:
         "status": "success",
         "user_id": user_id,
         "deleted_at": now.isoformat(),
-        "recovery_period_days": 30,
+        "recovery_period_days": RECOVERY_DAYS,
     }
 
 
@@ -549,6 +553,14 @@ def restore_user_account(user_id: str, db: Session) -> Dict:
         raise ValueError(f"User {user_id} not found")
     if not user.is_deleted:
         raise ValueError(f"User {user_id} is not deleted")
+    from backend.services.account_erasure import RECOVERY_DAYS, recovery_window_over
+
+    if recovery_window_over(user):
+        # Past the window the account is (or is about to be) erased for good;
+        # restoring it would resurrect an anonymised shell (BUGS #287).
+        raise ValueError(
+            f"User {user_id} is past the {RECOVERY_DAYS}-day recovery window and cannot be restored"
+        )
 
     user.is_deleted = False
     user.deleted_at = None

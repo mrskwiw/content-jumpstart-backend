@@ -377,6 +377,18 @@ async def lifespan(app: FastAPI):
     else:
         print(">> Run reconciler: disabled (RUN_RECONCILER=false)")
 
+    # BUGS #287: erase self-deleted accounts once their 30-day recovery window ends.
+    from backend.services import account_erasure
+
+    erasure_stop: Optional[asyncio.Event] = None
+    erasure_task = None
+    if account_erasure.enabled():
+        erasure_stop = asyncio.Event()
+        erasure_task = asyncio.create_task(account_erasure.erasure_loop(erasure_stop))
+        print(">> Account erasure: ENABLED")
+    else:
+        print(">> Account erasure: disabled (RUN_ACCOUNT_ERASURE=false)")
+
     yield  # Application runs here
 
     # Shutdown
@@ -385,6 +397,7 @@ async def lifespan(app: FastAPI):
         (scheduler_stop, scheduler_task),
         (media_scheduler_stop, media_scheduler_task),
         (reconciler_stop, reconciler_task),
+        (erasure_stop, erasure_task),
     ):
         if task is not None and stop_event is not None:
             stop_event.set()

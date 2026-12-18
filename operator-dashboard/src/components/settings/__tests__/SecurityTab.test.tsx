@@ -52,7 +52,8 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     renderWithRouter(<SecurityTab />);
     await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
     expect(screen.queryByText(/permanent/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/administrator can restore it/i)).toBeInTheDocument();
+    expect(screen.getByText(/for 30 days an administrator can restore it/i)).toBeInTheDocument();
+    expect(screen.getByText(/erased automatically/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /support@content-jumpstart.com/i })).toHaveAttribute(
       'href',
       'mailto:support@content-jumpstart.com'
