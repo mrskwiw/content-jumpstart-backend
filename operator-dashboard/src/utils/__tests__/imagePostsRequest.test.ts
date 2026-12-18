@@ -120,3 +120,18 @@ describe('imagePostsRequest names records by key (Codex review of 176bd56)', () 
     expect(records()).toContain(PREFIX + mine.key);
   });
 });
+
+describe('imagePostsRequest lists every unresolved key (Codex review of 2123627)', () => {
+  beforeEach(() => {
+    for (const r of pendingImagePostsRequests('p1')) clearImagePostsRequest(r.input, r.key);
+    localStorage.clear();
+  });
+
+  it('lists same-input requests with different keys separately, and clears them separately', () => {
+    const mine = imagePostsRequest(input);
+    storeElsewhere('tab-b-key-0003', { input, key: 'tab-b-key-0003' });
+    expect(pendingImagePostsRequests('p1').map((r) => r.key).sort()).toEqual([mine.key, 'tab-b-key-0003'].sort());
+    clearImagePostsRequest(input, 'tab-b-key-0003');
+    expect(pendingImagePostsRequests('p1').map((r) => r.key)).toEqual([mine.key]);
+  });
+});

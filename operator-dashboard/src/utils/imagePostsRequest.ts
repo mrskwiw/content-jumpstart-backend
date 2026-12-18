@@ -77,7 +77,7 @@ function storedRecords(projectId: string): [string, StoredImagePostsRequest][] {
 
 /**
  * Every unresolved image-posts request for a project: this tab's, plus any stored by
- * an earlier page load or another tab. For a request this tab sent, its key wins.
+ * an earlier page load or another tab, one entry per key (Codex review of 2123627).
  *
  * @param projectId - The wizard's project
  * @returns The requests
@@ -87,7 +87,7 @@ export function pendingImagePostsRequests(projectId: string): StoredImagePostsRe
   const out = [...mine.values()];
   const seen = new Set(out.map((r) => r.key));
   for (const [, r] of storedRecords(projectId)) {
-    if (mine.has(signatureOf(r.input)) || seen.has(r.key)) continue;
+    if (seen.has(r.key)) continue; // by key: same-input requests from two tabs both show
     seen.add(r.key);
     out.push(r);
   }
