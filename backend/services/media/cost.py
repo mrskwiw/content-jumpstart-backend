@@ -92,8 +92,13 @@ def enforce_budget(
     user_id: str,
     client_id: Optional[str],
     est_cents: int,
+    reserved_cents: int = 0,
 ) -> None:
     """Reject an over-budget spend BEFORE any provider call. Raises on violation.
+
+    ``reserved_cents`` is spend already committed to but not yet recorded (jobs
+    still rendering, whose cost_cents is 0 until they finish). It counts toward the
+    monthly cap only; the per-job cap applies to ``est_cents`` alone.
 
     Ceilings are disabled when their env var is unset/0 (dev default), so the
     dry-run backbone runs unconstrained; production sets real caps per instance.
@@ -106,7 +111,7 @@ def enforce_budget(
 
     monthly_cap = _int_env("MEDIA_MAX_MONTHLY_COST_CENTS", 0)
     if monthly_cap > 0:
-        projected = month_to_date_cents(db, user_id, client_id) + est_cents
+        projected = month_to_date_cents(db, user_id, client_id) + reserved_cents + est_cents
         if projected > monthly_cap:
             raise BudgetExceededError(
                 f"Estimated cost {est_cents}¢ would bring this month's media spend to "

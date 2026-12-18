@@ -108,6 +108,11 @@ class VisualsRequest(BaseModel):
     items: List[VisualItemIn] = Field(..., min_length=1, max_length=visuals.MAX_BATCH)
     # Estimate first (confirm=false); credits are only charged on confirm=true.
     confirm: bool = False
+    # Reuse the same key when retrying a confirm: the original batch comes back and
+    # nothing is charged twice. Scoped per user.
+    idempotency_key: Optional[str] = Field(
+        None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
+    )
     model_config = ConfigDict(extra="forbid")
 
 
@@ -227,7 +232,9 @@ def create_visuals(
         if not body.confirm:
             visuals.owned_posts(db, current_user, [i.post_id for i in items])
             return {**visuals.estimate(items), "confirmed": False}
-        result = visuals.submit_visuals(db, current_user, items)
+        result = visuals.submit_visuals(
+            db, current_user, items, idempotency_key=body.idempotency_key
+        )
     except visuals.VisualsError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     return {**result, "confirmed": True}

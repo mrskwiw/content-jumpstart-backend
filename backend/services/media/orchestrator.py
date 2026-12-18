@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session, aliased
 
 from backend.models.deliverable import Deliverable
@@ -42,6 +42,9 @@ MAX_RETRIES = 3
 # terminal (used by both the retry loop and the orphan-reconciliation sweep so the
 # two share one definition of "will this ever be retried?").
 RETRY_HORIZON = timedelta(hours=24)
+# A job claimed for submission ("submitting") that never reached its provider
+# result — the process died mid-call — is released back to "queued" after this.
+SUBMIT_CLAIM_TIMEOUT = timedelta(minutes=10)
 
 # Ordered provider chains per pipeline. (kind, provider_name) per stage. In
 # dry-run every provider resolves to the stub; the real name is persisted so the
@@ -413,8 +416,51 @@ def _stage_seconds(job: MediaJob) -> Optional[float]:
         return None
 
 
+def _claim_for_submit(db: Session, job: MediaJob) -> bool:
+    """Atomically move a job queued → submitting. True only for the one caller that wins.
+
+    The request handler (visuals) and the worker (process_due) can both hold the
+    same queued job, and the worker's objects can be stale (expire_on_commit=False).
+    A conditional UPDATE is the single gate in front of every provider call, so a
+    job reaches its provider once (Codex review of acc5a63).
+    """
+    res = db.execute(
+        update(MediaJob)
+        .where(MediaJob.id == job.id, MediaJob.status == "queued")
+        .values(status="submitting")
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(job)
+    return getattr(res, "rowcount", 0) == 1
+
+
+def _release_stale_claims(db: Session) -> int:
+    """Return "submitting" jobs whose submitter died to "queued" (at-least-once)."""
+    cutoff = _now() - SUBMIT_CLAIM_TIMEOUT
+    res = db.execute(
+        update(MediaJob)
+        .where(
+            MediaJob.status == "submitting",
+            or_(
+                MediaJob.updated_at < cutoff,
+                and_(MediaJob.updated_at.is_(None), MediaJob.created_at < cutoff),
+            ),
+        )
+        .values(status="queued")
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return int(getattr(res, "rowcount", 0) or 0)
+
+
 def _submit_job(db: Session, job: MediaJob) -> MediaJob:
-    """Budget-gate, then submit a single queued stage to its provider."""
+    """Claim, budget-gate, then submit a single queued stage to its provider.
+
+    Returns the job unchanged when another caller already claimed it.
+    """
+    if not _claim_for_submit(db, job):
+        return job
     kind = MediaKind(job.kind)
     est = cost.estimate_cost(kind, job.provider, seconds=_stage_seconds(job))
     try:
@@ -443,6 +489,7 @@ def _submit_job(db: Session, job: MediaJob) -> MediaJob:
                 terminal=True,
             )
         job.error_message = f"waiting on storage to sign parent asset: {e}"
+        setattr(job, "status", "queued")  # release the claim so the next tick retries
         db.commit()
         return job
     result = provider.start(spec)
@@ -1059,6 +1106,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
     # (crash) and orphans that predate the cascade logic — the pipeline reconciles
     # itself instead of relying on one uninterrupted transaction.
     summary["reconciled"] = _reconcile_orphans(db, limit)
+    summary["released"] = _release_stale_claims(db)
 
     for _ in range(limit + 1):
         # Promote fan-in stages whose deps have resolved (cinematic), then advance

@@ -8843,6 +8843,8 @@ export interface components {
              * @default false
              */
             confirm: boolean;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
         };
         /**
          * WebSearchConfigResponse

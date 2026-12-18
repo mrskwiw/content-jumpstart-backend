@@ -244,19 +244,87 @@ def estimate(items: Sequence[VisualItem]) -> Dict[str, int]:
     }
 
 
-def submit_visuals(db: Session, user: Any, items: Sequence[VisualItem]) -> Dict[str, Any]:
+def _batch_id(user_id: str, idempotency_key: Optional[str]) -> str:
+    """A batch id unique per user: derived from the client's key, else random."""
+    if not idempotency_key:
+        return str(uuid.uuid4())
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"media-visuals:{user_id}:{idempotency_key}"))
+
+
+def _reserved_cents(db: Session, user_id: str, client_id: Optional[str]) -> int:
+    """Estimated spend of the caller's jobs this month that haven't recorded a cost.
+
+    Jobs still queued/rendering carry cost_cents=0 until they finish, so the
+    monthly cap must count them as reserved (Codex review of acc5a63).
+    """
+    month_start = orchestrator._now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    q = db.query(MediaJob.kind, MediaJob.provider, MediaJob.input_json).filter(
+        MediaJob.user_id == user_id,
+        MediaJob.created_at >= month_start,
+        MediaJob.status.notin_(("done", "failed", "canceled")),
+    )
+    if client_id:
+        q = q.filter(MediaJob.client_id == client_id)
+    total = 0
+    for kind, provider, input_json in q.all():
+        try:
+            secs = (json.loads(input_json or "{}") or {}).get("seconds")
+            total += cost.estimate_cost(MediaKind(kind), provider, seconds=secs)
+        except (ValueError, TypeError):
+            total += cost.estimate_cost(MediaKind.GEN_CLIP, provider)
+    return total
+
+
+def _existing_batch(db: Session, user_id: str, batch_id: str) -> Optional[Dict[str, Any]]:
+    """The result of an earlier confirm with the same idempotency key, if any."""
+    jobs = (
+        db.query(MediaJob)
+        .filter(MediaJob.user_id == user_id, MediaJob.pipeline_run_id == batch_id)
+        .all()
+    )
+    if not jobs:
+        return None
+    return {
+        "batch_id": batch_id,
+        "images": len(jobs),
+        "credits": sum(availability.IMAGE_CREDITS for _ in jobs),
+        "job_ids": [cast(str, j.id) for j in jobs],
+        "replayed": True,
+    }
+
+
+def submit_visuals(
+    db: Session,
+    user: Any,
+    items: Sequence[VisualItem],
+    idempotency_key: Optional[str] = None,
+) -> Dict[str, Any]:
     """Charge and start one image job per item.
 
-    Order matters: ownership and the budget are checked first; the jobs are added
-    uncommitted; ``deduct_credits`` then commits them together with the debit, so
-    either both land or neither does. Submission happens after the commit; any job
-    that can't start is failed for good and refunded by the sweep at the end.
+    Order matters: the caller's user row is locked first, which serializes this
+    user's submissions (and their credit operations); a repeat of an earlier key
+    returns that batch unchanged. Ownership and the budget (counting images still
+    rendering) are checked under the lock; the jobs are added uncommitted;
+    ``deduct_credits`` then commits them with the debit, so both land or neither
+    does. Submission happens after the commit, through ``_submit_job``'s claim;
+    any job that can't start is failed for good and refunded by the sweep.
     """
+    from backend.models import User
+
     _require_images_available()
     if not items:
         raise VisualsError(400, "No images requested")
     if len(items) > MAX_BATCH:
         raise VisualsError(400, f"At most {MAX_BATCH} images per batch")
+    user_id = cast(str, user.id)
+    batch_id = _batch_id(user_id, idempotency_key)
+
+    db.query(User).filter(User.id == user_id).with_for_update().first()
+    replay = _existing_batch(db, user_id, batch_id)
+    if replay is not None:
+        db.rollback()
+        return replay
+
     posts = owned_posts(db, user, [i.post_id for i in items])
     by_id = {cast(str, p.id): p for p in posts}
     clients = _client_ids(db, posts)
@@ -268,11 +336,13 @@ def submit_visuals(db: Session, user: Any, items: Sequence[VisualItem]) -> Dict[
         per_client[cid] = per_client.get(cid, 0) + per_image
     try:
         for cid, cents in per_client.items():
-            cost.enforce_budget(db, cast(str, user.id), cid, cents)
+            cost.enforce_budget(
+                db, user_id, cid, cents, reserved_cents=_reserved_cents(db, user_id, cid)
+            )
     except cost.BudgetExceededError as e:
+        db.rollback()
         raise VisualsError(402, str(e))
 
-    batch_id = str(uuid.uuid4())
     jobs: List[MediaJob] = []
     for it in items:
         post = by_id[it.post_id]
@@ -284,8 +354,9 @@ def submit_visuals(db: Session, user: Any, items: Sequence[VisualItem]) -> Dict[
             project_id=post.project_id,
             post_id=post.id,
             pipeline=PIPELINE,
-            # One run per image, so the existing per-run cancel works per image.
-            pipeline_run_id=str(uuid.uuid4()),
+            # The batch is the run: cancel_job still stops one image (no deps between
+            # them); cancel_run stops the batch; the id also makes retries idempotent.
+            pipeline_run_id=batch_id,
             stage_index=0,
             kind=MediaKind.GEN_IMAGE.value,
             provider=PROVIDER,
@@ -302,7 +373,7 @@ def submit_visuals(db: Session, user: Any, items: Sequence[VisualItem]) -> Dict[
     try:
         credit_service.deduct_credits(
             db,
-            cast(str, user.id),
+            user_id,
             total,
             description=f"Images for {len(items)} post(s)",
             reference_id=batch_id,
@@ -322,7 +393,7 @@ def submit_visuals(db: Session, user: Any, items: Sequence[VisualItem]) -> Dict[
             db.rollback()
             logger.warning("visual job %s failed to submit: %s", job.id, e)
             fresh = db.get(MediaJob, job.id)
-            if fresh is not None and fresh.status == "queued":
+            if fresh is not None and fresh.status in ("queued", "submitting"):
                 orchestrator._mark_failed(db, fresh, "Could not start this image.", terminal=True)
     refund_failed_visuals(db)
 

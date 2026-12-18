@@ -506,3 +506,93 @@ def test_teammates_visual_is_not_attached_by_default(db_session, dry):
     boss = _user(db_session, "v-d3-admin", superuser=True)
     sp = _schedule(db_session, boss.id, post)
     assert sp.media_url is None
+
+
+# ── Codex review of acc5a63 ───────────────────────────────────────────────────
+
+
+def test_a_queued_job_is_submitted_to_the_provider_once(db_session, dry, monkeypatch):
+    # The worker (process_due) races the request handler for freshly committed
+    # jobs. Whoever claims first submits; the other must not call the provider.
+    from backend.services.media import providers
+
+    starts = []
+    real_start = providers.StubProvider.start
+
+    def counting_start(self, spec):
+        starts.append(spec.get("prompt"))
+        return real_start(self, spec)
+
+    monkeypatch.setattr(providers.StubProvider, "start", counting_start)
+    real_submit = orchestrator._submit_job
+    raced = []
+
+    def racing_submit(db, job):
+        if not raced:
+            raced.append(True)
+            orchestrator.process_due(db)  # the worker gets there first
+        return real_submit(db, job)
+
+    monkeypatch.setattr(orchestrator, "_submit_job", racing_submit)
+    u, jobs = _submitted(db_session, "v-k1", "k1", n=2)
+    assert len(starts) == 2, starts
+
+
+def test_stale_submitting_claim_is_released(db_session, dry):
+    u, (job,) = _submitted(db_session, "v-k2", "k2")
+    job.status = "submitting"
+    job.updated_at = orchestrator._now() - orchestrator.SUBMIT_CLAIM_TIMEOUT - timedelta(minutes=1)
+    db_session.commit()
+    orchestrator.process_due(db_session)
+    db_session.refresh(job)
+    assert job.status in ("processing", "done")
+
+
+def test_pending_images_count_against_the_monthly_budget(client, db_session, dry):
+    per_image = visuals._image_cost_cents()
+    dry.setenv("MEDIA_MAX_MONTHLY_COST_CENTS", str(per_image * 2))
+    u = _user(db_session, "v-k3", credits=100)
+    posts = _posts(db_session, u.id, "k3", n=3)
+    first = client.post(
+        "/api/media/visuals", json={"items": _items(posts[:2]), "confirm": True}, headers=_hdr(u)
+    )
+    assert first.status_code == 200, first.text
+    # The first two are still rendering (cost not yet recorded) but are reserved.
+    second = client.post(
+        "/api/media/visuals", json={"items": _items(posts[2:]), "confirm": True}, headers=_hdr(u)
+    )
+    assert second.status_code == 402, second.text
+    assert _balance(db_session, u.id) == 80
+
+
+def test_retried_confirm_with_same_key_charges_once(client, db_session, dry):
+    u = _user(db_session, "v-k4", credits=100)
+    posts = _posts(db_session, u.id, "k4", n=2)
+    body = {"items": _items(posts), "confirm": True, "idempotency_key": "retry-key-0001"}
+    a = client.post("/api/media/visuals", json=body, headers=_hdr(u))
+    b = client.post("/api/media/visuals", json=body, headers=_hdr(u))
+    assert a.status_code == 200 and b.status_code == 200, (a.text, b.text)
+    assert sorted(a.json()["job_ids"]) == sorted(b.json()["job_ids"])
+    assert _balance(db_session, u.id) == 80
+    assert db_session.query(MediaJob).filter_by(user_id=u.id).count() == 2
+
+
+def test_same_key_from_another_user_is_independent(client, db_session, dry):
+    a_user = _user(db_session, "v-k5a", credits=100)
+    b_user = _user(db_session, "v-k5b", credits=100)
+    pa = _posts(db_session, a_user.id, "k5a", n=1)
+    pb = _posts(db_session, b_user.id, "k5b", n=1)
+    key = "shared-key-0001"
+    ra = client.post(
+        "/api/media/visuals",
+        json={"items": _items(pa), "confirm": True, "idempotency_key": key},
+        headers=_hdr(a_user),
+    )
+    rb = client.post(
+        "/api/media/visuals",
+        json={"items": _items(pb), "confirm": True, "idempotency_key": key},
+        headers=_hdr(b_user),
+    )
+    assert ra.status_code == 200 and rb.status_code == 200
+    assert set(ra.json()["job_ids"]).isdisjoint(rb.json()["job_ids"])
+    assert _balance(db_session, b_user.id) == 90

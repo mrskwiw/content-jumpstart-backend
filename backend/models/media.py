@@ -18,6 +18,7 @@ from backend.database import Base
 # Job lifecycle states.
 JOB_STATUSES = (
     "queued",  # ready to submit to its provider
+    "submitting",  # claimed by one submitter; provider call in flight (MEDIA-WIZARD-01)
     "processing",  # submitted; awaiting async completion (poll/webhook)
     "awaiting_dependency",  # a later pipeline stage; unblocks when its parent finishes
     "done",
