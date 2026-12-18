@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -77,9 +77,14 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
   const [selected, setSelected] = useState<Set<string>>(
     () => new Set(posts.length === 1 ? postIds : (preselectedIds ?? postIds)),
   );
-  // One key per post's pending regeneration, kept until it succeeds, so a retry after
-  // a lost response replays the same batch instead of charging again.
-  const [regenKeys, setRegenKeys] = useState<Record<string, string>>({});
+  // Per post: the exact regeneration request (key + prompt) kept until it succeeds,
+  // so a retry after a lost response replays it instead of charging again. A changed
+  // prompt is a new request with a new key (Codex reviews of c90f6f6, d41b44a).
+  const regenPending = useRef<Record<string, { key: string; prompt: string }>>({});
+  // Posts with a regeneration in progress. The ref guards synchronously against a
+  // double click; the state only drives the disabled button.
+  const regenBusyRef = useRef<Set<string>>(new Set());
+  const [regenBusy, setRegenBusy] = useState<Set<string>>(new Set());
   const [prompts, setPrompts] = useState<Record<string, string> | null>(null);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,9 +132,6 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
     onSuccess: (_r, vars) => {
       // A finished confirm gets a fresh key; only a retry of the same one reuses it.
       if (vars.key === confirmKey) setConfirmKey(newKey());
-      setRegenKeys((keys) =>
-        Object.fromEntries(Object.entries(keys).filter(([, k]) => k !== vars.key)),
-      );
       qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
       qc.invalidateQueries({ queryKey: ['credits', 'balance'] });
     },
@@ -149,20 +151,31 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
   });
 
   const regenerate = async (postId: string) => {
-    let prompt = prompts?.[postId];
-    if (!prompt) {
-      try {
-        const [fresh] = await mediaApi.visualPrompts([postId]);
-        prompt = fresh?.prompt;
-      } catch (e) {
-        setError(errorText(e));
-        return;
+    if (regenBusyRef.current.has(postId)) return;
+    regenBusyRef.current.add(postId);
+    setRegenBusy(new Set(regenBusyRef.current));
+    try {
+      const edited = prompts?.[postId]?.trim();
+      let pending: { key: string; prompt: string } | undefined = regenPending.current[postId];
+      if (pending && edited && edited !== pending.prompt) pending = undefined;
+      if (!pending) {
+        let prompt = edited;
+        if (!prompt) {
+          const [fresh] = await mediaApi.visualPrompts([postId]);
+          prompt = fresh?.prompt?.trim();
+        }
+        if (!prompt) return;
+        pending = { key: newKey(), prompt };
+        regenPending.current[postId] = pending;
       }
+      await createMut.mutateAsync({ items: [{ post_id: postId, prompt: pending.prompt }], key: pending.key });
+      delete regenPending.current[postId];
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      regenBusyRef.current.delete(postId);
+      setRegenBusy(new Set(regenBusyRef.current));
     }
-    if (!prompt) return;
-    const key = regenKeys[postId] ?? newKey();
-    setRegenKeys((keys) => ({ ...keys, [postId]: key }));
-    createMut.mutate({ items: [{ post_id: postId, prompt }], key });
   };
 
   if (pipelines.isLoading) {
@@ -287,7 +300,7 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
                   size="xs"
                   variant="outline"
                   onClick={() => regenerate(s.post_id)}
-                  disabled={createMut.isPending}
+                  disabled={createMut.isPending || regenBusy.has(s.post_id)}
                 >
                   Regenerate
                 </Button>

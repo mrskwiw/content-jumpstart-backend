@@ -202,4 +202,42 @@ describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
     const write = await screen.findByRole('button', { name: /write image prompts/i });
     expect(write).not.toBeDisabled();
   });
+
+  const doneStatus = [
+    {
+      post_id: 'p1',
+      media_asset_id: null,
+      visual_url: null,
+      jobs: [{ id: 'j1', status: 'done', asset_id: 'a1', thumbnail_url: 'https://img/1.png', error: null }],
+    },
+  ];
+
+  it('ignores a second Regenerate click while the first is still preparing (Codex review of d41b44a)', async () => {
+    m.visualStatus.mockResolvedValue(doneStatus);
+    let release: (v: unknown) => void = () => {};
+    m.visualPrompts.mockImplementationOnce(
+      () => new Promise((r) => { release = r; }) as ReturnType<typeof m.visualPrompts>,
+    );
+    renderComposer({ posts: [POSTS[0]] });
+    const regen = await screen.findByRole('button', { name: /regenerate/i });
+    fireEvent.click(regen);
+    fireEvent.click(regen);
+    release([{ post_id: 'p1', prompt: 'fresh prompt', width: 1024, height: 1024 }]);
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(1));
+    expect(m.visualPrompts).toHaveBeenCalledTimes(1);
+  });
+
+  it('a changed prompt after a failed regenerate is a new request with a new key (Codex review of d41b44a)', async () => {
+    m.visualStatus.mockResolvedValue(doneStatus);
+    m.createVisuals.mockRejectedValueOnce(new Error('response lost'));
+    renderComposer({ posts: [POSTS[0]] });
+    const [box] = await writePrompts();
+    fireEvent.click(await screen.findByRole('button', { name: /regenerate/i }));
+    await screen.findByRole('alert');
+    fireEvent.change(box, { target: { value: 'an edited prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: /regenerate/i }));
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(2));
+    expect(m.createVisuals.mock.calls[1][0]).toEqual([{ post_id: 'p1', prompt: 'an edited prompt' }]);
+    expect(m.createVisuals.mock.calls[0][1]).not.toBe(m.createVisuals.mock.calls[1][1]);
+  });
 });

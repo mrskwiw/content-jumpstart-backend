@@ -275,8 +275,15 @@ def _reserved_cents(db: Session, user_id: str, client_id: Optional[str]) -> int:
     return total
 
 
-def _existing_batch(db: Session, user_id: str, batch_id: str) -> Optional[Dict[str, Any]]:
-    """The result of an earlier confirm with the same idempotency key, if any."""
+def _existing_batch(
+    db: Session, user_id: str, batch_id: str, items: Sequence[VisualItem]
+) -> Optional[Dict[str, Any]]:
+    """The result of an earlier confirm with the same idempotency key, if any.
+
+    Raises VisualsError(409) when the key comes back with a different request:
+    replaying the old batch would silently drop the new prompts (Codex review of
+    d41b44a).
+    """
     jobs = (
         db.query(MediaJob)
         .filter(MediaJob.user_id == user_id, MediaJob.pipeline_run_id == batch_id)
@@ -284,6 +291,19 @@ def _existing_batch(db: Session, user_id: str, batch_id: str) -> Optional[Dict[s
     )
     if not jobs:
         return None
+
+    def _prompt_of(job: MediaJob) -> str:
+        try:
+            return str((json.loads(cast(str, job.input_json) or "{}") or {}).get("prompt", ""))
+        except ValueError:
+            return ""
+
+    original = sorted((cast(str, j.post_id), _prompt_of(j)) for j in jobs)
+    requested = sorted((i.post_id, i.prompt) for i in items)
+    if original != requested:
+        raise VisualsError(
+            409, "This retry doesn't match the original request; start a new one instead."
+        )
     return {
         "batch_id": batch_id,
         "images": len(jobs),
@@ -329,7 +349,11 @@ def submit_visuals(
         .values(credit_balance=User.credit_balance)
         .execution_options(synchronize_session=False)
     )
-    replay = _existing_batch(db, user_id, batch_id)
+    try:
+        replay = _existing_batch(db, user_id, batch_id, items)
+    except VisualsError:
+        db.rollback()
+        raise
     if replay is not None:
         db.rollback()
         return replay

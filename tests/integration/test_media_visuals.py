@@ -779,3 +779,25 @@ def test_generate_endpoint_cannot_make_uncharged_images(client, db_session, dry)
     assert r.status_code == 400
     assert "Add visual" in r.json()["detail"]
     assert db_session.query(MediaJob).filter_by(user_id=u.id).count() == 0
+
+
+def test_reused_key_with_a_different_request_is_409(client, db_session, dry):
+    # Codex review of d41b44a: a replay must be the same request, or the new
+    # prompt would be silently ignored while the UI reports success.
+    u = _user(db_session, "v-w2", credits=100)
+    posts = _posts(db_session, u.id, "w2", n=1)
+    key = "replay-key-0002"
+    first = client.post(
+        "/api/media/visuals",
+        json={"items": _items(posts), "confirm": True, "idempotency_key": key},
+        headers=_hdr(u),
+    )
+    assert first.status_code == 200, first.text
+    changed = [{"post_id": posts[0].id, "prompt": "a completely different prompt"}]
+    second = client.post(
+        "/api/media/visuals",
+        json={"items": changed, "confirm": True, "idempotency_key": key},
+        headers=_hdr(u),
+    )
+    assert second.status_code == 409, second.text
+    assert _balance(db_session, u.id) == 90
