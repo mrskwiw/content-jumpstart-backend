@@ -9,6 +9,7 @@ import { GenerationPanel } from '@/components/wizard/GenerationPanel';
 import { QualityGatePanel } from '@/components/wizard/QualityGatePanel';
 import { ExportPanel } from '@/components/wizard/ExportPanel';
 import { VisualsPanel } from '@/components/wizard/VisualsPanel';
+import type { ImagePostsChoice } from '@/components/wizard/ImagePostsSelector';
 import { postsApi } from '@/api/posts';
 import { runsApi } from '@/api/runs';
 import { projectsApi } from '@/api/projects';
@@ -51,6 +52,14 @@ interface PersistedWizardState {
   totalPrice: number;
   customTopics: string[];
   targetPlatform: string;
+  imagePosts: ImagePostsChoice;
+}
+
+/** A restored image-posts choice, or none (a corrupt or pre-MEDIA-WIZARD-02 save). */
+function readImagePosts(raw: unknown): ImagePostsChoice {
+  const v = raw as Partial<ImagePostsChoice> | null | undefined;
+  const count = typeof v?.count === 'number' && Number.isFinite(v.count) ? Math.max(0, Math.floor(v.count)) : 0;
+  return { count, captions: v?.captions !== false };
 }
 
 function readPersistedWizardState(): PersistedWizardState | null {
@@ -73,6 +82,7 @@ function readPersistedWizardState(): PersistedWizardState | null {
       totalPrice: parsed.totalPrice ?? 0,
       customTopics: parsed.customTopics ?? [],
       targetPlatform: parsed.targetPlatform ?? 'generic',
+      imagePosts: readImagePosts(parsed.imagePosts),
     };
   } catch {
     return null; // corrupt/unavailable storage — fall back to a fresh wizard
@@ -106,6 +116,8 @@ export default function Wizard() {
   const [totalPrice, setTotalPrice] = useState<number>(persisted?.totalPrice ?? 0);
   const [customTopics, setCustomTopics] = useState<string[]>(persisted?.customTopics ?? []);  // NEW: topic override for generation
   const [targetPlatform, setTargetPlatform] = useState<string>(persisted?.targetPlatform ?? 'generic');  // NEW: target platform for generation
+  // MEDIA-WIZARD-02: image posts chosen on the templates page.
+  const [imagePosts, setImagePosts] = useState<ImagePostsChoice>(persisted?.imagePosts ?? { count: 0, captions: true });
 
   // Persist the resumable slice on every change. Gated on projectId so we never
   // write (or overwrite a real in-progress session with) an empty fresh-wizard state.
@@ -122,6 +134,7 @@ export default function Wizard() {
       totalPrice,
       customTopics,
       targetPlatform,
+      imagePosts,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
@@ -139,6 +152,7 @@ export default function Wizard() {
     totalPrice,
     customTopics,
     targetPlatform,
+    imagePosts,
   ]);
 
 
@@ -644,12 +658,14 @@ export default function Wizard() {
                 initialIncludeResearch={includeResearch}
                 initialTopics={customTopics}
                 initialTargetPlatform={targetPlatform}
+                initialImagePosts={imagePosts}
                 projectId={projectId || undefined}
                 clientId={clientId || undefined}
                 clientData={selectedClient ?? undefined}
                 onNavigateToResearch={() => setActiveStep('research')}
                 onEditClient={() => setActiveStep('profile')}
-                onContinue={(quantities, research, price, topics, platform) => {
+                onContinue={(quantities, research, price, topics, platform, images) => {
+                  setImagePosts(images);
                   setTemplateQuantities(quantities);
                   setIncludeResearch(research);
                   setTotalPrice(price);
@@ -676,6 +692,7 @@ export default function Wizard() {
                 templateQuantities={templateQuantities}
                 customTopics={customTopics}
                 targetPlatform={targetPlatform}
+                imagePosts={imagePosts}
                 onStarted={handleGenerationStarted}
               />
               <Card>
@@ -768,6 +785,11 @@ export default function Wizard() {
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             <strong>Total Posts:</strong> {Object.values(templateQuantities).reduce((sum, qty) => sum + qty, 0) || 0}
           </p>
+          {imagePosts.count > 0 && (
+            <p className="text-xs text-neutral-600 dark:text-neutral-400">
+              <strong>Image Posts:</strong> {imagePosts.count}{imagePosts.captions ? ' (AI captions)' : ' (no captions)'}
+            </p>
+          )}
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             <strong>Research:</strong> {includeResearch ? 'Yes (billed separately per tool)' : 'No'}
           </p>

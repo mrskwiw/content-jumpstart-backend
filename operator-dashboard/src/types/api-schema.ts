@@ -3009,6 +3009,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/media/image-posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Image Posts
+         * @description Estimate (confirm=false) or write and save (confirm=true) image posts.
+         *
+         *     Captions, when asked for, are charged at the microblog rate; the images are
+         *     made (and charged) later in the Visuals step. 402 when credits fall short;
+         *     nothing is created then.
+         */
+        post: operations["create_image_posts_api_media_image_posts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/media/jobs": {
         parameters: {
             query?: never;
@@ -6709,6 +6733,30 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * ImagePostsRequest
+         * @description MEDIA-WIZARD-02: N image posts for a project, captions optional.
+         */
+        ImagePostsRequest: {
+            /** Project Id */
+            project_id: string;
+            /** Count */
+            count: number;
+            /**
+             * Captions
+             * @default false
+             */
+            captions: boolean;
+            /** Topics */
+            topics?: string[];
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+        };
+        /**
          * InsightsListResponse
          * @description Response for insights list.
          */
@@ -7316,6 +7364,10 @@ export interface components {
             mediaAssetId?: string | null;
             /** Visualurl */
             visualUrl?: string | null;
+            /** Postformat */
+            postFormat?: string | null;
+            /** Imageprompt */
+            imagePrompt?: string | null;
         };
         /**
          * PostSummary
@@ -13195,6 +13247,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["VisualsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_image_posts_api_media_image_posts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImagePostsRequest"];
             };
         };
         responses: {

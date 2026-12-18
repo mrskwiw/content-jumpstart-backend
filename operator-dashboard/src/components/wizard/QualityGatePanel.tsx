@@ -7,6 +7,8 @@ import { AlertTriangle, RotateCw, ShieldCheck, Edit, CheckCircle2 } from 'lucide
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button, Textarea } from '@/components/ui';
 import { Badge } from '@/components/ui/Badge';
+import { ImagePostBadge } from '@/components/media/ImagePostBadge';
+import { displayContent } from '@/utils/postFormat';
 
 /** The server's explanation for a failed request, else the client's message. */
 function regenerationErrorMessage(error: unknown): string {
@@ -135,7 +137,7 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
                           </div>
                         )}
                       </div>
-                      <p className="line-clamp-4 text-xs text-amber-800 dark:text-amber-200">{post.content}</p>
+                      <p className="line-clamp-4 text-xs text-amber-800 dark:text-amber-200">{displayContent(post)}</p>
                       <div className="mt-1 flex gap-3 text-xs text-amber-700 dark:text-amber-300">
                         {post.wordCount && <span>{post.wordCount} words</span>}
                         {post.targetPlatform && <span className="capitalize">{post.targetPlatform}</span>}
@@ -184,8 +186,9 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
                       <div className="mb-1 flex items-center gap-2">
                         <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                         <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">Post {post.id}</span>
+                        <ImagePostBadge postFormat={post.postFormat} />
                       </div>
-                      <p className="line-clamp-4 text-xs text-neutral-700 dark:text-neutral-300">{post.content}</p>
+                      <p className="line-clamp-4 text-xs text-neutral-700 dark:text-neutral-300">{displayContent(post)}</p>
                       <div className="mt-1 flex gap-3 text-xs text-neutral-500 dark:text-neutral-400">
                         {post.wordCount && <span>{post.wordCount} words</span>}
                         {post.targetPlatform && <span className="capitalize">{post.targetPlatform}</span>}

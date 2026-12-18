@@ -76,6 +76,8 @@ def test_csv_has_header_and_one_row_per_post():
             "word_count",
             "character_count",
             "ai_generated_unedited",  # COMPLIANCE-01 D6
+            "format",  # MEDIA-WIZARD-02
+            "image_asset_id",  # MEDIA-WIZARD-02
         }
         assert rows[0]["platform"] == "linkedin"  # raw slug, not display name
     finally:

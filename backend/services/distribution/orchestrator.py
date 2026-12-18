@@ -15,7 +15,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -276,6 +276,7 @@ def schedule_post(
         # the post later moves its draft snapshot. For linked posts this replaces the
         # request's checkbox (which only applies to free text).
         ai_generated = disclosure.is_unedited_draft(content, linked.ai_draft_content)
+        _check_image_post(linked, platform, media_url)
     sp = ScheduledPost(
         id=_uuid(),
         user_id=user_id,
@@ -305,6 +306,25 @@ def schedule_post(
 
 
 _MEDIA_REF_PREFIX = "media-asset://"
+
+# Platforms whose publisher can't attach an image yet (MEDIA-WIZARD-02).
+TEXT_ONLY_PLATFORMS = frozenset({"bluesky"})
+
+
+def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> None:
+    """MEDIA-WIZARD-02: an image post publishes with its image, or not at all.
+
+    Raises ValueError (a 400 at the router) when the image is missing or the
+    platform can only post text.
+    """
+    if getattr(post, "post_format", None) != "image":
+        return
+    if not media_url:
+        raise ValueError("Choose an image for this image post before scheduling it")
+    if platform in TEXT_ONLY_PLATFORMS:
+        raise ValueError(
+            f"{platform.capitalize()} is text-only here, so it can't publish an image post"
+        )
 
 
 def _default_media_from_post(db: Session, user_id: str, post_id: str) -> Optional[str]:

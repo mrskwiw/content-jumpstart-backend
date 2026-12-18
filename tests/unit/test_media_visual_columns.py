@@ -53,3 +53,14 @@ def test_missing_tables_are_skipped():
     eng = create_engine("sqlite://")
     with eng.connect() as conn:
         ensure_media_visual_columns(conn, inspect(eng))
+
+
+def test_image_post_columns_reach_models_and_old_databases():
+    """MEDIA-WIZARD-02: post_format and image_prompt."""
+    assert Post.__table__.columns["post_format"].nullable
+    assert Post.__table__.columns["image_prompt"].nullable
+    eng = _old_db()
+    with eng.connect() as conn:
+        ensure_media_visual_columns(conn, inspect(eng))
+    cols = {c["name"] for c in inspect(eng).get_columns("posts")}
+    assert {"post_format", "image_prompt"} <= cols

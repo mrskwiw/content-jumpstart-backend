@@ -17,12 +17,16 @@ export interface ComposerPost {
   id: string;
   content: string;
   targetPlatform?: string | null;
+  /** MEDIA-WIZARD-02: an image post (its caption may be empty). */
+  isImagePost?: boolean;
 }
 
 export interface VisualComposerProps {
   /** Posts that can get an image. All are preselected unless `preselectedIds` says otherwise. */
   posts: ComposerPost[];
   preselectedIds?: string[];
+  /** Posts that must get an image (image posts): always selected, their checkbox locked. */
+  requiredIds?: string[];
   /** Called after an image is chosen as a post's visual. */
   onChosen?: (postId: string, assetId: string) => void;
 }
@@ -57,6 +61,13 @@ function snippet(text: string, max = 70): string {
   return first.length > max ? `${first.slice(0, max - 1)}…` : first;
 }
 
+/** A post's label: its first line, or a name for an image post with no caption yet. */
+function labelOf(post: ComposerPost | undefined, max = 70): string {
+  const text = snippet(post?.content ?? '', max);
+  if (text) return text;
+  return post?.isImagePost ? 'Image post (no caption yet)' : '';
+}
+
 const isPending = (j: VisualJob) =>
   !(TERMINAL_JOB_STATUSES as readonly string[]).includes(j.status);
 
@@ -70,12 +81,14 @@ const isPending = (j: VisualJob) =>
  *
  * @param props - Posts to work on, optional preselection, and a choice callback
  */
-export function VisualComposer({ posts, preselectedIds, onChosen }: VisualComposerProps) {
+export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }: VisualComposerProps) {
   const qc = useQueryClient();
   const postIds = useMemo(() => posts.map((p) => p.id), [posts]);
-  // A lone post is always selected: there is no checkbox to select it with.
+  const required = useMemo(() => new Set(requiredIds ?? []), [requiredIds]);
+  // A lone post is always selected: there is no checkbox to select it with. Required
+  // posts (image posts) are always selected too.
   const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(posts.length === 1 ? postIds : (preselectedIds ?? postIds)),
+    () => new Set([...(posts.length === 1 ? postIds : (preselectedIds ?? postIds)), ...(requiredIds ?? [])]),
   );
   // Per post: the prompt of a regeneration whose outcome is unknown, so a retry
   // resends exactly it (its key comes from requestKeys, by the exact items).
@@ -231,7 +244,8 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
                     <input
                       type="checkbox"
                       className="mt-0.5"
-                      checked={selected.has(p.id)}
+                      checked={selected.has(p.id) || required.has(p.id)}
+                      disabled={required.has(p.id)}
                       onChange={(e) => {
                         const next = new Set(selected);
                         if (e.target.checked) next.add(p.id);
@@ -239,14 +253,14 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
                         setSelected(next);
                       }}
                     />
-                    <span>{snippet(p.content)}</span>
+                    <span>{labelOf(p)}</span>
                   </label>
                 </li>
               ))}
             </ul>
           )}
           <Button
-            onClick={() => writeMut.mutate(postIds.filter((id) => selected.has(id)))}
+            onClick={() => writeMut.mutate(postIds.filter((id) => selected.has(id) || required.has(id)))}
             loading={writeMut.isPending}
             disabled={selected.size === 0}
           >
@@ -261,10 +275,10 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
           {promptOrder.map((id) => (
             <div key={id} className="space-y-1">
               <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                {snippet(postById.get(id)?.content ?? '')}
+                {labelOf(postById.get(id))}
               </p>
               <Textarea
-                aria-label={`Image prompt for: ${snippet(postById.get(id)?.content ?? '', 40)}`}
+                aria-label={`Image prompt for: ${labelOf(postById.get(id), 40)}`}
                 rows={3}
                 value={prompts[id]}
                 onChange={(e) => setPrompts({ ...prompts, [id]: e.target.value })}
@@ -304,7 +318,7 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
             <div key={s.post_id} className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                  {snippet(postById.get(s.post_id)?.content ?? '')}
+                  {labelOf(postById.get(s.post_id))}
                 </p>
                 <Button
                   size="xs"

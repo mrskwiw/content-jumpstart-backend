@@ -13,7 +13,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Tuple, cast
+from typing import Any, List, Optional, Tuple, cast
 
 from sqlalchemy.orm import Session
 
@@ -44,7 +44,45 @@ _CSV_COLUMNS: tuple = (
     "word_count",
     "character_count",
     "ai_generated_unedited",  # COMPLIANCE-01 D6: still the AI draft? yes/no
+    "format",  # MEDIA-WIZARD-02: text | image
+    "image_asset_id",  # MEDIA-WIZARD-02: the chosen image (empty when none)
 )
+
+
+# ── MEDIA-WIZARD-02: image posts ──────────────────────────────────────────────
+
+
+def _is_image_post(post: Any) -> bool:
+    return getattr(post, "post_format", None) == "image"
+
+
+def _chosen_asset_id(post: Any) -> str:
+    aid = getattr(post, "media_asset_id", None)
+    return aid if isinstance(aid, str) else ""
+
+
+def _image_status_line(post: Any) -> str:
+    return "Image: chosen" if _chosen_asset_id(post) else "Image: not chosen yet"
+
+
+def _image_bytes(db: Optional[Session], post: Any) -> Optional[bytes]:
+    """The chosen image of a post, for embedding; None when it can't be read."""
+    asset_id = _chosen_asset_id(post)
+    if db is None or not asset_id:
+        return None
+    from backend.models.media import MediaAsset
+    from backend.services.media.storage import StorageError, get_storage
+
+    asset = db.get(MediaAsset, asset_id)
+    key = getattr(asset, "url", None) if asset is not None else None
+    if not key:
+        return None
+    try:
+        return get_storage().get_bytes(key)
+    except StorageError as e:
+        logger.warning("export: image %s unreadable: %s", asset_id, e)
+        return None
+
 
 # Human-readable display names for platform enum values stored in the database
 _PLATFORM_DISPLAY_NAMES: dict = {
@@ -505,6 +543,8 @@ async def _generate_csv(posts: List[Post], output_path: Path) -> Tuple[Path, int
                 )
                 else "no"
             ),
+            "format": "image" if _is_image_post(p) else "text",
+            "image_asset_id": _chosen_asset_id(p),
         }
         for p in posts
     ]
@@ -555,12 +595,15 @@ async def _generate_txt(
             lines.append(f"Template: {post.template_name}")
         if post.target_platform:
             lines.append(f"Platform: {_platform_display_name(post.target_platform)}")
+        if _is_image_post(post):
+            lines.append("Format: Image post")
+            lines.append(_image_status_line(post))
         lines.append(f"Word Count: {post.word_count or 'N/A'}")
         lines.append(f"Has CTA: {'Yes' if post.has_cta else 'No'}")
         if post.readability_score:
             lines.append(f"Readability: {post.readability_score:.1f}")
         lines.append("")
-        lines.append(post.content)
+        lines.append(post.content or ("(No caption)" if _is_image_post(post) else ""))
         lines.append("")
         if (
             post.twitter_share_copy
@@ -678,6 +721,8 @@ async def _generate_markdown(
         lines.append("|----------|-------|")
         if post.target_platform:
             lines.append(f"| **Platform** | {_platform_display_name(post.target_platform)} |")
+        if _is_image_post(post):
+            lines.append("| **Format** | Image post |")
         lines.append(f'| **Word Count** | {post.word_count or "N/A"} |')
         lines.append(f'| **Has CTA** | {"✅ Yes" if post.has_cta else "❌ No"} |')
         if post.readability_score:
@@ -688,8 +733,12 @@ async def _generate_markdown(
         lines.append("#### Content")
         lines.append("")
         # Add content as blockquote (simpler approach - just prepend > to content)
-        for line in post.content.split("\n"):
+        md_content = post.content or ("(No caption)" if _is_image_post(post) else "")
+        for line in md_content.split("\n"):
             lines.append(f"> {line}")
+        if _is_image_post(post):
+            lines.append("")
+            lines.append(_image_status_line(post))
         lines.append("")
 
         # Twitter/X share copy for blog posts
@@ -929,6 +978,21 @@ async def _generate_docx(
     for i, post in enumerate(posts, 1):
         # Post header
         doc.add_heading(f"Post {i}: {post.template_name or 'Custom'}", level=2)
+
+        # MEDIA-WIZARD-02: an image post leads with its image (or says why it can't).
+        if _is_image_post(post):
+            doc.add_paragraph("Format: Image post")
+            picture = _image_bytes(db, post)
+            if picture:
+                from io import BytesIO
+
+                from docx.shared import Inches
+
+                doc.add_picture(BytesIO(picture), width=Inches(4))
+            else:
+                doc.add_paragraph(_image_status_line(post))
+            if not (post.content or "").strip():
+                doc.add_paragraph("(No caption)")
 
         # Post content — render each line with inline markdown support
         content_lines = (post.content or "").splitlines()

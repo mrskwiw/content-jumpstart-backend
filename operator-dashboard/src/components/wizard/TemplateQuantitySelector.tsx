@@ -7,7 +7,12 @@ import { generatorApi, type TemplateDependencies } from '@/api/generator';
 import { researchApi, type ResearchResultListResponse } from '@/api/research';
 import type { Client } from '@/types/domain';
 import { getDisabledTemplateIds } from '@/config/featureRegistry';
-import { creditsPerPost as getCreditsPerPost, CREDITS_PER_POST_BLOG } from '@/config/pricing';
+import {
+  creditsPerPost as getCreditsPerPost,
+  CREDITS_PER_POST_BLOG,
+  CREDITS_PER_IMAGE_CAPTION,
+} from '@/config/pricing';
+import { ImagePostsSelector, type ImagePostsChoice } from './ImagePostsSelector';
 
 interface Template {
   id: number;
@@ -185,6 +190,8 @@ interface Props {
   initialIncludeResearch?: boolean;
   initialTopics?: string[];
   initialTargetPlatform?: string;
+  /** MEDIA-WIZARD-02: image posts chosen earlier (restored wizard state). */
+  initialImagePosts?: ImagePostsChoice;
   projectId?: string;
   clientId?: string;
   clientData?: Client;
@@ -194,7 +201,8 @@ interface Props {
     includeResearch: boolean,
     totalPrice: number,
     customTopics: string[],
-    targetPlatform: string
+    targetPlatform: string,
+    imagePosts: ImagePostsChoice
   ) => void;
   onEditClient?: () => void;
 }
@@ -206,6 +214,7 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
   initialIncludeResearch = false,
   initialTopics = [],
   initialTargetPlatform = 'generic',
+  initialImagePosts,
   projectId,
   clientId,
   clientData,
@@ -220,6 +229,9 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
   const [customTopics, setCustomTopics] = useState<string[]>(initialTopics);
   const [rawTopicInput, setRawTopicInput] = useState<string>(initialTopics.join(', '));
   const [targetPlatform, setTargetPlatform] = useState<string>(initialTargetPlatform);
+  const [imagePosts, setImagePosts] = useState<ImagePostsChoice>(
+    initialImagePosts ?? { count: 0, captions: true },
+  );
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   const [dependencies, setDependencies] = useState<Map<number, TemplateDependencies>>(new Map());
   const [completedTools, setCompletedTools] = useState<Set<string>>(new Set());
@@ -383,6 +395,11 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
       totalCredits: total * perPost,
     };
   }, [quantities, includeResearch, targetPlatform]);
+
+  // What generation charges: the text posts plus any AI captions for image posts.
+  // The images themselves are charged later, in the Visuals step.
+  const continueCredits =
+    totalCredits + (imagePosts.captions ? imagePosts.count * CREDITS_PER_IMAGE_CAPTION : 0);
 
   const updateQuantity = (templateId: number, delta: number) => {
     const slug = STORY_TEMPLATE_SLUGS[templateId];
@@ -958,10 +975,16 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
         })()}
       </div>{/* end relative wrapper */}
 
+      {/* MEDIA-WIZARD-02: image posts, a post type of their own */}
+      <div className="mt-6">
+        <ImagePostsSelector value={imagePosts} onChange={setImagePosts} />
+      </div>
+
       {/* Footer */}
       <div className="mt-6 flex items-center justify-between border-t border-neutral-200 dark:border-neutral-700 pt-4">
         <div className="text-sm text-neutral-600 dark:text-neutral-400">
-          {totalPosts === 0 && 'Add at least one post to continue'}
+          {totalPosts === 0 && imagePosts.count === 0 && 'Add at least one post to continue'}
+          {totalPosts === 0 && imagePosts.count > 0 && `${imagePosts.count} image ${imagePosts.count === 1 ? 'post' : 'posts'}, no text posts`}
           {totalPosts > 0 && totalPosts < 10 && 'Consider adding more posts for better content variety'}
           {totalPosts >= 10 && totalPosts <= 50 && '✓ Good quantity selection'}
           {totalPosts > 50 && 'Large order - generation may take longer'}
@@ -1006,12 +1029,12 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
         )}
 
         <button
-          onClick={() => onContinue?.(quantities, includeResearch, totalCredits, customTopics, targetPlatform)}
-          disabled={totalPosts === 0 || hasBlockedTemplates || isValidating}
+          onClick={() => onContinue?.(quantities, includeResearch, continueCredits, customTopics, targetPlatform, imagePosts)}
+          disabled={(totalPosts === 0 && imagePosts.count === 0) || hasBlockedTemplates || isValidating}
           className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 dark:hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Continue to Generation
-          <span className="text-xs opacity-75">({totalCredits.toLocaleString()} credits)</span>
+          <span className="text-xs opacity-75">({continueCredits.toLocaleString()} credits)</span>
         </button>
       </div>
       </div>

@@ -6912,6 +6912,52 @@
         }
       }
     },
+    "/api/media/image-posts": {
+      "post": {
+        "tags": [
+          "Media Generation",
+          "Media Generation"
+        ],
+        "summary": "Create Image Posts",
+        "description": "Estimate (confirm=false) or write and save (confirm=true) image posts.\n\nCaptions, when asked for, are charged at the microblog rate; the images are\nmade (and charged) later in the Visuals step. 402 when credits fall short;\nnothing is created then.",
+        "operationId": "create_image_posts_api_media_image_posts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImagePostsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
     "/api/media/jobs": {
       "get": {
         "tags": [
@@ -15210,6 +15256,60 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "ImagePostsRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Project Id"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Count"
+          },
+          "captions": {
+            "type": "boolean",
+            "title": "Captions",
+            "default": false
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Topics"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "count"
+        ],
+        "title": "ImagePostsRequest",
+        "description": "MEDIA-WIZARD-02: N image posts for a project, captions optional."
+      },
       "InsightsListResponse": {
         "properties": {
           "success": {
@@ -16885,6 +16985,28 @@
               }
             ],
             "title": "Visualurl"
+          },
+          "postFormat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postformat"
+          },
+          "imagePrompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageprompt"
           }
         },
         "type": "object",

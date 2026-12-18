@@ -32,6 +32,8 @@ interface PostListWire {
   cost_usd?: number | null;
   twitter_share_copy?: string | null;
   media_asset_id?: string | null;
+  post_format?: string | null;
+  image_prompt?: string | null;
   approval_status?: string | null;
 }
 
@@ -70,6 +72,8 @@ export function fromPostListWire(wire: PostListWire): PostListItem {
     costUsd: wire.cost_usd,
     twitterShareCopy: wire.twitter_share_copy,
     mediaAssetId: wire.media_asset_id,
+    postFormat: wire.post_format,
+    imagePrompt: wire.image_prompt,
     approval_status: wire.approval_status,
   };
 }

@@ -174,6 +174,8 @@ RUN_REFUND_UNIQUE_INDEX_DDL = (
 # Kept as data + one helper so it is testable without a full init_db run.
 MEDIA_VISUAL_COLUMNS = (
     ("posts", "media_asset_id", "VARCHAR"),
+    ("posts", "post_format", "VARCHAR"),  # MEDIA-WIZARD-02
+    ("posts", "image_prompt", "TEXT"),  # MEDIA-WIZARD-02
     ("media_jobs", "post_id", "VARCHAR"),
     ("media_jobs", "credits_charged", "INTEGER NOT NULL DEFAULT 0"),
 )

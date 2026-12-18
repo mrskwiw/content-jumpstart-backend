@@ -2176,6 +2176,15 @@ async def regenerate(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="None of the selected posts belong to this project",
         )
+    # MEDIA-WIZARD-02: the text pipeline would turn an image post into a text post.
+    if any(getattr(p, "post_format", None) == "image" for p in selected_posts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Image posts can't be regenerated as text. Edit the caption in Content "
+                "Review, or make a new image in the Visuals step."
+            ),
+        )
     valid_post_ids = [str(p.id) for p in selected_posts]
 
     # Create the run, claiming its posts, before any charge (Codex review of a4df8f8)

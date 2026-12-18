@@ -299,3 +299,24 @@ describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
     expect(keys[2]).toBe(keys[0]);
   });
 });
+
+describe('VisualComposer required posts (MEDIA-WIZARD-02)', () => {
+  it('keeps a required post selected: its checkbox is checked and locked', async () => {
+    renderComposer({ preselectedIds: [], requiredIds: ['p2'] });
+    const locked = await screen.findByRole('checkbox', { name: /teamwork in a storm/i });
+    expect(locked).toBeChecked();
+    expect(locked).toBeDisabled();
+    await writePrompts();
+    expect(m.visualPrompts).toHaveBeenCalledWith(['p2']);
+  });
+
+  it('names a caption-less image post instead of showing a blank label', async () => {
+    renderComposer({
+      posts: [
+        { id: 'i1', content: '', targetPlatform: 'instagram', isImagePost: true },
+        POSTS[0],
+      ],
+    });
+    expect(await screen.findByRole('checkbox', { name: /image post \(no caption yet\)/i })).toBeInTheDocument();
+  });
+});

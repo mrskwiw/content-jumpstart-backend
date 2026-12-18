@@ -167,6 +167,9 @@ export const PostDraftSchema = z.object({
   // MEDIA-WIZARD-01: chosen visual; visualUrl is signed and short-lived (single-post reads only).
   mediaAssetId: z.string().nullish(),
   visualUrl: z.string().nullish(),
+  // MEDIA-WIZARD-02: 'image' for an image post (the image is the content); otherwise text.
+  postFormat: z.string().nullish(),
+  imagePrompt: z.string().nullish(),
 });
 export type PostDraft = z.infer<typeof PostDraftSchema>;
 

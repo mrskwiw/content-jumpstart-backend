@@ -31,8 +31,15 @@ export function VisualsPanel({ posts, onSkip, onContinue }: VisualsPanelProps) {
     id: p.id,
     content: p.content,
     targetPlatform: p.targetPlatform ?? null,
+    isImagePost: p.postFormat === 'image',
   }));
-  const preselectedIds = usable.filter((p) => p.status === 'approved').map((p) => p.id);
+  // MEDIA-WIZARD-02: image posts need their image; text posts stay optional.
+  const imagePosts = usable.filter((p) => p.postFormat === 'image');
+  const requiredIds = imagePosts.map((p) => p.id);
+  const missing = imagePosts.filter((p) => !p.mediaAssetId).length;
+  const preselectedIds = Array.from(
+    new Set([...usable.filter((p) => p.status === 'approved').map((p) => p.id), ...requiredIds]),
+  );
 
   return (
     <div className="space-y-4">
@@ -40,21 +47,33 @@ export function VisualsPanel({ posts, onSkip, onContinue }: VisualsPanelProps) {
         <CardContent className="space-y-4 p-6">
           <div>
             <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              Visuals <span className="text-sm font-normal text-neutral-500">(optional)</span>
+              Visuals{' '}
+              <span className="text-sm font-normal text-neutral-500">
+                {imagePosts.length > 0 ? '(required for image posts)' : '(optional)'}
+              </span>
             </h2>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">
               Make an image for each post from its text and the client's brand. Images render in
               the background, so you can continue to Export at any time.
             </p>
           </div>
-          <VisualComposer posts={composerPosts} preselectedIds={preselectedIds} />
+          <VisualComposer posts={composerPosts} preselectedIds={preselectedIds} requiredIds={requiredIds} />
         </CardContent>
       </Card>
-      <div className="flex justify-end gap-2">
-        <Button variant="secondary" onClick={onSkip}>
-          Skip visuals
+      <div className="flex items-center justify-end gap-2">
+        {missing > 0 && (
+          <p className="mr-auto text-sm text-amber-700 dark:text-amber-300">
+            {missing} image {missing === 1 ? 'post still needs' : 'posts still need'} an image.
+          </p>
+        )}
+        {imagePosts.length === 0 && (
+          <Button variant="secondary" onClick={onSkip}>
+            Skip visuals
+          </Button>
+        )}
+        <Button onClick={onContinue} disabled={missing > 0}>
+          Continue to Export
         </Button>
-        <Button onClick={onContinue}>Continue to Export</Button>
       </div>
     </div>
   );

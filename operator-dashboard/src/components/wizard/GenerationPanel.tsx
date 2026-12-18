@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { generatorApi } from '@/api/generator';
 import { runsApi } from '@/api/runs';
@@ -7,7 +7,9 @@ import type { GenerateAllInput, Run } from '@/types/domain';
 import { Play, Loader2, Coins, AlertTriangle } from 'lucide-react';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { TokenUsageDisplay } from '@/components/costs';
-import { creditsPerPost } from '@/config/pricing';
+import { creditsPerPost, CREDITS_PER_IMAGE_CAPTION } from '@/config/pricing';
+import { mediaApi } from '@/api/media';
+import type { ImagePostsChoice } from './ImagePostsSelector';
 
 interface Props {
   projectId: string;
@@ -15,10 +17,36 @@ interface Props {
   templateQuantities?: Record<number, number>;
   customTopics?: string[];  // NEW: topic override for content generation
   targetPlatform?: string;  // NEW: target platform for platform-specific generation
+  /** MEDIA-WIZARD-02: image posts to make once the text run (if any) has succeeded. */
+  imagePosts?: ImagePostsChoice;
   onStarted?: (run: Run) => void;
 }
 
-export function GenerationPanel({ projectId, clientId, templateQuantities, customTopics, targetPlatform, onStarted }: Props) {
+type ApiError = { response?: { status?: number; data?: { detail?: string } }; message?: string };
+
+/**
+ * A readable message for a failed image-posts request.
+ *
+ * @param e - The thrown error
+ * @returns A sentence to show the user
+ */
+function imagePostsError(e: unknown): string {
+  const err = e as ApiError;
+  const detail = err?.response?.data?.detail;
+  if (err?.response?.status === 402) {
+    return `Not enough credits for the captions${detail ? `: ${detail}` : '.'}`;
+  }
+  return detail ?? err?.message ?? 'Could not create the image posts.';
+}
+
+/** A fresh idempotency key for one image-posts request (reused on its retries). */
+function newKey(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c?.randomUUID) return c.randomUUID();
+  return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function GenerationPanel({ projectId, clientId, templateQuantities, customTopics, targetPlatform, imagePosts, onStarted }: Props) {
   const [runId, setRunId] = useState<string | null>(null);
   const [pollingEnabled, setPollingEnabled] = useState(false);
   // timedOut feeds into isTerminal so the safety timeout also releases the button
@@ -50,8 +78,47 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   // (platform-aware) charge via the shared creditsPerPost() helper.
   const totalPosts = templateQuantities ? Object.values(templateQuantities).reduce((sum, qty) => sum + qty, 0) : 0;
   const perPostCredits = creditsPerPost(targetPlatform);
-  const creditCost = totalPosts * perPostCredits;
+  const imageCount = imagePosts?.count ?? 0;
+  const captionCredits = imagePosts?.captions ? imageCount * CREDITS_PER_IMAGE_CAPTION : 0;
+  const creditCost = totalPosts * perPostCredits + captionCredits;
   const hasInsufficientCredits = creditBalance ? creditBalance.balance < creditCost : false;
+
+  // MEDIA-WIZARD-02: image posts. One key per distinct request for this panel's
+  // life, so a retry after an unknown outcome replays instead of charging twice.
+  const imageKeys = useRef<Map<string, string>>(new Map());
+  const imagesStartedRef = useRef(false);
+  const [imagePhase, setImagePhase] = useState<'idle' | 'creating' | 'error' | 'done'>('idle');
+  const [imageError, setImageError] = useState<string | null>(null);
+  // The text run to hand the parent once the image posts exist (null: images only).
+  const pendingRunRef = useRef<Run | null>(null);
+
+  const createImages = useCallback(async () => {
+    if (!imagePosts || imagePosts.count <= 0) return;
+    const input = {
+      projectId,
+      count: imagePosts.count,
+      captions: imagePosts.captions,
+      topics: customTopics ?? [],
+    };
+    const signature = JSON.stringify(input);
+    let key = imageKeys.current.get(signature);
+    if (!key) {
+      key = newKey();
+      imageKeys.current.set(signature, key);
+    }
+    setImagePhase('creating');
+    setImageError(null);
+    try {
+      const result = await mediaApi.createImagePosts(input, key);
+      const run = pendingRunRef.current ?? (await runsApi.get(result.run.id));
+      setImagePhase('done');
+      onStartedCalledRef.current = true;
+      if (run) onStartedRef.current?.(run);
+    } catch (e) {
+      setImagePhase('error');
+      setImageError(imagePostsError(e));
+    }
+  }, [imagePosts, projectId, customTopics]);
 
   const generate = useMutation({
     mutationFn: (input: GenerateAllInput) => generatorApi.generateAll(input),
@@ -98,20 +165,33 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPollingEnabled(false);
     if (hasRealTerminalStatus && runStatus) {
+      if (runStatus.status !== 'failed' && imageCount > 0) {
+        // The text posts are saved; make the image posts before the parent moves on.
+        if (!imagesStartedRef.current) {
+          imagesStartedRef.current = true;
+          pendingRunRef.current = runStatus;
+          void createImages();
+        }
+        return;
+      }
       onStartedCalledRef.current = true;
       onStartedRef.current?.(runStatus);
     }
     // If timeout fired on a still-running job, polling stops and button clears
     // but the parent is not notified — the run is still in progress server-side.
-  }, [isTerminal, hasRealTerminalStatus, runStatus]);
+  }, [isTerminal, hasRealTerminalStatus, runStatus, imageCount, createImages]);
 
   // isGenerating: true during mutation AND during the gap before pollingEnabled is set.
   // Using generate.isSuccess bridges the 1-frame race between isPending→false and
   // pollingEnabled→true so the button never flashes back to "Generate All" mid-run.
-  const isGenerating = generate.isPending || (generate.isSuccess && !isTerminal);
+  const isGenerating =
+    generate.isPending || (generate.isSuccess && !isTerminal) || imagePhase === 'creating';
   // Keep button disabled after any terminal state to prevent accidental re-generation
-  const isSucceeded = runStatus?.status === 'succeeded' || runStatus?.status === 'partial';
-  const statusMessage = runStatus?.status === 'running'
+  const textDone = runStatus?.status === 'succeeded' || runStatus?.status === 'partial';
+  const isSucceeded = imagePhase === 'done' || (imageCount === 0 && textDone);
+  const statusMessage = imagePhase === 'creating'
+    ? 'Writing image posts...'
+    : runStatus?.status === 'running'
     ? 'Generating posts...'
     : runStatus?.status === 'pending'
     ? 'Queued...'
@@ -131,16 +211,18 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             {statusMessage || 'Run full batch generation for this project.'}
           </p>
-          {totalPosts > 0 && (
+          {(totalPosts > 0 || imageCount > 0) && (
             <div className="mt-2 flex items-center gap-3">
               <div className="flex items-center gap-1.5 text-xs">
                 <Coins className="h-3.5 w-3.5 text-yellow-600 dark:text-yellow-400" />
                 <span className="font-medium text-neutral-900 dark:text-neutral-100">
                   {creditCost.toLocaleString()} credits
                 </span>
-                <span className="text-neutral-500 dark:text-neutral-400">
-                  ({totalPosts} {totalPosts === 1 ? 'post' : 'posts'} × {perPostCredits} credits)
-                </span>
+                {totalPosts > 0 && (
+                  <span className="text-neutral-500 dark:text-neutral-400">
+                    ({totalPosts} {totalPosts === 1 ? 'post' : 'posts'} × {perPostCredits} credits)
+                  </span>
+                )}
               </div>
               {creditBalance && (
                 <span className={`text-xs ${hasInsufficientCredits ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-400'}`}>
@@ -148,6 +230,13 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
                 </span>
               )}
             </div>
+          )}
+          {imageCount > 0 && (
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              {imageCount} image {imageCount === 1 ? 'post' : 'posts'}
+              {imagePosts?.captions ? ` · captions ${imageCount} × ${CREDITS_PER_IMAGE_CAPTION} credits` : ' · no AI captions'}
+              . Images are charged in the Visuals step.
+            </p>
           )}
           {hasInsufficientCredits && (
             <div className="mt-2 flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
@@ -157,8 +246,14 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
           )}
         </div>
         <button
-          disabled={isGenerating || isSucceeded || hasInsufficientCredits}
-          onClick={() =>
+          disabled={isGenerating || isSucceeded || hasInsufficientCredits || imagePhase === 'error' || (totalPosts === 0 && imageCount === 0)}
+          onClick={() => {
+            if (totalPosts === 0) {
+              // Image posts only: nothing for the text pipeline to do.
+              imagesStartedRef.current = true;
+              void createImages();
+              return;
+            }
             generate.mutate({
               projectId,
               clientId,
@@ -166,8 +261,8 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
               templateQuantities,
               customTopics,
               targetPlatform,
-            })
-          }
+            });
+          }}
           className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 dark:hover:bg-blue-800 disabled:opacity-50"
         >
           {isGenerating ? (
@@ -180,6 +275,18 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
           {isGenerating ? statusMessage : isSucceeded ? 'Loading results...' : 'Generate All'}
         </button>
       </div>
+      {imagePhase === 'error' && imageError && (
+        <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
+          <span>{imageError}</span>
+          <button
+            type="button"
+            onClick={() => void createImages()}
+            className="shrink-0 rounded-md border border-rose-300 px-2 py-1 text-xs font-semibold hover:bg-rose-100 dark:border-rose-700 dark:hover:bg-rose-900/40"
+          >
+            Retry image posts
+          </button>
+        </div>
+      )}
       {generate.error && (
         <div className="mt-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
           {(generate.error as Error).message || 'Failed to queue generation'}

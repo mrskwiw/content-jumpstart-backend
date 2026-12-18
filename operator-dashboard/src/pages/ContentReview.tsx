@@ -20,6 +20,8 @@ import { projectsApi } from '@/api/projects';
 import { clientsApi } from '@/api/clients';
 import PostReviewPanel from '@/components/review/PostReviewPanel';
 import { PostVisualButton } from '@/components/media/PostVisualButton';
+import { ImagePostBadge } from '@/components/media/ImagePostBadge';
+import { displayContent } from '@/utils/postFormat';
 import { approvalBadge } from '@/pages/contentReviewHelpers';
 import type { PostDraft, Project, Client } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
@@ -40,6 +42,8 @@ interface PostWithContext {
   // Team review/approval state (COLLAB-01): 'pending' | 'approved' | 'rejected', or null when
   // the post was never submitted for review. Comes from the batched posts-list payload.
   approvalStatus?: string | null;
+  // MEDIA-WIZARD-02: 'image' for an image post.
+  postFormat?: string | null;
   createdAt?: string;
   isEditing?: boolean;
   // MEDIA-WIZARD-01: the chosen visual (a media asset id), or null.
@@ -516,7 +520,10 @@ export default function ContentReview() {
                   </div>
                 </div>
               ) : (
-                <p className="line-clamp-6 text-sm text-neutral-900 dark:text-neutral-100">{post.content}</p>
+                <div className="space-y-1">
+                  <ImagePostBadge postFormat={post.postFormat} />
+                  <p className="line-clamp-6 text-sm text-neutral-900 dark:text-neutral-100">{displayContent(post)}</p>
+                </div>
               )}
 
               {/* Metadata */}
@@ -779,7 +786,8 @@ export default function ContentReview() {
                 </div>
               ) : (
                 <div className="prose prose-sm max-w-none dark:prose-invert">
-                  <p className="whitespace-pre-wrap text-neutral-900 dark:text-neutral-100">{post.content}</p>
+                  <ImagePostBadge postFormat={post.postFormat} />
+                  <p className="whitespace-pre-wrap text-neutral-900 dark:text-neutral-100">{displayContent(post)}</p>
                 </div>
               )}
 

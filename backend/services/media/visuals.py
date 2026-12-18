@@ -167,6 +167,8 @@ def _parse_prompts(raw: str) -> Dict[str, str]:
 
 def _fallback_prompt(post: Post) -> str:
     first = (cast(Optional[str], post.content) or "").strip().split("\n", 1)[0][:200]
+    if not first:  # an image post without a caption (MEDIA-WIZARD-02)
+        first = "the brand's everyday work"
     return (
         f"A clean, professional editorial photograph that illustrates: {first}. "
         "Natural light, shallow depth of field, no text or logos."
@@ -177,16 +179,22 @@ def write_prompts(db: Session, user: Any, post_ids: Sequence[str]) -> List[Dict[
     """One editable image prompt per post. Spends tokens, never credits.
 
     One Claude call per client among the posts (normally one). A post the model
-    skipped gets a plain fallback prompt rather than failing the batch.
+    skipped gets a plain fallback prompt rather than failing the batch. An image
+    post's prompt was written with it (MEDIA-WIZARD-02) and is returned as is.
     """
     _require_images_available()
     posts = owned_posts(db, user, post_ids)
-    clients = _client_ids(db, posts)
+    prompts: Dict[str, str] = {
+        cast(str, p.id): cast(str, p.image_prompt)
+        for p in posts
+        if (cast(Optional[str], p.image_prompt) or "").strip()
+    }
+    to_write = [p for p in posts if cast(str, p.id) not in prompts]
+    clients = _client_ids(db, to_write) if to_write else {}
     groups: Dict[Optional[str], List[Post]] = {}
-    for p in posts:
+    for p in to_write:
         groups.setdefault(clients.get(cast(str, p.project_id)), []).append(p)
 
-    prompts: Dict[str, str] = {}
     llm = _prompt_client()
     for client_id, group in groups.items():
         payload = [

@@ -117,6 +117,28 @@ export interface PostVisualStatus {
   jobs: VisualJob[];
 }
 
+/** MEDIA-WIZARD-02: what N image posts cost — captions now, images later in Visuals. */
+export interface ImagePostsEstimate {
+  image_posts: number;
+  caption_credits: number;
+  image_credits: number;
+}
+
+export interface ImagePostsInput {
+  projectId: string;
+  count: number;
+  captions: boolean;
+  topics?: string[];
+}
+
+export interface ImagePostsCreated {
+  run: { id: string; project_id: string; status: string };
+  post_ids: string[];
+  captions_written: number;
+  credits_charged: number;
+  replayed: boolean;
+}
+
 /** Statuses after which a job will not change again. */
 export const TERMINAL_JOB_STATUSES = ['done', 'failed', 'canceled'] as const;
 
@@ -139,6 +161,28 @@ export const mediaApi = {
   async createVisuals(items: VisualItem[], idempotencyKey?: string): Promise<VisualsSubmitted> {
     const { data } = await apiClient.post<VisualsSubmitted>('/api/media/visuals', {
       items,
+      confirm: true,
+      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    });
+    return data;
+  },
+  async estimateImagePosts(input: ImagePostsInput): Promise<ImagePostsEstimate> {
+    const { data } = await apiClient.post<ImagePostsEstimate>('/api/media/image-posts', {
+      project_id: input.projectId,
+      count: input.count,
+      captions: input.captions,
+      topics: input.topics ?? [],
+      confirm: false,
+    });
+    return data;
+  },
+  /** Write and save image posts (captions charged when asked for). Reuse the key on retry. */
+  async createImagePosts(input: ImagePostsInput, idempotencyKey?: string): Promise<ImagePostsCreated> {
+    const { data } = await apiClient.post<ImagePostsCreated>('/api/media/image-posts', {
+      project_id: input.projectId,
+      count: input.count,
+      captions: input.captions,
+      topics: input.topics ?? [],
       confirm: true,
       ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
     });

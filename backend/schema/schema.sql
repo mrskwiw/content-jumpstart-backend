@@ -255,6 +255,8 @@ CREATE TABLE IF NOT EXISTS posts (
     is_placeholder   BOOLEAN DEFAULT false,
     ai_draft_content TEXT,                        -- COMPLIANCE-01 (app schema v10): AI draft snapshot
     media_asset_id   TEXT,                        -- MEDIA-WIZARD-01: chosen visual (media_assets.id)
+    post_format      TEXT,                        -- MEDIA-WIZARD-02: 'image' for image posts (NULL = text)
+    image_prompt     TEXT,                        -- MEDIA-WIZARD-02: prompt written with an image post
     deleted_at       TIMESTAMP WITH TIME ZONE,
     is_deleted       BOOLEAN DEFAULT false NOT NULL
 );

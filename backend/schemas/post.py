@@ -113,6 +113,9 @@ class PostResponse(BaseModel):
     # from GET /api/media/visuals instead of signing every row).
     media_asset_id: Optional[str] = Field(default=None, serialization_alias="mediaAssetId")
     visual_url: Optional[str] = Field(default=None, serialization_alias="visualUrl")
+    # MEDIA-WIZARD-02: "image" for an image post; None means a text post.
+    post_format: Optional[str] = Field(default=None, serialization_alias="postFormat")
+    image_prompt: Optional[str] = Field(default=None, serialization_alias="imagePrompt")
 
     model_config = ConfigDict(
         from_attributes=True,

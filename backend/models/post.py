@@ -64,6 +64,12 @@ class Post(Base, SoftDeleteMixin):
     # other media links). Scheduling uses it when no media_url is given.
     media_asset_id = Column(String, nullable=True)
 
+    # MEDIA-WIZARD-02: "image" for an image post (the image is the content, the
+    # caption optional); NULL/"text" for a text post. image_prompt is the prompt
+    # written with the post, reused by the Visuals step.
+    post_format = Column(String, nullable=True)
+    image_prompt = Column(Text, nullable=True)
+
     # Relationships (using fully qualified paths to avoid conflicts with Pydantic models in src.models)
     project = relationship("backend.models.project.Project", back_populates="posts")
     run = relationship("backend.models.run.Run", back_populates="posts")

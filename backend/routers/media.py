@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models.media import MediaAsset, MediaJob
-from backend.services.media import availability, cost, orchestrator, visuals
+from backend.services.media import availability, cost, image_posts, orchestrator, visuals
 from backend.services.media.storage import StorageError, signed_url_for
 
 router = APIRouter(prefix="/api/media", tags=["Media Generation"])
@@ -249,6 +249,55 @@ def create_visuals(
     except visuals.VisualsError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     return {**result, "confirmed": True}
+
+
+class ImagePostsRequest(BaseModel):
+    """MEDIA-WIZARD-02: N image posts for a project, captions optional."""
+
+    project_id: str = Field(..., min_length=1)
+    count: int = Field(..., ge=1, le=image_posts.MAX_IMAGE_POSTS)
+    captions: bool = False
+    topics: List[str] = Field(default_factory=list, max_length=image_posts.MAX_IMAGE_POSTS)
+    confirm: bool = False
+    idempotency_key: Optional[str] = Field(
+        None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+
+    @field_validator("topics")
+    @classmethod
+    def _topic_length(cls, v: List[str]) -> List[str]:
+        if any(len(t) > image_posts.MAX_TOPIC_CHARS for t in v):
+            raise ValueError(f"Topics are at most {image_posts.MAX_TOPIC_CHARS} characters")
+        return v
+
+
+@router.post("/image-posts")
+def create_image_posts(
+    body: ImagePostsRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Estimate (confirm=false) or write and save (confirm=true) image posts.
+
+    Captions, when asked for, are charged at the microblog rate; the images are
+    made (and charged) later in the Visuals step. 402 when credits fall short;
+    nothing is created then.
+    """
+    try:
+        if not body.confirm:
+            image_posts.owned_project(db, current_user, body.project_id)
+            return image_posts.estimate(body.count, body.captions)
+        return image_posts.create_image_posts(
+            db,
+            current_user,
+            body.project_id,
+            body.count,
+            body.captions,
+            body.topics,
+            idempotency_key=body.idempotency_key,
+        )
+    except visuals.VisualsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
 
 
 @router.get("/visuals")

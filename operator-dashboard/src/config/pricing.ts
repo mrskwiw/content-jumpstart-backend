@@ -22,6 +22,13 @@ export const TOPUP_CREDIT_RATE_USD = 1.0;
 export const CREDITS_PER_POST_BLOG = 20;
 export const CREDITS_PER_POST_SOCIAL = 5;
 
+/** MEDIA-WIZARD-02: an AI caption for an image post costs the microblog (social post) rate. */
+export const CREDITS_PER_IMAGE_CAPTION = CREDITS_PER_POST_SOCIAL;
+/** Credits per image (MEDIA-WIZARD-01); the server's /api/media/pipelines image_credits wins. */
+export const CREDITS_PER_IMAGE_DEFAULT = 10;
+/** Most image posts one wizard batch can make (backend MAX_IMAGE_POSTS). */
+export const MAX_IMAGE_POSTS = 30;
+
 export function creditsPerPost(targetPlatform: string | null | undefined): number {
   return (targetPlatform ?? '').toLowerCase() === 'blog'
     ? CREDITS_PER_POST_BLOG
