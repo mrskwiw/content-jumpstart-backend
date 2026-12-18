@@ -3583,6 +3583,39 @@ class TestCodexReviewD759011:
         db_session.expire_all()
         assert db_session.get(Run, "run-old-gen").status == "running"
 
+    def test_old_unmarked_runs_are_filtered_in_sql_not_fetched(
+        self, project_with_brief, test_user_a, db_session, monkeypatch
+    ):
+        """Codex review of 84da558: an old unmarked run never reaches Python, so
+        its logs aren't re-read on every pass; an old marked one does."""
+        from backend.routers import generator as gen_router
+
+        days_ago = (gen_router.RECONCILE_LOOKBACK_DAYS + 1) * 24 * 60
+        _stale_paid_run(
+            db_session, project_with_brief, test_user_a, "run-old-plain", minutes_ago=days_ago
+        )
+        _stale_paid_run(
+            db_session,
+            project_with_brief,
+            test_user_a,
+            "run-old-marked",
+            num_posts=1,
+            minutes_ago=days_ago,
+            description="Post regeneration: 1 posts",
+        )
+        _mark_regeneration(db_session, "run-old-marked", ["p-om"])
+        seen = []
+        real = gen_router._regenerated_post_ids
+
+        def spy(logs):
+            seen.append(real(logs))
+            return real(logs)
+
+        monkeypatch.setattr(gen_router, "_regenerated_post_ids", spy)
+        monkeypatch.setattr(gen_router, "_reconcile_run", lambda *a, **k: None)
+        gen_router.reconcile_stale_runs(db_session)
+        assert seen == [["p-om"]]
+
     def test_a_recent_claim_still_blocks(self, project_with_brief, test_user_a, db_session):
         from backend.routers import generator as gen_router
 

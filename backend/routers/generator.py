@@ -12,7 +12,7 @@ from typing import Any, Optional, Union, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, field_validator
-from sqlalchemy import and_, func, or_, text
+from sqlalchemy import String, and_, cast as sql_cast, func, or_, text
 from sqlalchemy.orm import Session
 
 from backend.database import get_db, SessionLocal
@@ -1096,10 +1096,14 @@ def reconcile_stale_runs(db: Session, now: Optional[datetime] = None) -> dict[st
     floor = now - timedelta(days=RECONCILE_LOOKBACK_DAYS)
     summary = {"closed": 0, "refunded": 0, "manual": 0, "deferred": 0}
     try:
+        # The lookback stays in SQL; older runs are fetched only when their logs
+        # carry the regeneration marker, so old unmarked runs aren't re-read every
+        # pass (Codex review of 84da558). The Python check confirms the marker.
+        marked = sql_cast(Run.logs, String).like(f"%{REGENERATION_LOG_PREFIX}%")
         run_ids = [
             cast(str, run_id)
             for run_id, started_at, logs in db.query(Run.id, Run.started_at, Run.logs)
-            .filter(_reconcilable(cutoff, now))
+            .filter(_reconcilable(cutoff, now), or_(Run.started_at >= floor, marked))
             .all()
             if _within_lookback(started_at, floor) or _regenerated_post_ids(logs) is not None
         ]
