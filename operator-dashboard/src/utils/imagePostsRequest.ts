@@ -36,13 +36,6 @@ function signatureOf(input: ImagePostsInput): string {
   });
 }
 
-/** A short, stable id for a signature (record names only; never security-relevant). */
-function hashOf(text: string): string {
-  let h = 5381;
-  for (let i = 0; i < text.length; i += 1) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
-  return h.toString(36);
-}
-
 /** A fresh idempotency key (8-64 chars of [A-Za-z0-9_-], as the server requires). */
 function newKey(): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -118,7 +111,9 @@ export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsReque
   mine.set(sig, entry);
   sentHere.set(input.projectId, mine);
   try {
-    localStorage.setItem(`${PREFIX}${input.projectId}:${hashOf(sig)}`, JSON.stringify(entry));
+    // Named by the key, not the input: two requests never share a record, even for
+    // the same input from two tabs (Codex review of 176bd56).
+    localStorage.setItem(`${PREFIX}${input.projectId}:${entry.key}`, JSON.stringify(entry));
   } catch {
     // Storage refused: this tab's copy still protects retries on this page.
   }

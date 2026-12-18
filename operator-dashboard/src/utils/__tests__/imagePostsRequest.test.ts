@@ -103,3 +103,20 @@ describe('imagePostsRequest: one record per request (Codex reviews of cbf2fe8 â€
     expect(pendingImagePostsRequests('p1')).toEqual([{ input, key: again.key }]);
   });
 });
+
+describe('imagePostsRequest names records by key (Codex review of 176bd56)', () => {
+  beforeEach(() => {
+    for (const r of pendingImagePostsRequests('p1')) clearImagePostsRequest(r.input, r.key);
+    localStorage.clear();
+  });
+
+  it("two tabs sending the same input with different keys don't overwrite each other", () => {
+    const mine = imagePostsRequest(input);
+    // Tab B, which saw nothing stored yet, wrote its own key for the same input.
+    storeElsewhere('tab-b-key-0002', { input, key: 'tab-b-key-0002' });
+    imagePostsRequest(input); // our retry rewrites only our own record
+    const keys = records().map((k) => JSON.parse(localStorage.getItem(k) ?? '{}').key);
+    expect(keys.sort()).toEqual([mine.key, 'tab-b-key-0002'].sort());
+    expect(records()).toContain(PREFIX + mine.key);
+  });
+});
