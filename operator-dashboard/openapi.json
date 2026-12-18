@@ -5292,6 +5292,62 @@
         }
       }
     },
+    "/api/posts/{post_id}/visual": {
+      "put": {
+        "tags": [
+          "Posts"
+        ],
+        "summary": "Set Post Visual",
+        "description": "Set or clear a post's visual (MEDIA-WIZARD-01).\n\nThe asset must be the caller's own (404 otherwise), an image, and generated\nfor this post's project (400 otherwise).",
+        "operationId": "set_post_visual_api_posts__post_id__visual_put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Post Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostVisualUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/privacy/instance/export": {
       "get": {
         "tags": [
@@ -6717,6 +6773,143 @@
             "HTTPBearerWith401": []
           }
         ]
+      }
+    },
+    "/api/media/visuals/prompts": {
+      "post": {
+        "tags": [
+          "Media Generation",
+          "Media Generation"
+        ],
+        "summary": "Visual Prompts",
+        "description": "Draft one editable image prompt per post. Spends tokens, never credits.",
+        "operationId": "visual_prompts_api_media_visuals_prompts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualPromptsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
+    "/api/media/visuals": {
+      "post": {
+        "tags": [
+          "Media Generation",
+          "Media Generation"
+        ],
+        "summary": "Create Visuals",
+        "description": "Estimate (confirm=false) or charge and start (confirm=true) one image per post.\n\n402 when credits or the media budget fall short; nothing is created then.",
+        "operationId": "create_visuals_api_media_visuals_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Media Generation",
+          "Media Generation"
+        ],
+        "summary": "Get Visuals",
+        "description": "Per post: the chosen visual and the caller's image jobs with thumbnails.\n\n``post_ids`` is comma-separated (at most MAX_BATCH).",
+        "operationId": "get_visuals_api_media_visuals_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "post_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Post Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/media/jobs": {
@@ -16670,6 +16863,28 @@
               }
             ],
             "title": "Twittersharecopy"
+          },
+          "mediaAssetId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mediaassetid"
+          },
+          "visualUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visualurl"
           }
         },
         "type": "object",
@@ -16780,6 +16995,25 @@
         ],
         "title": "PostUpdate",
         "description": "Schema for updating a post.\n\nTR-022: Mass assignment protection\n- Updatable: content, approve_override\n- Protected fields (never updatable): id, project_id, run_id, template_id, template_name,\n                                       variant, target_platform, word_count, readability_score,\n                                       has_cta, status, flags, created_at\n- Note: Quality metrics (word_count, readability_score, has_cta, flags) are calculated fields.\n        approve_override=True clears flags and forces status=\"approved\" after save."
+      },
+      "PostVisualUpdate": {
+        "properties": {
+          "media_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Asset Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PostVisualUpdate",
+        "description": "Set (an image asset id) or clear (null) a post's visual (MEDIA-WIZARD-01)."
       },
       "PrerequisiteCheckRequest": {
         "properties": {
@@ -20461,6 +20695,70 @@
         ],
         "title": "VerifyEmailRequest",
         "description": "Schema for confirming an email-verification token (GAP-AUTH-02)."
+      },
+      "VisualItemIn": {
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Post Id"
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 1500,
+            "title": "Prompt"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "post_id",
+          "prompt"
+        ],
+        "title": "VisualItemIn"
+      },
+      "VisualPromptsRequest": {
+        "properties": {
+          "post_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Post Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "post_ids"
+        ],
+        "title": "VisualPromptsRequest"
+      },
+      "VisualsRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VisualItemIn"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Items"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "VisualsRequest"
       },
       "WebSearchConfigResponse": {
         "properties": {

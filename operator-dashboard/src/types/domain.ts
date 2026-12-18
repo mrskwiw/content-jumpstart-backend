@@ -164,6 +164,9 @@ export const PostDraftSchema = z.object({
   cacheReadTokens: z.number().int().nullish(),
   costUsd: z.number().nullish(),
   twitterShareCopy: z.string().nullish(),
+  // MEDIA-WIZARD-01: chosen visual; visualUrl is signed and short-lived (single-post reads only).
+  mediaAssetId: z.string().nullish(),
+  visualUrl: z.string().nullish(),
 });
 export type PostDraft = z.infer<typeof PostDraftSchema>;
 

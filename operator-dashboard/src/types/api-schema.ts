@@ -2251,6 +2251,29 @@ export interface paths {
         patch: operations["update_post_api_posts__post_id__patch"];
         trace?: never;
     };
+    "/api/posts/{post_id}/visual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Post Visual
+         * @description Set or clear a post's visual (MEDIA-WIZARD-01).
+         *
+         *     The asset must be the caller's own (404 otherwise), an image, and generated
+         *     for this post's project (400 otherwise).
+         */
+        put: operations["set_post_visual_api_posts__post_id__visual_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/privacy/instance/export": {
         parameters: {
             query?: never;
@@ -2932,6 +2955,54 @@ export interface paths {
          *     to actually spend. Over-budget submissions fail closed with HTTP 402.
          */
         post: operations["generate_api_media_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/visuals/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Visual Prompts
+         * @description Draft one editable image prompt per post. Spends tokens, never credits.
+         */
+        post: operations["visual_prompts_api_media_visuals_prompts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/visuals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Visuals
+         * @description Per post: the chosen visual and the caller's image jobs with thumbnails.
+         *
+         *     ``post_ids`` is comma-separated (at most MAX_BATCH).
+         */
+        get: operations["get_visuals_api_media_visuals_get"];
+        put?: never;
+        /**
+         * Create Visuals
+         * @description Estimate (confirm=false) or charge and start (confirm=true) one image per post.
+         *
+         *     402 when credits or the media budget fall short; nothing is created then.
+         */
+        post: operations["create_visuals_api_media_visuals_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7241,6 +7312,10 @@ export interface components {
             costUsd?: number | null;
             /** Twittersharecopy */
             twitterShareCopy?: string | null;
+            /** Mediaassetid */
+            mediaAssetId?: string | null;
+            /** Visualurl */
+            visualUrl?: string | null;
         };
         /**
          * PostSummary
@@ -7288,6 +7363,14 @@ export interface components {
              * @default false
              */
             approve_override: boolean;
+        };
+        /**
+         * PostVisualUpdate
+         * @description Set (an image asset id) or clear (null) a post's visual (MEDIA-WIZARD-01).
+         */
+        PostVisualUpdate: {
+            /** Media Asset Id */
+            media_asset_id?: string | null;
         };
         /**
          * PrerequisiteCheckRequest
@@ -8738,6 +8821,28 @@ export interface components {
         VerifyEmailRequest: {
             /** Token */
             token: string;
+        };
+        /** VisualItemIn */
+        VisualItemIn: {
+            /** Post Id */
+            post_id: string;
+            /** Prompt */
+            prompt: string;
+        };
+        /** VisualPromptsRequest */
+        VisualPromptsRequest: {
+            /** Post Ids */
+            post_ids: string[];
+        };
+        /** VisualsRequest */
+        VisualsRequest: {
+            /** Items */
+            items: components["schemas"]["VisualItemIn"][];
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
         };
         /**
          * WebSearchConfigResponse
@@ -12029,6 +12134,41 @@ export interface operations {
             };
         };
     };
+    set_post_visual_api_posts__post_id__visual_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostVisualUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_instance_api_privacy_instance_export_get: {
         parameters: {
             query?: never;
@@ -12956,6 +13096,103 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    visual_prompts_api_media_visuals_prompts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisualPromptsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_visuals_api_media_visuals_get: {
+        parameters: {
+            query: {
+                post_ids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_visuals_api_media_visuals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisualsRequest"];
             };
         };
         responses: {

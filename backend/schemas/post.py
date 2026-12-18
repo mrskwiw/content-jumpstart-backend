@@ -108,6 +108,12 @@ class PostResponse(BaseModel):
     # Twitter/X share copy for blog posts
     twitter_share_copy: Optional[str] = Field(default=None, serialization_alias="twitterShareCopy")
 
+    # MEDIA-WIZARD-01: the chosen visual. visual_url is a short-lived signed URL,
+    # filled by the single-post endpoints only (lists fetch thumbnails in one batch
+    # from GET /api/media/visuals instead of signing every row).
+    media_asset_id: Optional[str] = Field(default=None, serialization_alias="mediaAssetId")
+    visual_url: Optional[str] = Field(default=None, serialization_alias="visualUrl")
+
     model_config = ConfigDict(
         from_attributes=True,
         populate_by_name=True,  # Allow both snake_case and camelCase
@@ -138,3 +144,11 @@ class PostListItem(PostResponse):
     payload to camelCase and breaks every current reader). See BUGS.md Decision #231."""
 
     approval_status: Optional[str] = Field(default=None, serialization_alias="approvalStatus")
+
+
+class PostVisualUpdate(BaseModel):
+    """Set (an image asset id) or clear (null) a post's visual (MEDIA-WIZARD-01)."""
+
+    media_asset_id: Optional[str] = None
+
+    model_config = ConfigDict(extra="forbid")

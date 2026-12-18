@@ -870,6 +870,7 @@ def cancel_job(db: Session, job: MediaJob) -> MediaJob:
     for j in _collect_downstream(db, job):
         j.status = "canceled"
     db.commit()
+    _refund_sweep(db)
     db.refresh(job)
     return job
 
@@ -924,6 +925,7 @@ def cancel_run(db: Session, run_id: str, user_id: str) -> int:
     for j in jobs:
         j.status = "canceled"
     db.commit()
+    _refund_sweep(db)
     return len(jobs)
 
 
@@ -1108,4 +1110,21 @@ def process_due(db: Session, limit: int = 25) -> dict:
             summary["submitted"] += 1
         elif job.status == "failed":
             summary["failed"] += 1
+    summary["refunded"] = _refund_sweep(db)
     return summary
+
+
+def _refund_sweep(db: Session) -> int:
+    """Return credits held by image jobs that can no longer finish (MEDIA-WIZARD-01).
+
+    Lazy import: visuals imports this module. Never raises: a refund that fails is
+    retried by the next sweep, and must not break the worker or a cancel.
+    """
+    from backend.services.media import visuals
+
+    try:
+        return visuals.refund_failed_visuals(db)
+    except Exception as e:  # noqa: BLE001
+        logger.error("visual refund sweep failed: %s", e)
+        db.rollback()
+        return 0

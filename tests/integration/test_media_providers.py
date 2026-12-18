@@ -174,7 +174,16 @@ def test_real_provider_missing_key_fails_closed(client, db_session, monkeypatch)
         json={"pipeline": "audio_only", "spec": {"script": "x"}, "confirm": True},
         headers=_hdr(u),
     )
-    root = r.json()["root_job"]
+    # MEDIA-WIZARD-01: the API refuses an unavailable type before any job exists,
+    # without naming the key. The provider layer must still fail closed on its own.
+    assert r.status_code == 400
+    assert "ELEVENLABS_API_KEY" not in r.text
+    from backend.services.media import orchestrator
+
+    job = orchestrator.submit_pipeline(
+        db_session, u.id, pipeline="audio_only", spec={"script": "x"}
+    )
+    root = {"status": job.status, "error_message": job.error_message}
     assert root["status"] == "failed"
     # 2026-09-19 QA audit (issue-006): error_message is user-facing (rendered
     # verbatim on the Media Jobs page) and must not leak the raw env var name.

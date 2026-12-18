@@ -1,6 +1,6 @@
 """Posts router"""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from backend.utils.logger import logger
@@ -11,7 +11,7 @@ from backend.middleware.authorization import (
     filter_user_posts,
 )  # TR-021: Authorization
 from backend.schemas.atomize import AtomizeRequest, AtomizeResponse
-from backend.schemas.post import PostListItem, PostResponse, PostUpdate
+from backend.schemas.post import PostListItem, PostResponse, PostUpdate, PostVisualUpdate
 from backend.services import crud
 from backend.services.atomize import pull_quotes, to_thread
 from sqlalchemy.orm import Session
@@ -237,8 +237,67 @@ async def get_post(
     Authorization: TR-021 - User must own post's project
     """
     # TR-021: post already verified by dependency
-    post_data = PostResponse.model_validate(post).model_dump(mode="json")
+    post_data = _with_visual_url(db, post).model_dump(mode="json")
     return JSONResponse(content=post_data)
+
+
+def _with_visual_url(db: Session, post: Post) -> PostResponse:
+    """PostResponse with a fresh signed URL for the chosen visual (or None)."""
+    from backend.models.media import MediaAsset
+    from backend.services.media.storage import StorageError, signed_url_for
+
+    out = PostResponse.model_validate(post)
+    if post.media_asset_id:
+        asset = db.get(MediaAsset, post.media_asset_id)
+        if asset is not None:
+            try:
+                out.visual_url = signed_url_for(cast(str, asset.url))
+            except StorageError as e:
+                logger.warning(f"Post {post.id}: visual not signed: {e}")
+    return out
+
+
+@router.put("/{post_id}/visual")
+@lenient_limiter.limit("1000/hour")
+async def set_post_visual(
+    request: Request,
+    post_id: str,
+    body: PostVisualUpdate,
+    post: Post = Depends(verify_post_ownership),  # TR-021: Authorization check
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Set or clear a post's visual (MEDIA-WIZARD-01).
+
+    The asset must be the caller's own (404 otherwise), an image, and generated
+    for this post's project (400 otherwise).
+    """
+    from backend.models.media import MediaAsset, MediaJob
+
+    if body.media_asset_id is None:
+        setattr(post, "media_asset_id", None)
+    else:
+        asset = (
+            db.query(MediaAsset)
+            .filter(
+                MediaAsset.id == body.media_asset_id,
+                MediaAsset.user_id == current_user.id,
+            )
+            .first()
+        )
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Image not found")
+        if not (asset.mime or "").lower().startswith("image/"):
+            raise HTTPException(status_code=400, detail="That asset is not an image")
+        job = db.get(MediaJob, asset.job_id)
+        if job is None or job.project_id != post.project_id:
+            raise HTTPException(
+                status_code=400, detail="That image was made for a different project"
+            )
+        post.media_asset_id = asset.id
+    db.commit()
+    db.refresh(post)
+    return JSONResponse(content=_with_visual_url(db, post).model_dump(mode="json"))
 
 
 @router.patch("/{post_id}")

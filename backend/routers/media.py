@@ -15,13 +15,13 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models.media import MediaAsset, MediaJob
-from backend.services.media import availability, cost, orchestrator
+from backend.services.media import availability, cost, orchestrator, visuals
 from backend.services.media.storage import StorageError, signed_url_for
 
 router = APIRouter(prefix="/api/media", tags=["Media Generation"])
@@ -82,6 +82,32 @@ class JobDetail(JobOut):
 class AssembleRequest(BaseModel):
     asset_ids: List[str] = Field(..., min_length=1)
     mux_audio: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class VisualPromptsRequest(BaseModel):
+    post_ids: List[str] = Field(..., min_length=1, max_length=visuals.MAX_BATCH)
+    model_config = ConfigDict(extra="forbid")
+
+
+class VisualItemIn(BaseModel):
+    post_id: str = Field(..., min_length=1)
+    prompt: str = Field(..., max_length=visuals.MAX_PROMPT_CHARS)
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("prompt")
+    @classmethod
+    def _prompt_not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("prompt must not be empty")
+        return v
+
+
+class VisualsRequest(BaseModel):
+    items: List[VisualItemIn] = Field(..., min_length=1, max_length=visuals.MAX_BATCH)
+    # Estimate first (confirm=false); credits are only charged on confirm=true.
+    confirm: bool = False
     model_config = ConfigDict(extra="forbid")
 
 
@@ -168,6 +194,62 @@ def generate(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"estimate": est, "confirmed": True, "root_job": JobOut.model_validate(root)}
+
+
+# ── Visuals for posts (MEDIA-WIZARD-01) ───────────────────────────────────────
+
+
+@router.post("/visuals/prompts")
+def visual_prompts(
+    body: VisualPromptsRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Draft one editable image prompt per post. Spends tokens, never credits."""
+    try:
+        return {"prompts": visuals.write_prompts(db, current_user, body.post_ids)}
+    except visuals.VisualsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.post("/visuals")
+def create_visuals(
+    body: VisualsRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Estimate (confirm=false) or charge and start (confirm=true) one image per post.
+
+    402 when credits or the media budget fall short; nothing is created then.
+    """
+    items = [visuals.VisualItem(post_id=i.post_id, prompt=i.prompt) for i in body.items]
+    try:
+        if not body.confirm:
+            visuals.owned_posts(db, current_user, [i.post_id for i in items])
+            return {**visuals.estimate(items), "confirmed": False}
+        result = visuals.submit_visuals(db, current_user, items)
+    except visuals.VisualsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    return {**result, "confirmed": True}
+
+
+@router.get("/visuals")
+def get_visuals(
+    post_ids: str,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Per post: the chosen visual and the caller's image jobs with thumbnails.
+
+    ``post_ids`` is comma-separated (at most MAX_BATCH).
+    """
+    ids = [p for p in (x.strip() for x in post_ids.split(",")) if p]
+    if not ids or len(ids) > visuals.MAX_BATCH:
+        raise HTTPException(status_code=422, detail=f"Give 1-{visuals.MAX_BATCH} post ids")
+    try:
+        return {"posts": visuals.visual_status(db, current_user, ids)}
+    except visuals.VisualsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
 
 
 # ── Jobs ──────────────────────────────────────────────────────────────────────

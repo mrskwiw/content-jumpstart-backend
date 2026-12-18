@@ -262,6 +262,8 @@ def schedule_post(
 ) -> ScheduledPost:
     if platform not in SUPPORTED_PLATFORMS:
         raise ValueError(f"Unsupported platform: {platform}")
+    if media_url is None and post_id:
+        media_url = _default_media_from_post(db, user_id, post_id)
     # Validate a media-asset reference up front so a bad/unowned id fails fast (400)
     # at schedule time, not silently as a delayed worker failure.
     _owned_media_asset(db, user_id, media_url)
@@ -303,6 +305,28 @@ def schedule_post(
 
 
 _MEDIA_REF_PREFIX = "media-asset://"
+
+
+def _default_media_from_post(db: Session, user_id: str, post_id: str) -> Optional[str]:
+    """MEDIA-WIZARD-01: a linked post's chosen visual, as a media reference.
+
+    Only when the scheduler owns the asset: publishing signs only the scheduler's
+    own assets, so attaching a teammate's would fail later. Access to the post
+    itself is still checked by the caller.
+    """
+    from backend.models.media import MediaAsset
+    from backend.models.post import Post
+
+    post = db.get(Post, post_id)
+    asset_id = getattr(post, "media_asset_id", None)
+    if not asset_id:
+        return None
+    owned = (
+        db.query(MediaAsset.id)
+        .filter(MediaAsset.id == asset_id, MediaAsset.user_id == user_id)
+        .first()
+    )
+    return f"{_MEDIA_REF_PREFIX}{asset_id}" if owned else None
 
 
 def _owned_media_asset(db: Session, user_id: str, media_url: Optional[str]):
