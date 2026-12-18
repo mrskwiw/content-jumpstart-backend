@@ -319,7 +319,16 @@ def submit_visuals(
     user_id = cast(str, user.id)
     batch_id = _batch_id(user_id, idempotency_key)
 
-    db.query(User).filter(User.id == user_id).with_for_update().first()
+    # A real (no-op) UPDATE, not SELECT FOR UPDATE: SQLite ignores FOR UPDATE, but
+    # any UPDATE takes its write lock; on Postgres it row-locks the user. Either
+    # way this user's confirms serialize until the debit commits (Codex review of
+    # 8bcd2e5).
+    db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(credit_balance=User.credit_balance)
+        .execution_options(synchronize_session=False)
+    )
     replay = _existing_batch(db, user_id, batch_id)
     if replay is not None:
         db.rollback()

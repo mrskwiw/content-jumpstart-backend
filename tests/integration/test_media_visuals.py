@@ -538,14 +538,74 @@ def test_a_queued_job_is_submitted_to_the_provider_once(db_session, dry, monkeyp
     assert len(starts) == 2, starts
 
 
-def test_stale_submitting_claim_is_released(db_session, dry):
+def test_stale_submitting_claim_fails_closed_and_refunds(db_session, dry, monkeypatch):
+    # The provider may have accepted the request before the submitter died, so a
+    # stale claim is never resubmitted (that could pay twice): it fails and the
+    # credits come back (Codex review of 8bcd2e5).
+    from backend.services.media import providers
+
     u, (job,) = _submitted(db_session, "v-k2", "k2")
     job.status = "submitting"
     job.updated_at = orchestrator._now() - orchestrator.SUBMIT_CLAIM_TIMEOUT - timedelta(minutes=1)
     db_session.commit()
+    starts = []
+    monkeypatch.setattr(
+        providers.StubProvider, "start", lambda self, spec: starts.append(1) or None
+    )
     orchestrator.process_due(db_session)
     db_session.refresh(job)
-    assert job.status in ("processing", "done")
+    assert job.status == "failed"
+    assert starts == []
+    assert _balance(db_session, u.id) == 100
+
+
+def test_cancel_during_submit_is_not_overwritten(db_session, dry, monkeypatch):
+    from sqlalchemy import update
+
+    from backend.services.media import providers
+
+    real_start = providers.StubProvider.start
+
+    def start_then_cancelled(self, spec):
+        # The user cancels while the provider call is in flight.
+        db_session.execute(
+            update(MediaJob).where(MediaJob.status == "submitting").values(status="canceled")
+        )
+        db_session.commit()
+        return real_start(self, spec)
+
+    monkeypatch.setattr(providers.StubProvider, "start", start_then_cancelled)
+    u, (job,) = _submitted(db_session, "v-k6", "k6")
+    db_session.expire_all()
+    job = db_session.get(MediaJob, job.id)
+    assert job.status == "canceled"
+    orchestrator.process_due(db_session)
+    db_session.refresh(job)
+    assert job.status == "canceled"
+    assert _balance(db_session, u.id) == 100
+
+
+def test_submit_takes_a_write_lock_on_the_user_row_first(db_session, dry):
+    # FOR UPDATE is a no-op on SQLite; a real UPDATE of the user row serializes
+    # this user's confirms on SQLite and Postgres alike (Codex review of 8bcd2e5).
+    from sqlalchemy import event
+
+    u = _user(db_session, "v-k7", credits=100)
+    posts = _posts(db_session, u.id, "k7", n=1)
+    seen = []
+    engine = db_session.get_bind()
+
+    def capture(conn, cursor, statement, params, context, executemany):
+        seen.append(statement.strip().split()[0:3])
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        visuals.submit_visuals(db_session, u, [visuals.VisualItem(post_id=posts[0].id, prompt="x")])
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    first_update = next(i for i, s in enumerate(seen) if s[:2] == ["UPDATE", "users"])
+    first_job = next(i for i, s in enumerate(seen) if s[:3] == ["INSERT", "INTO", "media_jobs"])
+    assert first_update < first_job
 
 
 def test_pending_images_count_against_the_monthly_budget(client, db_session, dry):

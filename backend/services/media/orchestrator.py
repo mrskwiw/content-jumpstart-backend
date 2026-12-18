@@ -42,8 +42,9 @@ MAX_RETRIES = 3
 # terminal (used by both the retry loop and the orphan-reconciliation sweep so the
 # two share one definition of "will this ever be retried?").
 RETRY_HORIZON = timedelta(hours=24)
-# A job claimed for submission ("submitting") that never reached its provider
-# result — the process died mid-call — is released back to "queued" after this.
+# A job claimed for submission ("submitting") that never recorded its provider
+# result — the process died mid-call — is failed for good after this. It is never
+# resubmitted: the provider may already have accepted (and billed) the request.
 SUBMIT_CLAIM_TIMEOUT = timedelta(minutes=10)
 
 # Ordered provider chains per pipeline. (kind, provider_name) per stage. In
@@ -435,23 +436,48 @@ def _claim_for_submit(db: Session, job: MediaJob) -> bool:
     return getattr(res, "rowcount", 0) == 1
 
 
-def _release_stale_claims(db: Session) -> int:
-    """Return "submitting" jobs whose submitter died to "queued" (at-least-once)."""
+def _fail_stale_claims(db: Session) -> int:
+    """Fail "submitting" jobs whose submitter died, without resubmitting them.
+
+    Resubmitting could pay twice if the provider had already accepted the request
+    (Codex review of 8bcd2e5). Failing terminally lets the refund sweep return any
+    credits; the user can regenerate.
+    """
     cutoff = _now() - SUBMIT_CLAIM_TIMEOUT
-    res = db.execute(
-        update(MediaJob)
-        .where(
+    stale = (
+        db.query(MediaJob.id)
+        .filter(
             MediaJob.status == "submitting",
             or_(
                 MediaJob.updated_at < cutoff,
                 and_(MediaJob.updated_at.is_(None), MediaJob.created_at < cutoff),
             ),
         )
-        .values(status="queued")
-        .execution_options(synchronize_session=False)
+        .all()
     )
-    db.commit()
-    return int(getattr(res, "rowcount", 0) or 0)
+    failed = 0
+    for (job_id,) in stale:
+        res = db.execute(
+            update(MediaJob)
+            .where(MediaJob.id == job_id, MediaJob.status == "submitting")
+            .values(
+                status="failed",
+                retry_count=MAX_RETRIES,
+                error_message=(
+                    "Submission was interrupted; not retried automatically to avoid "
+                    "a duplicate charge."
+                ),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if getattr(res, "rowcount", 0) == 1:
+            failed += 1
+            job = db.get(MediaJob, job_id)
+            if job is not None:
+                db.refresh(job)
+                _fail_descendants(db, job)
+    return failed
 
 
 def _submit_job(db: Session, job: MediaJob) -> MediaJob:
@@ -493,6 +519,24 @@ def _submit_job(db: Session, job: MediaJob) -> MediaJob:
         db.commit()
         return job
     result = provider.start(spec)
+    # Apply the result only if our claim still holds: a cancel can land while the
+    # provider call is in flight, and must not be overwritten (Codex review of
+    # 8bcd2e5). The provider cost, if any, is already incurred either way.
+    still_ours = db.execute(
+        update(MediaJob)
+        .where(MediaJob.id == job.id, MediaJob.status == "submitting")
+        .values(status="processing")
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(job)
+    if getattr(still_ours, "rowcount", 0) != 1:
+        logger.warning(
+            "media job %s became %s during submission; provider result not applied",
+            job.id,
+            job.status,
+        )
+        return job
     return _apply_result(db, job, result)
 
 
@@ -1106,7 +1150,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
     # (crash) and orphans that predate the cascade logic — the pipeline reconciles
     # itself instead of relying on one uninterrupted transaction.
     summary["reconciled"] = _reconcile_orphans(db, limit)
-    summary["released"] = _release_stale_claims(db)
+    summary["stale_failed"] = _fail_stale_claims(db)
 
     for _ in range(limit + 1):
         # Promote fan-in stages whose deps have resolved (cinematic), then advance
