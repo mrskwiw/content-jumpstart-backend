@@ -75,8 +75,12 @@ describe('GenerationPanel image posts (MEDIA-WIZARD-02)', () => {
     const onStarted = renderPanel({ templateQuantities: {} });
     await waitFor(() => expect(generateButton()).toBeEnabled());
     fireEvent.click(generateButton());
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith({ id: 'img-run', status: 'succeeded' }));
+    await waitFor(() =>
+      expect(onStarted).toHaveBeenCalledWith(expect.objectContaining({ id: 'img-run', projectId: 'proj-1', status: 'succeeded' })),
+    );
     expect(generateAll).not.toHaveBeenCalled();
+    // The run comes from the create response: nothing can fail after the posts exist.
+    expect(getRun).not.toHaveBeenCalledWith('img-run');
     const [input, key] = createImagePosts.mock.calls[0];
     expect(input).toEqual({ projectId: 'proj-1', count: 2, captions: true, topics: [] });
     expect(typeof key).toBe('string');

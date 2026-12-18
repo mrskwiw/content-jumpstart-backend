@@ -100,11 +100,19 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
     setImageError(null);
     try {
       const result = await mediaApi.createImagePosts(input, key);
+      // Built from the response, never fetched: once the posts exist nothing may fail
+      // and invite a retry (Codex review of 49ce613).
+      const run: Run = pendingRunRef.current ?? {
+        id: result.run.id,
+        projectId: result.run.project_id,
+        isBatch: false,
+        startedAt: new Date().toISOString(),
+        status: 'succeeded',
+      };
       clearImagePostsRequest(projectId);
-      const run = pendingRunRef.current ?? (await runsApi.get(result.run.id));
       setImagePhase('done');
       onStartedCalledRef.current = true;
-      if (run) onStartedRef.current?.(run);
+      onStartedRef.current?.(run);
     } catch (e) {
       setImagePhase('error');
       setImageError(imagePostsError(e));

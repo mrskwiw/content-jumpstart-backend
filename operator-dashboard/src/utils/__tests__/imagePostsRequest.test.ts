@@ -36,11 +36,16 @@ describe('imagePostsRequest (Codex review of cbf2fe8)', () => {
     expect(imagePostsRequest(input).key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   });
 
-  it('still works when storage is unavailable', () => {
+  it('keeps the key in memory for retries when storage is unavailable (Codex review of 49ce613)', () => {
     const spy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('quota');
     });
-    expect(imagePostsRequest(input).key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    const first = imagePostsRequest(input);
+    expect(first.key).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(imagePostsRequest(input).key).toBe(first.key);
+    expect(pendingImagePostsRequest('p1')).toEqual({ input, key: first.key });
+    clearImagePostsRequest('p1');
+    expect(pendingImagePostsRequest('p1')).toBeNull();
     spy.mockRestore();
   });
 });

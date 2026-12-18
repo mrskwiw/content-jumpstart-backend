@@ -10,6 +10,10 @@ import type { ImagePostsInput } from '@/api/media';
  */
 const PREFIX = 'wizard_image_posts_v1:';
 
+// Fallback for a page whose storage refuses writes (private mode, quota): retries on
+// this page still reuse the key, though a reload can't (Codex review of 49ce613).
+const inMemory = new Map<string, StoredImagePostsRequest>();
+
 export interface StoredImagePostsRequest {
   input: ImagePostsInput;
   key: string;
@@ -40,13 +44,14 @@ function isStored(v: unknown): v is StoredImagePostsRequest {
  * @returns The stored request, or null (none, or unreadable)
  */
 export function pendingImagePostsRequest(projectId: string): StoredImagePostsRequest | null {
+  const memory = inMemory.get(projectId) ?? null;
   try {
     const raw = localStorage.getItem(PREFIX + projectId);
-    if (!raw) return null;
+    if (!raw) return memory;
     const parsed: unknown = JSON.parse(raw);
-    return isStored(parsed) ? parsed : null;
+    return isStored(parsed) ? parsed : memory;
   } catch {
-    return null;
+    return memory;
   }
 }
 
@@ -59,12 +64,16 @@ export function pendingImagePostsRequest(projectId: string): StoredImagePostsReq
  */
 export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsRequest {
   const pending = pendingImagePostsRequest(input.projectId);
-  if (pending && JSON.stringify(pending.input) === JSON.stringify(input)) return pending;
-  const entry = { input, key: newKey() };
+  const entry =
+    pending && JSON.stringify(pending.input) === JSON.stringify(input)
+      ? pending
+      : { input, key: newKey() };
+  // Written through every time, so storage and memory always agree.
+  inMemory.set(input.projectId, entry);
   try {
     localStorage.setItem(PREFIX + input.projectId, JSON.stringify(entry));
   } catch {
-    // Storage unavailable: the key still protects retries within this page.
+    // Storage unavailable: the in-memory copy still protects retries on this page.
   }
   return entry;
 }
@@ -75,6 +84,7 @@ export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsReque
  * @param projectId - The wizard's project
  */
 export function clearImagePostsRequest(projectId: string): void {
+  inMemory.delete(projectId);
   try {
     localStorage.removeItem(PREFIX + projectId);
   } catch {
