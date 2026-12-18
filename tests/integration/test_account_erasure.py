@@ -218,3 +218,81 @@ class TestLoop:
             await asyncio.wait_for(task, timeout=2)
 
         asyncio.run(run())
+
+
+class TestCodexReview6eaee6d:
+    def test_admin_made_audit_entries_about_the_user_are_scrubbed(self, db_session):
+        _deleted_user(db_session, "aud-t", days_ago=40)
+        db_session.add(
+            AuditLog(
+                id="al-by-admin",
+                user_id="some-admin",
+                user_email="admin@example.com",
+                action="Revoked all user sessions",
+                action_type="security",
+                resource_type="user",
+                resource_id="aud-t",
+                resource_name="aud-t@example.com",
+                details="sessions of aud-t@example.com (Real Person) revoked",
+                extra_metadata={"before": {"email": "aud-t@example.com"}},
+            )
+        )
+        db_session.commit()
+
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        entry = db_session.get(AuditLog, "al-by-admin")
+        db_session.refresh(entry)
+        blob = f"{entry.resource_name} {entry.details} {entry.extra_metadata}"
+        assert "aud-t@example.com" not in blob
+        assert "Real Person" not in blob
+        assert entry.resource_name == "erased-aud-t@erased.invalid"
+        # The admin's own identity on the entry is untouched.
+        assert entry.user_email == "admin@example.com"
+
+    def test_a_team_with_members_is_handed_to_its_admin_on_erasure(self, db_session):
+        _deleted_user(db_session, "own-t", days_ago=40)
+        for uid, role, age in (("mem-ed", "editor", 50), ("mem-ad", "admin", 10)):
+            db_session.add(
+                User(id=uid, email=f"{uid}@example.com", hashed_password="x", is_active=True)
+            )
+            db_session.add(
+                TeamMember(
+                    team_id="team-own-t",
+                    user_id=uid,
+                    role=role,
+                    created_at=NOW - timedelta(days=age),
+                )
+            )
+        db_session.commit()
+
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+
+        team = db_session.get(Team, "team-own-t")
+        db_session.refresh(team)
+        assert team.owner_user_id == "mem-ad"
+        heir = db_session.query(TeamMember).filter_by(user_id="mem-ad").one()
+        assert heir.role == "owner"
+
+    def test_a_solo_team_keeps_its_anonymous_owner(self, db_session):
+        _deleted_user(db_session, "solo-t", days_ago=40)
+        account_erasure.erase_expired_accounts(db_session, now=NOW)
+        assert db_session.get(Team, "team-solo-t").owner_user_id == "solo-t"
+
+    def test_self_deletion_is_refused_while_owning_a_shared_team(self, db_session):
+        owner = _deleted_user(db_session, "share-own", days_ago=0, deleted=False)
+        db_session.add(
+            User(id="share-mem", email="share-mem@example.com", hashed_password="x", is_active=True)
+        )
+        db_session.add(TeamMember(team_id="team-share-own", user_id="share-mem", role="editor"))
+        db_session.commit()
+
+        with pytest.raises(PermissionError, match="Transfer ownership"):
+            data_privacy_service.delete_user_account("share-own", db_session)
+        db_session.refresh(owner)
+        assert owner.is_deleted is False
+
+    def test_owning_a_solo_team_does_not_block_deletion(self, db_session):
+        _deleted_user(db_session, "solo-own", days_ago=0, deleted=False)
+        out = data_privacy_service.delete_user_account("solo-own", db_session)
+        assert out["status"] == "success"

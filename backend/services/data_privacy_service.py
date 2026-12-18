@@ -422,7 +422,9 @@ def export_user_data(user_id: str, db: Session) -> Dict:
     budget_alerts = _raw_rows(db, "budget_alerts", "project_id", cost_ids, missing_tables)
     if missing_tables:
         logger.warning(
-            "User export for %s is PARTIAL — missing raw tables: %s", user_id, missing_tables
+            "User export for %s is PARTIAL — missing raw tables: %s",
+            user_id,
+            missing_tables,
         )
 
     from backend.models import (
@@ -498,6 +500,27 @@ def export_user_data(user_id: str, db: Session) -> Dict:
     }
 
 
+def _refuse_while_owning_a_shared_team(db: Session, user_id: str) -> None:
+    """Refuse self-deletion while the user owns a team that has other members.
+
+    The team would otherwise be left with an owner who can never act again
+    (Codex review of 6eaee6d). Ownership is transferred from the Team page.
+    """
+    from backend.models import Team, TeamMember
+
+    shared = (
+        db.query(Team.id)
+        .join(TeamMember, TeamMember.team_id == Team.id)
+        .filter(Team.owner_user_id == user_id, TeamMember.user_id != user_id)
+        .first()
+    )
+    if shared is not None:
+        db.rollback()
+        raise PermissionError(
+            "Transfer ownership of your team to another member before deleting your account"
+        )
+
+
 def delete_user_account(user_id: str, db: Session) -> Dict:
     """Soft-delete and deactivate a user account, revoking its sessions.
 
@@ -519,12 +542,16 @@ def delete_user_account(user_id: str, db: Session) -> Dict:
     if user.is_deleted:
         raise ValueError(f"User {user_id} is already deleted")
 
-    if user.is_superuser:
-        # Locked count, committed with the delete below, so the last two admins
-        # can't both pass (Codex review of 73fc697).
-        from backend.services.admin_guard import ensure_another_active_admin
+    # Always, not only when the user looks like an admin now: a concurrent
+    # promotion could make them one (Codex reviews of 73fc697 and a8d42e5).
+    # Locks the admin set and re-reads the user; committed with the delete below.
+    from backend.services.admin_guard import guard_admin_removal
 
-        ensure_another_active_admin(db, user_id, "delete")
+    guard_admin_removal(db, user, "delete")
+    if user.is_deleted:
+        db.rollback()
+        raise ValueError(f"User {user_id} is already deleted")
+    _refuse_while_owning_a_shared_team(db, user_id)
 
     now = datetime.now(timezone.utc)
     user.is_active = False
@@ -554,6 +581,12 @@ def restore_user_account(user_id: str, db: Session) -> Dict:
     if not user.is_deleted:
         raise ValueError(f"User {user_id} is not deleted")
     from backend.services.account_erasure import RECOVERY_DAYS, recovery_window_over
+    from backend.services.admin_guard import lock_admin_set
+
+    # Restoring can bring back an active admin: same lock as every other change
+    # to the admin set (Codex review of a8d42e5).
+    lock_admin_set(db)
+    db.refresh(user)
 
     if recovery_window_over(user):
         # Past the window the account is (or is about to be) erased for good;

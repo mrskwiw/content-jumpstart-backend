@@ -1,14 +1,22 @@
-"""Keep at least one active administrator (Codex review of 73fc697, BUGS #287).
+"""Keep at least one active administrator (Codex reviews of 73fc697 and a8d42e5).
 
-Three paths can take an administrator out of the active set: self-deletion
-(``DELETE /api/privacy/account``), deactivation and demotion (``/api/admin/users``).
-Each used to count the *other* active admins and then commit, with nothing
-holding the count, so two of them racing — the last two admins deleting
-themselves, or deactivating or demoting each other — could both pass and leave
-the workspace with no administrator at all.
+Several paths change who is an active administrator. Removals: self-deletion
+(``DELETE /api/privacy/account``), deactivation and demotion. Additions:
+promotion, activation and restoring a deleted account. Each removal used to
+count the *other* active admins and then commit with nothing holding that count.
+Two removals racing (the last two admins deleting themselves, or deactivating or
+demoting each other) could both pass and leave none.
 
-``ensure_another_active_admin`` locks the active-admin set before counting and
-the caller commits its change in the same transaction, so those paths serialize.
+Locking only the removals is not enough either. A removal that read its target
+as "not an admin" before the lock could be overtaken by a promotion of that same
+user, and then commit anyway. So every path that can change admin eligibility
+takes the same lock *first*, then re-reads its target under it:
+
+* removals call ``guard_admin_removal`` (lock, re-read, refuse if last);
+* additions call ``lock_admin_set`` before changing anything.
+
+The lock lasts until the caller's transaction ends, so the caller must commit
+its change on the same session.
 """
 
 from sqlalchemy import text
@@ -16,8 +24,11 @@ from sqlalchemy.orm import Session
 
 from backend.models import User
 
-# Postgres only: how long a removal waits behind another one before giving up.
+# Postgres only: how long a change waits behind another one before giving up.
 ADMIN_LOCK_TIMEOUT = "5s"
+# Postgres advisory-lock key for "the set of active administrators" (arbitrary,
+# fixed; ASCII "ADMNSET1").
+ADMIN_SET_LOCK_KEY = 0x41444D4E53455431
 
 
 class LastAdministratorError(PermissionError):
@@ -32,28 +43,18 @@ def is_active_admin(user: User) -> bool:
     return bool(user.is_superuser and user.is_active and not user.is_deleted)
 
 
-def _lock_active_admins(db: Session) -> None:
-    """Hold the active-admin rows until this transaction ends.
+def lock_admin_set(db: Session) -> None:
+    """Serialize changes to the active-admin set until this transaction ends.
 
-    Postgres: ``FOR UPDATE`` on every active admin row. A second removal waits,
-    then re-reads the rows as committed, so it sees the first removal. SQLite
-    ignores ``FOR UPDATE``; any write takes its database write lock, held until
-    commit, which serializes the same way.
+    Postgres: a transaction-scoped advisory lock, a single mutex that doesn't
+    depend on which rows currently match. SQLite: any write statement (even one
+    matching no rows) takes the database write lock, held until commit.
     """
     if db.get_bind().dialect.name == "sqlite":
         db.execute(text("UPDATE users SET id = id WHERE is_superuser = 1"))
         return
     db.execute(text(f"SET LOCAL lock_timeout = '{ADMIN_LOCK_TIMEOUT}'"))
-    (
-        db.query(User.id)
-        .filter(
-            User.is_superuser.is_(True),
-            User.is_active.is_(True),
-            User.is_deleted.is_(False),
-        )
-        .with_for_update()
-        .all()
-    )
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADMIN_SET_LOCK_KEY})
 
 
 def _count_other_active_admins(db: Session, user_id: str) -> int:
@@ -70,21 +71,24 @@ def _count_other_active_admins(db: Session, user_id: str) -> int:
     )
 
 
-def ensure_another_active_admin(db: Session, user_id: str, action: str) -> None:
-    """Lock the admin set, then refuse if ``user_id`` is the only active admin left.
+def guard_admin_removal(db: Session, user: User, action: str) -> None:
+    """Lock the admin set, re-read ``user``, and refuse if it's the last active admin.
 
-    The caller must commit its change in the same transaction (the lock lasts
-    until then), and should call this only when the target is an active admin.
+    Call this before *any* deletion, deactivation or demotion, whatever the
+    target looked like earlier: the target's state is only trusted once it has
+    been re-read under the lock. On return the lock is held, and ``user``
+    reflects committed state.
 
     Args:
         db: The session the caller will commit its change on.
-        user_id: The administrator about to be deleted, deactivated or demoted.
+        user: The account about to be deleted, deactivated or demoted.
         action: The verb for the refusal message ("delete", "deactivate", "demote").
 
     Raises:
-        LastAdministratorError: No other active administrator would remain.
+        LastAdministratorError: ``user`` is an active admin and no other remains.
     """
-    _lock_active_admins(db)
-    if _count_other_active_admins(db, user_id) == 0:
+    lock_admin_set(db)
+    db.refresh(user)
+    if is_active_admin(user) and _count_other_active_admins(db, str(user.id)) == 0:
         db.rollback()
         raise LastAdministratorError(action)

@@ -36,15 +36,15 @@ from backend.utils.logger import logger
 router = APIRouter()
 
 
-def _keep_an_admin(db: Session, user_id: str, action: str) -> None:
-    """Refuse (400) to remove the last active administrator.
+def _keep_an_admin(db: Session, user: User, action: str) -> None:
+    """Lock the admin set, re-read ``user``, and refuse (400) the last active admin.
 
-    Locks the active-admin set for the rest of this transaction, so two admins
-    deactivating or demoting each other at once can't both succeed and leave
-    none (Codex review of 73fc697). The caller's change must commit on ``db``.
+    Called before any deactivation or demotion, whatever ``user`` looked like
+    before: its state is only trusted once re-read under the lock (Codex reviews
+    of 73fc697 and a8d42e5). The caller's change must commit on ``db``.
     """
     try:
-        admin_guard.ensure_another_active_admin(db, user_id, action)
+        admin_guard.guard_admin_removal(db, user, action)
     except admin_guard.LastAdministratorError as err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
 
@@ -132,6 +132,10 @@ async def activate_user(
         logger.warning(f"Activation failed: User {user_id} not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    # Additions take the same lock, so a removal that judged this user "not an
+    # active admin" can't be overtaken by this change (Codex review of a8d42e5).
+    admin_guard.lock_admin_set(db)
+
     # Update activation status
     user.is_active = True
     db.commit()
@@ -186,8 +190,7 @@ async def deactivate_user(
         logger.warning(f"Deactivation failed: User {user_id} not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    if admin_guard.is_active_admin(user):
-        _keep_an_admin(db, user_id, "deactivate")
+    _keep_an_admin(db, user, "deactivate")
 
     # Update activation status
     user.is_active = False
@@ -237,7 +240,10 @@ async def promote_to_admin(
         logger.warning(f"Promotion failed: User {user_id} not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    admin_guard.lock_admin_set(db)  # see activate_user
+    db.refresh(user)
     if user.is_superuser:
+        db.rollback()
         logger.warning(f"Promotion failed: User {user.email} is already an admin")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="User is already an admin"
@@ -297,12 +303,11 @@ async def demote_from_admin(
         logger.warning(f"Demotion failed: User {user_id} not found")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
+    _keep_an_admin(db, user, "demote")  # re-reads user under the lock
     if not user.is_superuser:
+        db.rollback()
         logger.warning(f"Demotion failed: User {user.email} is not an admin")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User is not an admin")
-
-    if admin_guard.is_active_admin(user):
-        _keep_an_admin(db, user_id, "demote")
 
     # Demote from admin
     user.is_superuser = False

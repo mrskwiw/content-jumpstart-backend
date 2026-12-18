@@ -9,8 +9,11 @@ for ``RECOVERY_DAYS``. Once that window has passed, this job erases it for good
   enterprise notes, email-verification state;
 * **deleted:** the person's settings (incl. encrypted integration keys),
   connected-platform tokens, AI-assistant conversations, team membership;
-* **blanked in the audit log:** the email, name and IP address on this person's
-  entries (the entries themselves stay, under the anonymous id).
+* **blanked in the audit log:** their email, name and IP address, both on
+  entries they performed and on entries an admin performed on their account
+  (the entries themselves stay, under the anonymous id);
+* **handed off:** a team they still own that has other members goes to its
+  longest-standing admin (else member), so it keeps an owner who can act.
 
 The user row itself stays, anonymous, because clients, projects, posts and the
 credit ledger reference it with non-null foreign keys. Workspace content belongs
@@ -33,7 +36,16 @@ from typing import Dict, Optional, cast
 from sqlalchemy.orm import Session
 
 from backend.database import SessionLocal
-from backend.models import AuditLog, Conversation, PlatformCredential, Setting, TeamMember, User
+from backend.models import (
+    AuditLog,
+    Conversation,
+    PlatformCredential,
+    Setting,
+    Team,
+    TeamMember,
+    User,
+)
+from backend.models.team import ROLE_ADMIN, ROLE_OWNER
 from backend.utils.auth import get_password_hash
 
 logger = logging.getLogger(__name__)
@@ -68,25 +80,82 @@ def recovery_window_over(user: User, now: Optional[datetime] = None) -> bool:
     return _as_utc(deleted_at) <= now - timedelta(days=RECOVERY_DAYS)
 
 
-def _erase_one(db: Session, user: User) -> None:
-    """Erase one account and commit. The caller rolls back on failure."""
-    uid = cast(str, user.id)
-    for model in (Setting, PlatformCredential, TeamMember):
-        db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
-    # ORM delete, so each conversation's messages go with it (delete-orphan).
-    for convo in db.query(Conversation).filter(Conversation.user_id == uid).all():
-        db.delete(convo)
+def _hand_off_owned_teams(db: Session, uid: str) -> None:
+    """Give each team ``uid`` owns to its longest-standing admin, else member.
 
-    # The audit trail stays (security record), keyed by the anonymous id; the
-    # identifying columns on this person's entries are blanked.
+    Self-deletion is refused while the user owns a team with other members, but
+    members can still be added during the recovery window. Without this the team
+    would keep an owner who can never act, so nobody could transfer ownership or
+    do owner-only work (Codex review of 6eaee6d). A team with no other members is
+    left as it is: nobody is affected.
+    """
+    for team in db.query(Team).filter(Team.owner_user_id == uid).all():
+        others = (
+            db.query(TeamMember)
+            .filter(TeamMember.team_id == team.id, TeamMember.user_id != uid)
+            .all()
+        )
+        if not others:
+            continue
+        # Admins first, then by seniority.
+        heir = min(others, key=lambda m: (m.role != ROLE_ADMIN, m.created_at, m.id))
+        setattr(heir, "role", ROLE_OWNER)
+        setattr(team, "owner_user_id", heir.user_id)
+
+
+def _scrub(value: object, needles: list) -> object:
+    """Replace every needle inside strings (recursing into JSON lists/dicts)."""
+    if isinstance(value, str):
+        for needle, replacement in needles:
+            value = value.replace(needle, replacement)
+        return value
+    if isinstance(value, list):
+        return [_scrub(v, needles) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub(v, needles) for k, v in value.items()}
+    return value
+
+
+def _anonymize_audit_trail(db: Session, uid: str, email: str, name: Optional[str]) -> None:
+    """Strip this person's identity from the audit log, keeping the entries.
+
+    Two kinds of entry identify them: ones they performed (``user_id``), and
+    ones an administrator performed *on* them (``resource_type == "user"``),
+    which carry their email in ``resource_name`` and possibly in ``details`` or
+    ``extra_metadata`` (Codex review of 6eaee6d).
+    """
+    placeholder = erased_email(uid)
+    needles = [(email, placeholder)]
+    if name:
+        needles.append((name, "[erased]"))
     db.query(AuditLog).filter(AuditLog.user_id == uid).update(
         {
-            AuditLog.user_email: erased_email(uid),
+            AuditLog.user_email: placeholder,
             AuditLog.user_name: None,
             AuditLog.ip_address: None,
         },
         synchronize_session=False,
     )
+    about_them = (
+        db.query(AuditLog)
+        .filter(AuditLog.resource_type == "user", AuditLog.resource_id == uid)
+        .all()
+    )
+    for entry in about_them:
+        for field in ("resource_name", "details", "extra_metadata"):
+            setattr(entry, field, _scrub(getattr(entry, field), needles))
+
+
+def _erase_one(db: Session, user: User) -> None:
+    """Erase one account and commit. The caller rolls back on failure."""
+    uid = cast(str, user.id)
+    _anonymize_audit_trail(db, uid, cast(str, user.email), cast(Optional[str], user.full_name))
+    _hand_off_owned_teams(db, uid)
+    for model in (Setting, PlatformCredential, TeamMember):
+        db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
+    # ORM delete, so each conversation's messages go with it (delete-orphan).
+    for convo in db.query(Conversation).filter(Conversation.user_id == uid).all():
+        db.delete(convo)
 
     erased_fields = {
         "email": erased_email(uid),
@@ -139,7 +208,11 @@ def erase_expired_accounts(db: Session, now: Optional[datetime] = None) -> Dict[
 
 def enabled() -> bool:
     """Whether the erasure loop runs (``RUN_ACCOUNT_ERASURE``, default true)."""
-    return os.getenv("RUN_ACCOUNT_ERASURE", "true").strip().lower() not in ("0", "false", "no")
+    return os.getenv("RUN_ACCOUNT_ERASURE", "true").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+    )
 
 
 def _interval_seconds() -> int:
