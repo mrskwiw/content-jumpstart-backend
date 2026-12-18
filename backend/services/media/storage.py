@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 from backend.services.distribution.net_guard import safe_stream_get
 from backend.services.media.providers import dry_run_enabled
@@ -53,6 +53,10 @@ class MediaStorage:
     def signed_url(self, key: str, *, expires_s: int = 3600) -> str:  # pragma: no cover
         raise NotImplementedError
 
+    def delete_objects(self, keys: List[str]) -> List[str]:  # pragma: no cover
+        """Delete objects by key; returns the keys that could NOT be deleted."""
+        raise NotImplementedError
+
 
 class StubStorage(MediaStorage):
     """No-network backend for dry-run/tests. Echoes deterministic stub URLs."""
@@ -68,6 +72,9 @@ class StubStorage(MediaStorage):
 
     def signed_url(self, key: str, *, expires_s: int = 3600) -> str:
         return f"https://stub.local/media/{key}"
+
+    def delete_objects(self, keys: List[str]) -> List[str]:
+        return []  # nothing was ever stored
 
 
 class SupabaseStorage(MediaStorage):
@@ -126,6 +133,32 @@ class SupabaseStorage(MediaStorage):
             raise StorageError(f"Supabase sign {resp.status_code}: {resp.text[:300]}")
         signed = (resp.json() or {}).get("signedURL") or (resp.json() or {}).get("signedUrl") or ""
         return f"{self.base}/storage/v1{signed}" if signed.startswith("/") else signed
+
+    def delete_objects(self, keys: List[str]) -> List[str]:
+        """Batch-delete objects (Storage API ``DELETE /object/{bucket}``, 100 per call).
+
+        Supabase reports success for keys that are already gone, which is what a
+        retry wants. A failed batch is returned whole, to be retried later.
+        """
+        import requests
+
+        failed: List[str] = []
+        for start in range(0, len(keys), 100):
+            batch = keys[start : start + 100]
+            try:
+                resp = requests.delete(
+                    f"{self.base}/storage/v1/object/{self.bucket}",
+                    headers={**self._auth(), "Content-Type": "application/json"},
+                    json={"prefixes": batch},
+                    timeout=(5, 60),
+                )
+                if resp.status_code >= 400:
+                    logger.warning("Supabase delete %s: %s", resp.status_code, resp.text[:300])
+                    failed.extend(batch)
+            except requests.RequestException as exc:
+                logger.warning("Supabase delete failed: %s", exc)
+                failed.extend(batch)
+        return failed
 
 
 def signed_url_for(key: str, *, expires_s: int = 3600) -> str:

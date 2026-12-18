@@ -5318,6 +5318,52 @@
         ]
       }
     },
+    "/api/privacy/instance/wipe": {
+      "post": {
+        "tags": [
+          "Privacy & GDPR",
+          "privacy"
+        ],
+        "summary": "Wipe Instance",
+        "description": "Wipe the whole workspace for a client exit (GDPR Art. 17, every table).\n\nSuperuser-only. **Dry run by default**: returns per-table row counts, the\nfiles that would go, and whether a full-instance export is recent enough.\nA real wipe (``dry_run: false``) needs ``confirm`` set to the exact phrase\nand a full export (``GET /instance/export``) taken within\n``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24), unless ``skip_export_check`` is\nset with an ``override_reason``. Deletes every customer row in one\ntransaction, then the media/deliverable files they point at, and leaves a\ntombstone with no personal data. The caller's own account goes too, so the\nsession ends. ``retry_files: true`` on a wiped workspace retries file deletes\nthat failed. Afterwards the operator tears the instance down (exit runbook).\n\nRefusals are 409 with the reason.",
+        "operationId": "wipe_instance_api_privacy_instance_wipe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceWipeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
     "/api/privacy/account/export": {
       "get": {
         "tags": [
@@ -20454,6 +20500,54 @@
           "brave_api_key": "<your-brave-api-key>",
           "provider": "brave"
         }
+      },
+      "WorkspaceWipeRequest": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": true
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
+          "skip_export_check": {
+            "type": "boolean",
+            "title": "Skip Export Check",
+            "default": false
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "retry_files": {
+            "type": "boolean",
+            "title": "Retry Files",
+            "description": "On an already-wiped workspace: retry the file deletes it could not finish.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WorkspaceWipeRequest",
+        "description": "Dry run by default; a real wipe needs ``dry_run=false`` and the typed phrase."
       },
       "backend__schemas__enums__Platform": {
         "type": "string",

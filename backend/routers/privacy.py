@@ -5,7 +5,8 @@ Privacy API Router - GDPR/CCPA Compliance Endpoints
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from backend.database import get_db
-from backend.services import data_privacy_service
+from backend.schemas.workspace_wipe import WorkspaceWipeRequest
+from backend.services import data_privacy_service, workspace_wipe
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models import Client
 
@@ -48,7 +49,47 @@ def export_instance(
     ⚠ Serialises the whole DB into one response; needs streaming before instances
     get large.
     """
-    return data_privacy_service.export_full_instance(db)
+    bundle = data_privacy_service.export_full_instance(db)
+    # The "export first" half of a client exit: the wipe checks this timestamp.
+    workspace_wipe.record_full_export(db, actor_id=str(current_user.id))
+    return bundle
+
+
+@router.post("/instance/wipe")
+def wipe_instance(
+    body: WorkspaceWipeRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_superuser),
+):
+    """
+    Wipe the whole workspace for a client exit (GDPR Art. 17, every table).
+
+    Superuser-only. **Dry run by default**: returns per-table row counts, the
+    files that would go, and whether a full-instance export is recent enough.
+    A real wipe (``dry_run: false``) needs ``confirm`` set to the exact phrase
+    and a full export (``GET /instance/export``) taken within
+    ``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24), unless ``skip_export_check`` is
+    set with an ``override_reason``. Deletes every customer row in one
+    transaction, then the media/deliverable files they point at, and leaves a
+    tombstone with no personal data. The caller's own account goes too, so the
+    session ends. ``retry_files: true`` on a wiped workspace retries file deletes
+    that failed. Afterwards the operator tears the instance down (exit runbook).
+
+    Refusals are 409 with the reason.
+    """
+    try:
+        if body.retry_files:
+            return workspace_wipe.retry_file_purge(db)
+        return workspace_wipe.wipe_workspace(
+            db,
+            actor_id=str(current_user.id),
+            confirm=body.confirm,
+            dry_run=body.dry_run,
+            skip_export_check=body.skip_export_check,
+            override_reason=body.override_reason,
+        )
+    except workspace_wipe.WipeRefused as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 @router.get("/account/export")

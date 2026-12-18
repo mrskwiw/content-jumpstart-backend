@@ -215,111 +215,74 @@ def export_client_data(client_id: str, db: Session) -> Dict:
     }
 
 
+def _export_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Serialize one table row (a column→value mapping), redacting secrets."""
+    out: Dict[str, Any] = {}
+    for name, value in row.items():
+        if name in _REDACTED_COLUMNS:
+            out[name] = "[REDACTED]"
+        elif name == "value" and row.get("is_encrypted"):
+            out[name] = "[ENCRYPTED]"
+        else:
+            out[name] = _json_safe(value)
+    return out
+
+
 def export_full_instance(db: Session) -> Dict:
     """Dump the entire instance database into one JSON bundle for migration.
 
     Superuser-only (enforced at the router). Every table is included so the
-    customer can migrate elsewhere; secret columns (password hashes, MFA secrets,
-    encrypted setting values) are redacted by ``_row_to_dict``.
+    customer can migrate elsewhere — enumerated from the ORM metadata plus the
+    raw-SQL cost tables, so a newly added table can't be silently left out (the
+    hand-written list it replaces had missed nine, incl. teams, media jobs and
+    post approvals). This is the "export first" half of a client exit, so it has
+    to be complete. Secret columns (password hashes, MFA secrets, OAuth tokens,
+    encrypted setting / instance-config values) are redacted.
 
     Distinct from ``export_user_data`` (one user's GDPR subject access) and from
     ``export_service.py`` (DOCX/PDF/CSV deliverables). See project/CLAUDE.md →
     "Export means three unrelated things".
     """
-    from backend.models import (
-        AuditLog,
-        Brief,
-        Client,
-        ClientKeyword,
-        Communication,
-        Conversation,
-        CreditPackage,
-        CreditTransaction,
-        DeletionAuditLog,
-        Deliverable,
-        Message,
-        MinedStory,
-        Post,
-        Project,
-        ResearchResult,
-        Run,
-        Setting,
-        StoryUsage,
-        StripeCustomer,
-        StripePayment,
-        TrendsInterestData,
-        TrendsKeywordInsight,
-        TrendsRelatedQuery,
-        TrendsSearch,
-        User,
-    )
+    from sqlalchemy import inspect as sqla_inspect, text
 
-    from backend.models import (
-        PlatformCredential,
-        PostMetric,
-        PostedContent,
-        ScheduledPost,
-    )
+    import backend.models  # noqa: F401 - registers every model on the metadata
+    from backend.database import Base
 
-    # (json key, model) — order roughly follows dependency order for readability.
-    tables = [
-        ("users", User),
-        ("credit_packages", CreditPackage),
-        ("credit_transactions", CreditTransaction),
-        ("clients", Client),
-        ("client_keywords", ClientKeyword),
-        ("projects", Project),
-        ("briefs", Brief),
-        ("runs", Run),
-        ("posts", Post),
-        ("deliverables", Deliverable),
-        ("research_results", ResearchResult),
-        ("trends_searches", TrendsSearch),
-        ("trends_interest_data", TrendsInterestData),
-        ("trends_related_queries", TrendsRelatedQuery),
-        ("trends_keyword_insights", TrendsKeywordInsight),
-        ("mined_stories", MinedStory),
-        ("story_usage", StoryUsage),
-        ("stripe_customers", StripeCustomer),
-        ("stripe_payments", StripePayment),
-        ("communications", Communication),
-        ("settings", Setting),
-        ("audit_log", AuditLog),
-        ("deletion_audit_log", DeletionAuditLog),
-        ("conversations", Conversation),
-        ("messages", Message),
-        ("platform_credentials", PlatformCredential),
-        ("scheduled_posts", ScheduledPost),
-        ("posted_content", PostedContent),
-        ("post_metrics", PostMetric),
-    ]
-
+    existing = set(sqla_inspect(db.bind).get_table_names())
     data: Dict[str, Any] = {}
     counts: Dict[str, int] = {}
-    for key, model in tables:
-        rows = _rows_to_list(db.query(model).all())
-        data[key] = rows
-        counts[key] = len(rows)
+    missing_tables: List[str] = []
+    for table in Base.metadata.sorted_tables:
+        if table.name not in existing:
+            missing_tables.append(table.name)
+            continue
+        rows = [_export_row(dict(r)) for r in db.execute(table.select()).mappings().all()]
+        data[table.name] = rows
+        counts[table.name] = len(rows)
 
     # Raw-SQL cost-tracking tables (no ORM model) — full dump for migration.
-    missing_tables: List[str] = []
     for raw_table in ("api_calls", "budget_alerts"):
-        rows = _raw_rows(db, raw_table, missing=missing_tables)
+        if raw_table not in existing:
+            missing_tables.append(raw_table)
+            continue
+        result = db.execute(text(f"SELECT * FROM {raw_table}"))  # nosec B608 - constant
+        rows = [_export_row(dict(r)) for r in result.mappings().all()]
         data[raw_table] = rows
         counts[raw_table] = len(rows)
     if missing_tables:
-        logger.warning("Instance export is PARTIAL — missing raw tables: %s", missing_tables)
+        logger.warning("Instance export is PARTIAL — missing tables: %s", missing_tables)
 
     return {
         "export_metadata": {
             "exported_at": datetime.utcnow().isoformat(),
             "format": "json",
-            "version": "1.0",
+            "version": "1.1",
             "scope": "instance",
             "partial": bool(missing_tables),
             "missing_tables": missing_tables,
             "row_counts": counts,
-            "redacted_columns": sorted(_REDACTED_COLUMNS) + ["settings.value (when encrypted)"],
+            "redacted_columns": sorted(_REDACTED_COLUMNS)
+            + ["settings.value / instance_config.value (when encrypted)"],
         },
         "data": data,
     }

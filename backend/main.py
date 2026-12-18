@@ -202,7 +202,15 @@ async def lifespan(app: FastAPI):
         )
         print(f">>   - Will seed: {user_count == 0 or force_admin_seed}")
 
-        if user_count == 0 or force_admin_seed:
+        from backend.services.workspace_wipe import admin_seed_blocked
+
+        workspace_closed = admin_seed_blocked(db)
+        if workspace_closed:
+            # Wiped for a client exit: zero users here is not a fresh install, and
+            # FORCE_ADMIN_SEED must not reopen it either (exit runbook).
+            print(">> Workspace is CLOSED (client exit) — admin seeding skipped")
+
+        if not workspace_closed and (user_count == 0 or force_admin_seed):
             if force_admin_seed and user_count > 0:
                 print(">> FORCE_ADMIN_SEED=true - Updating admin accounts...")
             else:

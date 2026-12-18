@@ -654,6 +654,15 @@ async def register_user(
     - New users inactive by default: Requires admin activation
     """
 
+    # A workspace wiped for a client exit stays closed (workspace_wipe).
+    from backend.services.workspace_wipe import is_workspace_closed
+
+    if is_workspace_closed(db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This workspace has been closed and no longer accepts sign-ups.",
+        )
+
     # TR-013: Enforce strong password policy
     is_valid, password_errors = password_policy.validate_password(user_data.password)
     if not is_valid:

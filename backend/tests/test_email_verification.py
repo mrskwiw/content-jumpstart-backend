@@ -57,6 +57,9 @@ async def test_register_schedules_verification_email():
     with (
         patch("backend.routers.auth.crud.get_user_by_email", return_value=None),
         patch("backend.routers.auth.crud.create_user", return_value=_user()),
+        # The db is a MagicMock; the closed-workspace check would read its truthy
+        # attributes as a tombstone and refuse (it fails closed by design).
+        patch("backend.services.workspace_wipe.is_workspace_closed", return_value=False),
     ):
         resp = await _register(
             MagicMock(),

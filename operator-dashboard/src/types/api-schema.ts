@@ -1960,7 +1960,10 @@ export interface paths {
          * Update Run
          * @description Update run.
          *
-         *     Authorization: TR-021 - User must own run's project
+         *     Authorization: superusers only. A run's status and error message decide
+         *     whether the reconciler refunds it (BUGS #286), so a project owner must not
+         *     be able to edit them (Codex review of 9138460). The dashboard never calls
+         *     this endpoint; the generator writes runs directly.
          */
         patch: operations["update_run_api_runs__run_id__patch"];
         trace?: never;
@@ -2272,6 +2275,39 @@ export interface paths {
         get: operations["export_instance_api_privacy_instance_export_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/privacy/instance/wipe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wipe Instance
+         * @description Wipe the whole workspace for a client exit (GDPR Art. 17, every table).
+         *
+         *     Superuser-only. **Dry run by default**: returns per-table row counts, the
+         *     files that would go, and whether a full-instance export is recent enough.
+         *     A real wipe (``dry_run: false``) needs ``confirm`` set to the exact phrase
+         *     and a full export (``GET /instance/export``) taken within
+         *     ``WIPE_EXPORT_MAX_AGE_HOURS`` (default 24), unless ``skip_export_check`` is
+         *     set with an ``override_reason``. Deletes every customer row in one
+         *     transaction, then the media/deliverable files they point at, and leaves a
+         *     tombstone with no personal data. The caller's own account goes too, so the
+         *     session ends. ``retry_files: true`` on a wiped workspace retries file deletes
+         *     that failed. Afterwards the operator tears the instance down (exit runbook).
+         *
+         *     Refusals are 409 with the reason.
+         */
+        post: operations["wipe_instance_api_privacy_instance_wipe_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8730,6 +8766,32 @@ export interface components {
             serpapi_api_key?: string | null;
         };
         /**
+         * WorkspaceWipeRequest
+         * @description Dry run by default; a real wipe needs ``dry_run=false`` and the typed phrase.
+         */
+        WorkspaceWipeRequest: {
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /** Confirm */
+            confirm?: string | null;
+            /**
+             * Skip Export Check
+             * @default false
+             */
+            skip_export_check: boolean;
+            /** Override Reason */
+            override_reason?: string | null;
+            /**
+             * Retry Files
+             * @description On an already-wiped workspace: retry the file deletes it could not finish.
+             * @default false
+             */
+            retry_files: boolean;
+        };
+        /**
          * Platform
          * @description Social media platforms supported by the system
          * @enum {string}
@@ -11948,6 +12010,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    wipe_instance_api_privacy_instance_wipe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceWipeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
