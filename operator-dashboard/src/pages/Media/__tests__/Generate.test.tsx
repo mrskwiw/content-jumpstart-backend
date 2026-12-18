@@ -85,6 +85,8 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
     const image = await screen.findByRole('option', { name: /image \(flux\) — from a post/i });
     expect(image).toBeDisabled();
     expect(await screen.findByText(/add visual/i)).toBeInTheDocument();
+    // Codex review of cd781ac: an image-only workspace is not "coming soon".
+    expect(screen.queryByText(/media generation is coming soon/i)).not.toBeInTheDocument();
   });
 
   it('shows the server reason for unavailable types (administrators get the missing key)', async () => {

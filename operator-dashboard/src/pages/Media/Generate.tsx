@@ -114,7 +114,7 @@ export default function MediaGenerate() {
         </p>
       </div>
 
-      {!pipelines.isLoading && !anyAvailable && (
+      {!pipelines.isLoading && !anyAvailable && !imagesFromPosts && (
         <div className="flex items-start gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>

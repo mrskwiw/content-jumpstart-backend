@@ -240,4 +240,23 @@ describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
     expect(m.createVisuals.mock.calls[1][0]).toEqual([{ post_id: 'p1', prompt: 'an edited prompt' }]);
     expect(m.createVisuals.mock.calls[0][1]).not.toBe(m.createVisuals.mock.calls[1][1]);
   });
+
+  it('an edited Generate after a lost response gets a new key; an unchanged retry keeps it (Codex review of 1bc21d0)', async () => {
+    m.createVisuals.mockRejectedValueOnce(new Error('response lost')).mockRejectedValueOnce(new Error('again'));
+    renderComposer();
+    const boxes = await writePrompts();
+    const generate = () => fireEvent.click(screen.getByRole('button', { name: /generate 2 images/i }));
+    generate();
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(1));
+    await screen.findByRole('alert');
+    generate(); // unchanged retry
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(2));
+    await screen.findByRole('alert');
+    fireEvent.change(boxes[0], { target: { value: 'edited after the failure' } });
+    generate(); // changed request
+    await waitFor(() => expect(m.createVisuals).toHaveBeenCalledTimes(3));
+    const keys = m.createVisuals.mock.calls.map((c) => c[1]);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[1]);
+  });
 });

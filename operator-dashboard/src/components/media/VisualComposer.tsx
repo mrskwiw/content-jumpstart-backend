@@ -86,7 +86,10 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
   const regenBusyRef = useRef<Set<string>>(new Set());
   const [regenBusy, setRegenBusy] = useState<Set<string>>(new Set());
   const [prompts, setPrompts] = useState<Record<string, string> | null>(null);
-  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  // The main Generate's key, bound to the exact items it was sent with: an unchanged
+  // retry reuses it (the server replays), a changed request gets a new one (the
+  // server would 409 a mismatch). Cleared on success (Codex review of 1bc21d0).
+  const confirmReq = useRef<{ key: string; signature: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
@@ -120,7 +123,7 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
     onMutate: () => setError(null),
     onSuccess: (items) => {
       setPrompts(Object.fromEntries(items.map((i) => [i.post_id, i.prompt])));
-      setConfirmKey(newKey());
+      confirmReq.current = null;
     },
     onError: (e) => setError(errorText(e)),
   });
@@ -130,8 +133,8 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
       mediaApi.createVisuals(items, key),
     onMutate: () => setError(null),
     onSuccess: (_r, vars) => {
-      // A finished confirm gets a fresh key; only a retry of the same one reuses it.
-      if (vars.key === confirmKey) setConfirmKey(newKey());
+      // A finished confirm gets a fresh key next time; only a retry reuses one.
+      if (vars.key === confirmReq.current?.key) confirmReq.current = null;
       qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
       qc.invalidateQueries({ queryKey: ['credits', 'balance'] });
     },
@@ -270,12 +273,14 @@ export function VisualComposer({ posts, preselectedIds, onChosen }: VisualCompos
           </div>
           <div className="flex gap-2">
             <Button
-              onClick={() =>
-                createMut.mutate({
-                  items: promptOrder.map((id) => ({ post_id: id, prompt: prompts[id].trim() })),
-                  key: confirmKey ?? newKey(),
-                })
-              }
+              onClick={() => {
+                const items = promptOrder.map((id) => ({ post_id: id, prompt: prompts[id].trim() }));
+                const signature = JSON.stringify(items);
+                if (confirmReq.current?.signature !== signature) {
+                  confirmReq.current = { key: newKey(), signature };
+                }
+                createMut.mutate({ items, key: confirmReq.current.key });
+              }}
               loading={createMut.isPending}
               disabled={count === 0 || tooPoor || promptOrder.some((id) => !prompts[id].trim())}
             >
