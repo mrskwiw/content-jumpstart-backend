@@ -74,6 +74,7 @@ from sqlalchemy.orm import Session
 from backend.database import Base
 from backend.models import Deliverable, InstanceConfig, MediaAsset, User
 from backend.services.account_erasure import RECOVERY_DAYS
+from backend.services.session_revocation_service import revoke_user_sessions
 from backend.services.media.storage import MediaStorage, StorageError, get_storage
 
 logger = logging.getLogger(__name__)
@@ -520,7 +521,12 @@ def close_workspace(
         users = db.query(User).filter(User.is_active.is_(True)).all()
         for user in users:
             setattr(user, "is_active", False)
-            setattr(user, "password_changed_at", now)  # revokes every session
+            # The session store, not password_changed_at: current tokens carry a
+            # password-fingerprint claim that ignores it, so without this a
+            # restore would bring pre-close sessions back.
+            revoke_user_sessions(
+                db, str(user.id), reason="workspace closed", cutoff=now, commit=False
+            )
         erase_after = now + timedelta(days=RECOVERY_DAYS)
         record: Dict[str, Any] = {
             "version": 1,

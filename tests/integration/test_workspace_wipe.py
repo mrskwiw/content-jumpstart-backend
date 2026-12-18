@@ -706,14 +706,13 @@ class TestThirtyDayRule:
         assert workspace_wipe.admin_seed_blocked(db_session) is True
 
     def test_closing_revokes_every_session(self, db_session, tmp_path):
+        from backend.models import RevokedToken
+
         _seed(db_session)
         _fresh_export(db_session)
         _close(db_session, tmp_path)
-        db_session.expire_all()
-        for user in db_session.query(User).all():
-            changed = user.password_changed_at
-            changed = changed if changed.tzinfo else changed.replace(tzinfo=timezone.utc)
-            assert changed == NOW
+        rows = db_session.query(RevokedToken).filter(RevokedToken.kind == "user").all()
+        assert sorted(r.subject for r in rows) == ["u-admin", "u-op"]
 
     def test_a_signed_in_admin_is_locked_out_at_once(self, client, db_session, tmp_path):
         _seed(db_session)
@@ -880,3 +879,37 @@ class TestThirtyDayRule:
         assert workspace_wipe._main(["erase-now"]) == 0
         assert db_session.query(User).count() == 0
         capsys.readouterr()
+
+
+class TestRestoreKeepsOldSessionsDead:
+    def test_a_token_from_before_the_close_stays_revoked_after_a_restore(
+        self, client, db_session, tmp_path
+    ):
+        _seed(db_session)
+        login = client.post(
+            "/api/auth/login",
+            json={
+                "email": "owner@customer.example",
+                "password": "Zx9!qWmp7Kt#",  # pragma: allowlist secret
+            },
+        )
+        assert login.status_code == 200, login.text
+        hdr = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        assert client.get("/api/privacy/account/export", headers=hdr).status_code == 200
+
+        now = datetime.now(timezone.utc) + timedelta(seconds=1)
+        _fresh_export(db_session, at=now)
+        _close(db_session, tmp_path, now=now)
+        workspace_wipe.restore_workspace(db_session, now=now + timedelta(minutes=1))
+
+        # Restored accounts sign in again; the pre-close token (a real one, with
+        # the password-fingerprint claim) must not come back to life.
+        assert client.get("/api/privacy/account/export", headers=hdr).status_code == 401
+        again = client.post(
+            "/api/auth/login",
+            json={
+                "email": "owner@customer.example",
+                "password": "Zx9!qWmp7Kt#",  # pragma: allowlist secret
+            },
+        )
+        assert again.status_code == 200, again.text
