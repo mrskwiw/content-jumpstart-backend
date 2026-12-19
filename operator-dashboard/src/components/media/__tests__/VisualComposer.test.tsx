@@ -401,6 +401,24 @@ describe('VisualComposer alt text (MEDIA-FOLLOWUPS task 9)', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'Late edit'));
   });
 
+  it('logs a failed save-on-close instead of swallowing it (final review)', async () => {
+    chosenStatus();
+    const failure = new Error('Network Error');
+    update.mockRejectedValue(failure);
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { wrapper } = renderWithProviders();
+      const view = render(<VisualComposer posts={[POSTS[0]]} />, { wrapper });
+      fireEvent.change(await screen.findByLabelText(ALT_LABEL), { target: { value: 'Late edit' } });
+      view.unmount();
+      await waitFor(() =>
+        expect(logged).toHaveBeenCalledWith(expect.stringMatching(/alt text/i), failure),
+      );
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it('caps input at 1000 characters', async () => {
     chosenStatus();
     renderComposer({ posts: [POSTS[0]] });

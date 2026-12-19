@@ -442,7 +442,10 @@ function AltTextField({ postId, saved, onSaved }: AltTextFieldProps) {
       postsApi
         .updateAltText(id, d)
         .then((post) => done(post?.imageAltText ?? d))
-        .catch(() => undefined);
+        .catch((e: unknown) => {
+          // The dialog is gone, so there is nowhere to show it; never swallow it.
+          console.error(`Failed to save alt text for post ${id} on close:`, e);
+        });
     };
   }, []);
 
