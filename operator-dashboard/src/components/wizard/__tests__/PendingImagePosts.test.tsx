@@ -62,6 +62,19 @@ describe('PendingImagePosts (Codex review of cbf2fe8)', () => {
     expect(pendingImagePostsRequests('p1')).toHaveLength(1);
   });
 
+  it('treats a duplicate 409 as already made: clears the request and says so (final review)', async () => {
+    imagePostsRequest(input);
+    create.mockRejectedValue({
+      response: { status: 409, data: { detail: 'An identical batch was just created', duplicate_of: 'run-9' } },
+    });
+    render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    expect(await screen.findByText('These image posts were already created.')).toBeInTheDocument();
+    expect(pendingImagePostsRequests('p1')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /finish image posts/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/identical batch/i)).not.toBeInTheDocument();
+  });
+
   it('can be dismissed, forgetting the request', () => {
     imagePostsRequest(input);
     render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);

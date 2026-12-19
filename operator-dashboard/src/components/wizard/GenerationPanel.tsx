@@ -138,6 +138,10 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       onStartedRef.current?.(run);
     } catch (e) {
       if (isDuplicateBatch(e)) {
+        // The server's record for this key is now failed: a later resend with it would be
+        // reclaimed and could create a second, charged batch. Forget it; "Create it again"
+        // records a fresh request of its own (final review).
+        clearImagePostsRequest(input, key);
         setImagePhase('duplicate');
         return;
       }

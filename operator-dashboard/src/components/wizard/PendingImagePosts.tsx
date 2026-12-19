@@ -9,6 +9,21 @@ import {
   type StoredImagePostsRequest,
 } from '@/utils/imagePostsRequest';
 
+type DuplicateError = {
+  response?: { status?: number; data?: { duplicate_of?: string } };
+};
+
+/**
+ * Whether the server refused the resend because an identical batch already exists.
+ *
+ * @param e - The thrown error
+ * @returns True for a 409 that names the batch it duplicates
+ */
+function isAlreadyMade(e: unknown): boolean {
+  const err = e as DuplicateError | null;
+  return err?.response?.status === 409 && !!err.response?.data?.duplicate_of;
+}
+
 export interface PendingImagePostsProps {
   projectId: string;
   /** Called after the image posts exist (so the caller can reload its posts). */
@@ -32,18 +47,36 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
   const next = () => setPending(pendingImagePostsRequests(projectId)[0] ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  if (!pending) return null;
+  if (!pending) {
+    if (!notice) return null;
+    return (
+      <div role="status" className="rounded-md border border-neutral-200 bg-white p-3 text-sm text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
+        {notice}
+      </div>
+    );
+  }
 
   const finish = async () => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await mediaApi.createImagePosts(pending.input, pending.key, pending.allowDuplicate === true);
       clearImagePostsRequest(pending.input, pending.key);
       next();
       onDone();
     } catch (e) {
+      if (isAlreadyMade(e)) {
+        // The batch exists; resending later could reclaim the key and charge again
+        // (final review). Forget the request and say so.
+        clearImagePostsRequest(pending.input, pending.key);
+        setNotice('These image posts were already created.');
+        next();
+        onDone();
+        return;
+      }
       setError(getApiErrorMessage(e));
     } finally {
       setBusy(false);
@@ -57,6 +90,7 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
       <span className="flex-1">
         {n} image {n === 1 ? 'post' : 'posts'} may not have been created. Finishing is safe: posts
         that already exist aren't made or charged again.
+        {notice && <span className="mt-1 block">{notice}</span>}
         {error && <span className="mt-1 block text-red-700 dark:text-red-300">{error}</span>}
       </span>
       <Button size="sm" onClick={finish} loading={busy}>

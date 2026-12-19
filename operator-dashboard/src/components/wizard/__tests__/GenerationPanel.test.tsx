@@ -152,6 +152,18 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
     expect(screen.getByRole('button', { name: 'Create it again' })).toBeInTheDocument();
   });
 
+  it('duplicate 409 clears the stored request so no banner can resend it (final review)', async () => {
+    renderPanel();
+    await startAndHit(duplicate409);
+    await screen.findByText('You just made this batch.');
+    const stored = Object.keys(localStorage).filter((k) => k.startsWith('wizard_image_posts_v2:'));
+    expect(stored).toEqual([]);
+    const { pendingImagePostsRequests } = jest.requireActual('@/utils/imagePostsRequest') as {
+      pendingImagePostsRequests: (projectId: string) => unknown[];
+    };
+    expect(pendingImagePostsRequests('proj-1')).toEqual([]);
+  });
+
   it('open content review navigates', async () => {
     renderPanel();
     await startAndHit(duplicate409);
