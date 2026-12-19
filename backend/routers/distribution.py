@@ -91,6 +91,10 @@ class ScheduledPostOut(BaseModel):
     # as AI-generated when published (server-computed; the rule lives in disclosure.py).
     ai_generated: Optional[bool] = None
     will_disclose: bool = False
+    # The linked Post (when scheduled from one), and whether an image is attached. Server-
+    # computed from media_url so the Calendar never sees the internal media reference.
+    post_id: Optional[str] = None
+    has_media: bool = False
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -102,6 +106,7 @@ def _post_out(
     ``will_disclose`` precomputed in bulk (orchestrator.disclosure_for_many) to avoid N+1."""
     out = ScheduledPostOut.model_validate(sp)
     out.is_active = orchestrator.scheduled_post_is_active(sp)
+    out.has_media = bool(sp.media_url)
     out.will_disclose = orchestrator._disclose(db, sp) if will_disclose is None else will_disclose
     return out
 
@@ -419,6 +424,32 @@ def publish_now(
     if sp.status == "posted":
         raise HTTPException(status_code=409, detail="Already posted")
     return _post_out(orchestrator.publish_now(db, sp), db)
+
+
+class AttachMediaBody(BaseModel):
+    """``media_asset_id`` null removes the image."""
+
+    media_asset_id: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.put("/scheduled/{scheduled_post_id}/media", response_model=ScheduledPostOut)
+def attach_media(
+    scheduled_post_id: str,
+    body: AttachMediaBody,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Attach or remove the image on a pending scheduled post (404 / 409 / 400 per the rules)."""
+    try:
+        sp = orchestrator.attach_media(db, current_user.id, scheduled_post_id, body.media_asset_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _post_out(sp, db)
 
 
 @router.post("/process-due")

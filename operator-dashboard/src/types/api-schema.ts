@@ -2682,6 +2682,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/distribution/scheduled/{scheduled_post_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach Media
+         * @description Attach or remove the image on a pending scheduled post (404 / 409 / 400 per the rules).
+         */
+        put: operations["attach_media_api_distribution_scheduled__scheduled_post_id__media_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/distribution/process-due": {
         parameters: {
             query?: never;
@@ -5558,6 +5578,14 @@ export interface components {
             pull_quotes: string[];
         };
         /**
+         * AttachMediaBody
+         * @description ``media_asset_id`` null removes the image.
+         */
+        AttachMediaBody: {
+            /** Media Asset Id */
+            media_asset_id?: string | null;
+        };
+        /**
          * AvailableStoriesRequest
          * @description Request for getting available stories (excluding used on platform)
          */
@@ -8269,6 +8297,13 @@ export interface components {
              * @default false
              */
             will_disclose: boolean;
+            /** Post Id */
+            post_id?: string | null;
+            /**
+             * Has Media
+             * @default false
+             */
+            has_media: boolean;
         };
         /**
          * SearchHistoryResponse
@@ -12820,6 +12855,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledPostOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_media_api_distribution_scheduled__scheduled_post_id__media_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheduled_post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachMediaBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

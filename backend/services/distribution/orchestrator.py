@@ -333,6 +333,66 @@ def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> Non
         )
 
 
+#: A pending post this close to (or past) its publish time can no longer change its image:
+#: the scheduler may claim it at any moment. The Calendar mirrors this as ADD_VISUAL_CUTOFF_MS.
+ADD_VISUAL_CUTOFF = timedelta(minutes=30)
+
+
+def attach_media(
+    db: Session, user_id: str, scheduled_post_id: str, media_asset_id: Optional[str]
+) -> ScheduledPost:
+    """Attach (or, with ``None``, remove) the image on one of the caller's pending posts.
+
+    Rules run in order: ownership (LookupError), still pending (PermissionError), outside the
+    30-minute cutoff (PermissionError), image-capable platform (ValueError), owned asset
+    (LookupError), and an image-format linked post keeps its image (ValueError). The write is a
+    conditional UPDATE on ``status='pending'`` so it loses cleanly to a scheduler claim: zero
+    rows updated raises PermissionError and leaves ``media_url`` untouched.
+    """
+    sp = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == scheduled_post_id, ScheduledPost.user_id == user_id)
+        .first()
+    )
+    if sp is None:
+        raise LookupError("Scheduled post not found")
+    not_waiting = "This post is no longer waiting to publish"
+    if sp.status != "pending":
+        raise PermissionError(not_waiting)
+    when = sp.scheduled_for
+    if when.tzinfo is None:  # naive (SQLite) timestamps are UTC
+        when = when.replace(tzinfo=timezone.utc)
+    if when - _now() <= ADD_VISUAL_CUTOFF:
+        raise PermissionError("Too close to publish time to change the image")
+    media_url: Optional[str] = None
+    if media_asset_id is not None:
+        if sp.platform not in IMAGE_PLATFORMS:
+            raise ValueError(
+                f"{sp.platform.capitalize()} can't publish an image here yet; "
+                "use Facebook, Instagram, Threads, Pinterest, LinkedIn, X or Bluesky"
+            )
+        media_url = f"{_MEDIA_REF_PREFIX}{media_asset_id}"
+        try:
+            _owned_media_asset(db, user_id, media_url)
+        except ValueError:
+            raise LookupError("Image not found") from None
+    elif sp.post_id:
+        linked = _accessible_post(db, user_id, sp.post_id)
+        if linked is not None and getattr(linked, "post_format", None) == "image":
+            raise ValueError("An image post needs its image")
+    updated = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == "pending")
+        .update({ScheduledPost.media_url: media_url}, synchronize_session=False)
+    )
+    if updated == 0:
+        db.rollback()
+        raise PermissionError(not_waiting)
+    db.commit()
+    db.refresh(sp)
+    return sp
+
+
 def _default_media_from_post(db: Session, user_id: str, post_id: str) -> Optional[str]:
     """MEDIA-WIZARD-01: a linked post's chosen visual, as a media reference.
 

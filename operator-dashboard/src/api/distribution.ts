@@ -26,7 +26,16 @@ export interface ScheduledPost {
   // treated as AI), and whether the post WILL be disclosed when published.
   ai_generated?: boolean | null;
   will_disclose: boolean;
+  // The linked Post (when scheduled from one), and whether an image is attached.
+  post_id?: string | null;
+  has_media?: boolean;
 }
+
+/**
+ * A pending post this close to (or past) its publish time can no longer change its image.
+ * Mirrors the backend's `ADD_VISUAL_CUTOFF` (30 minutes).
+ */
+export const ADD_VISUAL_CUTOFF_MS = 30 * 60 * 1000;
 
 export interface OAuthStatus {
   configured: string[];
@@ -95,6 +104,19 @@ export const distributionApi = {
   },
   async publishNow(id: string): Promise<ScheduledPost> {
     const { data } = await apiClient.post<ScheduledPost>(`/api/distribution/publish/${id}`);
+    return data;
+  },
+  /**
+   * Attach an image to a pending scheduled post, or remove it with `null`.
+   * Rejects with 404 (not found / image not found), 409 (no longer pending, or within the
+   * 30-minute cutoff) or 400 (platform can't carry an image / an image post needs its image).
+   * @param id Scheduled post id.
+   * @param mediaAssetId The caller's media asset id, or null to remove the image.
+   */
+  async attachMedia(id: string, mediaAssetId: string | null): Promise<ScheduledPost> {
+    const { data } = await apiClient.put<ScheduledPost>(`/api/distribution/scheduled/${id}/media`, {
+      media_asset_id: mediaAssetId,
+    });
     return data;
   },
 };

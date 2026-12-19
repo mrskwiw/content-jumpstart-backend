@@ -6307,6 +6307,65 @@
         }
       }
     },
+    "/api/distribution/scheduled/{scheduled_post_id}/media": {
+      "put": {
+        "tags": [
+          "Distribution",
+          "Distribution"
+        ],
+        "summary": "Attach Media",
+        "description": "Attach or remove the image on a pending scheduled post (404 / 409 / 400 per the rules).",
+        "operationId": "attach_media_api_distribution_scheduled__scheduled_post_id__media_put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheduled_post_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scheduled Post Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachMediaBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledPostOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/distribution/process-due": {
       "post": {
         "tags": [
@@ -11999,6 +12058,25 @@
         ],
         "title": "AtomizeResponse",
         "description": "A numbered thread plus standalone pull-quote candidates."
+      },
+      "AttachMediaBody": {
+        "properties": {
+          "media_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Asset Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AttachMediaBody",
+        "description": "``media_asset_id`` null removes the image."
       },
       "AvailableStoriesRequest": {
         "properties": {
@@ -19451,6 +19529,22 @@
           "will_disclose": {
             "type": "boolean",
             "title": "Will Disclose",
+            "default": false
+          },
+          "post_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Id"
+          },
+          "has_media": {
+            "type": "boolean",
+            "title": "Has Media",
             "default": false
           }
         },
