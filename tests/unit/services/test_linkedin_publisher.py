@@ -167,7 +167,10 @@ def test_gives_up_after_three_retries(net):
     p = _pub()
     r = p.publish("hi", "https://img/x.jpg")
     assert not r.success
-    assert "PROCESSING" in r.error
+    assert r.error == (
+        "LinkedIn was still processing the image after 3 retries: "
+        "Media asset is still PROCESSING."
+    )
     assert p.sleeps == [2, 4, 8]
     assert len(net.posts()) == 4
 
@@ -176,7 +179,8 @@ def test_non_media_4xx_does_not_retry(net):
     net.post_responses = [_Resp(400, text="bad commentary")]
     p = _pub()
     r = p.publish("hi")
-    assert not r.success and "400" in r.error
+    assert not r.success
+    assert r.error == "LinkedIn rejected the post (HTTP 400): bad commentary."
     assert p.sleeps == []
 
 
@@ -184,7 +188,7 @@ def test_upload_failure_returns_error_and_no_post_call(net):
     net.put_response = _Resp(403, text="forbidden")
     r = _pub().publish("hi", "https://img/x.jpg")
     assert not r.success
-    assert "upload" in r.error.lower()
+    assert r.error == "LinkedIn did not accept the image upload (HTTP 403): forbidden."
     assert net.posts() == []
 
 
@@ -197,3 +201,39 @@ def test_image_payload_error_surfaces_as_result_error(net, monkeypatch):
     assert not r.success
     assert r.error == "Unsupported image type"
     assert net.posts() == []
+
+
+def test_rejected_post_prefers_json_message_over_raw_body(net):
+    net.post_responses = [_Resp(422, text='{"message":"Duplicate content."}')]
+    r = _pub().publish("hi")
+    assert r.error == "LinkedIn rejected the post (HTTP 422): Duplicate content."
+
+
+def test_rejected_post_truncates_non_json_body_to_300_chars(net):
+    net.post_responses = [_Resp(400, text="x" * 500)]
+    r = _pub().publish("hi")
+    assert r.error == f"LinkedIn rejected the post (HTTP 400): {'x' * 300}."
+
+
+def test_catch_all_non_json_initialize_upload_is_a_sentence(net, monkeypatch):
+    class BadJson(_Resp):
+        def json(self):
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    orig = net.post
+
+    def post(url, **kw):
+        if url.endswith("/images?action=initializeUpload"):
+            net.calls.append(("POST", url, kw))
+            return BadJson(200)
+        return orig(url, **kw)
+
+    monkeypatch.setattr(requests, "post", post)
+    r = _pub().publish("hi", "https://img/x.jpg")
+    assert r.error == ("LinkedIn publish failed: Expecting value: line 1 column 1 (char 0).")
+
+
+def test_catch_all_missing_sub_is_a_sentence(net, monkeypatch):
+    monkeypatch.setattr(requests, "get", lambda url, **kw: _Resp(200, {}))
+    r = _pub().publish("hi")
+    assert r.error == "LinkedIn publish failed: missing 'sub' in the profile response."

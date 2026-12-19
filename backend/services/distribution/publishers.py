@@ -14,6 +14,7 @@ credential) to route every publish to the stub — safe for demos and tests.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -175,10 +176,28 @@ class LinkedInPublisher(BasePublisher):
         }
 
     @staticmethod
-    def _failure(resp) -> PublishResult:
+    def _detail(resp) -> str:
+        """LinkedIn's JSON ``message`` if present, else the first 300 chars of the body."""
+        text = (resp.text or "").strip()
+        try:
+            msg = json.loads(text).get("message")
+            if isinstance(msg, str) and msg.strip():
+                return msg.strip()
+        except (ValueError, AttributeError):
+            pass
+        return text[:300]
+
+    @staticmethod
+    def _sentence(lead: str, detail: str) -> str:
+        """``lead: detail.`` (or ``lead.`` when there is no detail), ending in one period."""
+        detail = detail.strip().rstrip(".")
+        return f"{lead}: {detail}." if detail else f"{lead}."
+
+    @classmethod
+    def _failure(cls, resp, what: str = "LinkedIn rejected the post") -> PublishResult:
         return PublishResult(
             success=False,
-            error=f"LinkedIn API {resp.status_code}: {resp.text[:300]}",
+            error=cls._sentence(f"{what} (HTTP {resp.status_code})", cls._detail(resp)),
             retryable=resp.status_code >= 500 or resp.status_code == 429,
         )
 
@@ -194,7 +213,7 @@ class LinkedInPublisher(BasePublisher):
             timeout=30,
         )
         if init.status_code not in (200, 201):
-            return None, self._failure(init).error
+            return None, self._failure(init, "LinkedIn rejected the image upload request").error
         value = init.json().get("value") or {}
         upload_url, image_urn = value.get("uploadUrl"), value.get("image")
         if not upload_url or not image_urn:
@@ -209,7 +228,7 @@ class LinkedInPublisher(BasePublisher):
             timeout=60,
         )
         if put.status_code not in (200, 201):
-            return None, f"LinkedIn image upload failed ({put.status_code}): {put.text[:300]}"
+            return None, self._failure(put, "LinkedIn did not accept the image upload").error
         return image_urn, None
 
     def publish(
@@ -272,10 +291,21 @@ class LinkedInPublisher(BasePublisher):
                 if not_ready and delays:
                     self.sleep(delays.pop(0))
                     continue
+                if not_ready:
+                    return PublishResult(
+                        success=False,
+                        error=self._sentence(
+                            f"LinkedIn was still processing the image after "
+                            f"{len(_MEDIA_RETRY_DELAYS)} retries",
+                            self._detail(resp),
+                        ),
+                    )
                 return self._failure(resp)
         except Exception as e:  # network / auth / parse
             logger.warning("LinkedIn publish failed: %s", e)
-            return PublishResult(success=False, error=str(e))
+            return PublishResult(
+                success=False, error=self._sentence("LinkedIn publish failed", str(e))
+            )
 
     def _person_urn(self, headers: dict) -> str:
         import requests
@@ -288,7 +318,10 @@ class LinkedInPublisher(BasePublisher):
         # author URN (equivalent to persisting the id at connect time).
         resp = requests.get(f"{self.BASE_URL}/userinfo", headers=headers, timeout=30)
         resp.raise_for_status()
-        return f"urn:li:person:{resp.json()['sub']}"
+        sub = resp.json().get("sub")
+        if not sub:
+            raise ValueError("missing 'sub' in the profile response")
+        return f"urn:li:person:{sub}"
 
 
 _HTTP_TIMEOUT = 30
