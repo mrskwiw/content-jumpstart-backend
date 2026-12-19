@@ -39,7 +39,7 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
     setBusy(true);
     setError(null);
     try {
-      await mediaApi.createImagePosts(pending.input, pending.key);
+      await mediaApi.createImagePosts(pending.input, pending.key, pending.allowDuplicate === true);
       clearImagePostsRequest(pending.input, pending.key);
       next();
       onDone();

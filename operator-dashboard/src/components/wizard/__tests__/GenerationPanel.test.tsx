@@ -178,6 +178,39 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
     expect(stored.map((k) => localStorage.getItem(k)).join()).not.toContain(firstKey);
   });
 
+  it('a failed create-again retries with the flag and the same key, from the stored record', async () => {
+    renderPanel();
+    await startAndHit(duplicate409);
+    createImagePosts.mockRejectedValueOnce({ message: 'Network Error' });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Create it again' }));
+    });
+    const stored = Object.keys(localStorage).filter((k) => k.startsWith('wizard_image_posts_v2:'));
+    expect(stored.map((k) => localStorage.getItem(k)).join()).toContain('"allowDuplicate":true');
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /retry image posts/i }));
+    });
+    const [, key2, allow2] = createImagePosts.mock.calls[1];
+    const [, key3, allow3] = createImagePosts.mock.calls[2];
+    expect(allow2).toBe(true);
+    expect(allow3).toBe(true);
+    expect(key3).toBe(key2);
+  });
+
+  it('a later different request after a create-again does not send the flag', async () => {
+    const onStarted = renderPanel();
+    await startAndHit(duplicate409);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Create it again' }));
+    });
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
+    // The create-again request succeeded and is gone; a new send of the same input is fresh.
+    const stored = Object.keys(localStorage).filter((k) => k.startsWith('wizard_image_posts_v2:'));
+    expect(stored).toEqual([]);
+    const { imagePostsRequest } = jest.requireActual('@/utils/imagePostsRequest');
+    expect(imagePostsRequest({ projectId: 'proj-1', count: 2, captions: true, topics: [] }).allowDuplicate).toBeUndefined();
+  });
+
   it('in-progress 409 shows its message without the choice', async () => {
     renderPanel();
     await startAndHit({ response: { status: 409, data: { detail: 'This request is already being processed' } } });

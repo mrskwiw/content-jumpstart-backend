@@ -101,14 +101,14 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   const [imagePhase, setImagePhase] = useState<'idle' | 'creating' | 'error' | 'duplicate' | 'done'>('idle');
   const [imageError, setImageError] = useState<string | null>(null);
   const navigate = useNavigate();
-  // Set once the user chose "Create it again", so a retry of that request keeps the flag.
-  const allowDuplicateRef = useRef(false);
   // The text run to hand the parent once the image posts exist (null: images only).
   const pendingRunRef = useRef<Run | null>(null);
 
   /**
-   * Send the image-posts request, reusing its stored key. A 409 naming a duplicate
-   * batch opens the choice instead of an error.
+   * Send the image-posts request, reusing its stored key. `allow_duplicate` comes only
+   * from that stored request (set when the user chose "Create it again" for it), so a
+   * different request never inherits it. A 409 naming a duplicate batch opens the
+   * choice instead of an error.
    */
   const createImages = useCallback(async () => {
     if (!imagePosts || imagePosts.count <= 0) return;
@@ -118,11 +118,11 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       captions: imagePosts.captions,
       topics: customTopics ?? [],
     };
-    const { key } = imagePostsRequest(input);
+    const { key, allowDuplicate } = imagePostsRequest(input);
     setImagePhase('creating');
     setImageError(null);
     try {
-      const result = await mediaApi.createImagePosts(input, key, allowDuplicateRef.current);
+      const result = await mediaApi.createImagePosts(input, key, allowDuplicate === true);
       // Built from the response, never fetched: once the posts exist nothing may fail
       // and invite a retry (Codex review of 49ce613).
       const run: Run = pendingRunRef.current ?? {
@@ -148,7 +148,8 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
 
   /**
    * Resend the request as a deliberate repeat: drop the stored request so it gets a new
-   * idempotency key, and ask the server to allow the duplicate.
+   * idempotency key, recorded with the allow-duplicate choice so a retry or a reload
+   * keeps it.
    */
   const createAgain = useCallback(() => {
     if (!imagePosts || imagePosts.count <= 0) return;
@@ -159,7 +160,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       topics: customTopics ?? [],
     };
     clearImagePostsRequest(input);
-    allowDuplicateRef.current = true;
+    imagePostsRequest(input, true);
     void createImages();
   }, [imagePosts, projectId, customTopics, createImages]);
 
