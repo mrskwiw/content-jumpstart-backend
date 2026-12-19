@@ -215,7 +215,7 @@
       }
     },
     "11": {
-      "description": "MEDIA-FOLLOWUPS: posts.image_alt_text holds the alt text sent with the post's visual to publishers; defaulted from the image prompt when a visual is chosen, editable via PATCH. Nullable.",
+      "description": "MEDIA-FOLLOWUPS: posts.image_alt_text holds the alt text sent with the post's visual to publishers; defaulted from the image prompt when a visual is chosen, editable via PATCH. Nullable. MEDIA-FOLLOWUPS C: new table request_records (claims on user+scope+idempotency key, request_hash for the 10-minute duplicate window); a new table, so existing databases get it whole from Base.metadata.create_all in init_db and there are no columns to add.",
       "posts": {
         "add_columns": [
           {
@@ -225,6 +225,10 @@
             "default": null
           }
         ]
+      },
+      "request_records": {
+        "create_table": "Base.metadata.create_all (init_db); see scripts/schema.sql",
+        "add_columns": []
       }
     }
   }

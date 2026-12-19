@@ -9,14 +9,20 @@ availability, and the project's move from draft to qa.
 """
 
 import json
+import os
+import threading
+import time
+import uuid
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
-from backend.models import Client, Project, Run, User
+from backend.models import Client, Project, RequestRecord, Run, User
 from backend.models.credit import CreditTransaction
 from backend.models.post import Post
 from backend.pricing.credit_pricing import CONTENT_COSTS
-from backend.services import credit_lots, credit_service
+from backend.services import credit_lots, credit_service, request_records
 from backend.services.media import image_posts, visuals
 from backend.utils.auth import create_access_token, get_password_hash
 
@@ -109,6 +115,12 @@ def _confirm(client, user, pid, count=3, captions=True, key="key-0001", **extra)
 
 def _balance(db, uid):
     return credit_service.live_balance(db, uid)
+
+
+def _forget_claims(db, user_id):
+    """A batch made before request_records existed: only the Run.logs check is left."""
+    db.query(RequestRecord).filter(RequestRecord.user_id == user_id).delete()
+    db.commit()
 
 
 # ── estimate ──────────────────────────────────────────────────────────────────
@@ -312,6 +324,7 @@ def test_concurrent_insert_of_the_same_run_replays(db_session, dry, claude, monk
     u = _user(db_session, "ip-i4", credits=100)
     pid = _project(db_session, u.id, "i4")
     first = image_posts.create_image_posts(db_session, u, pid, 1, True, None, "twin-key-1")
+    _forget_claims(db_session, u.id)
     calls = {"n": 0}
     real = image_posts._existing_batch
 
@@ -537,6 +550,7 @@ def test_a_twin_that_finished_while_we_wrote_is_replayed(db_session, dry, claude
     u = _user(db_session, "ip-i6", credits=100)
     pid = _project(db_session, u.id, "i6")
     first = image_posts.create_image_posts(db_session, u, pid, 1, True, None, "twin-key-2")
+    _forget_claims(db_session, u.id)
     calls = {"n": 0}
     real = image_posts._existing_batch
 
@@ -555,6 +569,7 @@ def test_a_changed_twin_found_under_the_lock_is_409(db_session, dry, claude, mon
     u = _user(db_session, "ip-i7", credits=100)
     pid = _project(db_session, u.id, "i7")
     image_posts.create_image_posts(db_session, u, pid, 1, True, None, "twin-key-3")
+    _forget_claims(db_session, u.id)
     calls = {"n": 0}
     real = image_posts._existing_batch
 
@@ -607,3 +622,256 @@ def test_image_post_schedules_where_images_are_published(db_session, dry, claude
         db_session, u.id, post_id, platform=platform, media_url="https://example.com/a.png"
     )
     assert sp.media_url == "https://example.com/a.png"
+
+
+# ── MEDIA-FOLLOWUPS C: request_records claim + duplicate window ───────────────
+
+
+def _claim_of(db, user_id, key):
+    db.expire_all()
+    return db.get(RequestRecord, request_records.record_id(user_id, "image_posts", key))
+
+
+def test_second_identical_request_other_key_409_duplicate_of(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d1", credits=100)
+    pid = _project(db_session, u.id, "d1")
+    first = _confirm(client, u, pid, count=2, key="tab-one-key").json()
+    r = _confirm(client, u, pid, count=2, key="tab-two-key")
+    assert r.status_code == 409
+    assert r.json() == {
+        "detail": "An identical batch was just created",
+        "duplicate_of": first["run"]["id"],
+    }
+    assert len(claude.calls) == 1
+    assert _balance(db_session, u.id) == 100 - 2 * CAPTION
+    assert db_session.query(Run).filter(Run.project_id == pid).count() == 1
+    # The refused claim is released, so it never blocks a deliberate retry.
+    assert _claim_of(db_session, u.id, "tab-two-key").status == "failed"
+
+
+def test_a_different_request_is_not_a_duplicate(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d2", credits=100)
+    pid = _project(db_session, u.id, "d2")
+    assert _confirm(client, u, pid, count=2, key="tab-one-key").status_code == 200
+    assert _confirm(client, u, pid, count=3, key="tab-two-key").status_code == 200
+    assert _confirm(client, u, pid, count=2, key="tab-three-key", topics=["x"]).status_code == 200
+
+
+def test_allow_duplicate_creates_second_batch_and_charges(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d3", credits=100)
+    pid = _project(db_session, u.id, "d3")
+    first = _confirm(client, u, pid, count=2, key="tab-one-key").json()
+    assert _confirm(client, u, pid, count=2, key="tab-two-key").status_code == 409
+    # "Create it again": the client resends the same request with allow_duplicate.
+    r = _confirm(client, u, pid, count=2, key="tab-two-key", allow_duplicate=True)
+    assert r.status_code == 200, r.text
+    second = r.json()
+    assert second["replayed"] is False
+    assert second["run"]["id"] != first["run"]["id"]
+    assert len(claude.calls) == 2
+    assert _balance(db_session, u.id) == 100 - 4 * CAPTION
+    assert db_session.query(Post).filter(Post.project_id == pid).count() == 4
+    assert _claim_of(db_session, u.id, "tab-two-key").status == "completed"
+
+
+def test_same_key_retry_still_replays(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d4", credits=100)
+    pid = _project(db_session, u.id, "d4")
+    first = _confirm(client, u, pid, count=2, key="retry-key-1").json()
+    rec = _claim_of(db_session, u.id, "retry-key-1")
+    assert rec.status == "completed" and rec.result_ref == first["run"]["id"]
+    again = _confirm(client, u, pid, count=2, key="retry-key-1")
+    assert again.status_code == 200
+    assert again.json()["replayed"] is True
+    assert again.json()["run"]["id"] == first["run"]["id"]
+    assert len(claude.calls) == 1
+    assert _balance(db_session, u.id) == 100 - 2 * CAPTION
+
+
+def test_requests_without_a_key_still_get_the_duplicate_window(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d5", credits=100)
+    pid = _project(db_session, u.id, "d5")
+    first = _confirm(client, u, pid, count=1, key=None)
+    assert first.status_code == 200
+    r = _confirm(client, u, pid, count=1, key=None)
+    assert r.status_code == 409
+    assert r.json()["duplicate_of"] == first.json()["run"]["id"]
+    assert len(claude.calls) == 1
+
+
+def test_a_key_in_progress_is_409_without_writing(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d6", credits=100)
+    pid = _project(db_session, u.id, "d6")
+    request_records.claim(
+        db_session, user_id=u.id, scope="image_posts", key="busy-key-1", req_hash="h"
+    )
+    r = _confirm(client, u, pid, count=1, key="busy-key-1")
+    assert r.status_code == 409
+    assert r.json() == {"detail": "This request is already being processed"}
+    assert claude.calls == []
+    assert _claim_of(db_session, u.id, "busy-key-1").status == "in_progress"  # not ours
+
+
+def test_failure_marks_record_failed_and_retry_works(client, db_session, dry, monkeypatch):
+    u = _user(db_session, "ip-d7", credits=100)
+    pid = _project(db_session, u.id, "d7")
+    bad = _FakeClaude(text="sorry, no JSON today")
+    monkeypatch.setattr(image_posts, "_writer_client", lambda: bad)
+    assert _confirm(client, u, pid, count=2, key="flaky-key-1").status_code == 502
+    assert _claim_of(db_session, u.id, "flaky-key-1").status == "failed"
+    good = _FakeClaude()
+    monkeypatch.setattr(image_posts, "_writer_client", lambda: good)
+    r = _confirm(client, u, pid, count=2, key="flaky-key-1")
+    assert r.status_code == 200, r.text
+    assert r.json()["replayed"] is False
+    assert _claim_of(db_session, u.id, "flaky-key-1").status == "completed"
+    assert _balance(db_session, u.id) == 100 - 2 * CAPTION
+
+
+def test_a_failed_debit_marks_the_record_failed(client, db_session, dry, claude, monkeypatch):
+    u = _user(db_session, "ip-d8", credits=100)
+    pid = _project(db_session, u.id, "d8")
+
+    def broke(*a, **k):
+        raise credit_service.InsufficientCreditsError("Insufficient credits")
+
+    monkeypatch.setattr(credit_service, "deduct_credits", broke)
+    assert _confirm(client, u, pid, count=2, key="broke-key-1").status_code == 402
+    assert _claim_of(db_session, u.id, "broke-key-1").status == "failed"
+
+
+def test_a_changed_retry_leaves_the_completed_record_alone(client, db_session, dry, claude):
+    u = _user(db_session, "ip-d9", credits=100)
+    pid = _project(db_session, u.id, "d9")
+    _confirm(client, u, pid, count=2, key="change-key-1")
+    assert _confirm(client, u, pid, count=3, key="change-key-1").status_code == 409
+    assert _claim_of(db_session, u.id, "change-key-1").status == "completed"
+    again = _confirm(client, u, pid, count=2, key="change-key-1")
+    assert again.json()["replayed"] is True
+
+
+def test_a_completed_record_whose_run_is_gone_is_reclaimed(db_session, dry, claude):
+    u = _user(db_session, "ip-d10", credits=100)
+    pid = _project(db_session, u.id, "d10")
+    first = image_posts.create_image_posts(db_session, u, pid, 1, False, None, "gone-key-1")
+    db_session.query(Post).filter(Post.run_id == first["run"]["id"]).delete()
+    db_session.query(Run).filter(Run.id == first["run"]["id"]).delete()
+    db_session.commit()
+    again = image_posts.create_image_posts(
+        db_session, u, pid, 1, False, None, "gone-key-1", allow_duplicate=True
+    )
+    assert again["replayed"] is False
+    assert _claim_of(db_session, u.id, "gone-key-1").status == "completed"
+
+
+# ── concurrency: needs real row locking (Postgres) ────────────────────────────
+
+PG_URL = os.getenv("TEST_POSTGRES_URL")
+needs_postgres = pytest.mark.skipif(
+    not PG_URL,
+    reason=(
+        "Needs real Postgres row locking (SQLite serializes the whole database): set "
+        "TEST_POSTGRES_URL to a scratch database with scripts/schema.sql applied."
+    ),
+)
+
+
+@pytest.fixture
+def pg():
+    engine = create_engine(PG_URL)
+    yield sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    engine.dispose()
+
+
+def _pg_seed(Session, credits=100):
+    tag = uuid.uuid4().hex[:10]
+    db = Session()
+    try:
+        u = _user(db, f"ip-pg-{tag}", credits=credits)
+        pid = _project(db, u.id, f"pg-{tag}")
+        return u.id, pid
+    finally:
+        db.close()
+
+
+def _race(Session, user_id, pid, keys):
+    """Run one confirm per key in its own thread and session, all released at once."""
+    barrier = threading.Barrier(len(keys))
+    results = [None] * len(keys)
+
+    def go(i, key):
+        db = Session()
+        try:
+            user = db.get(User, user_id)
+            barrier.wait()
+            results[i] = image_posts.create_image_posts(db, user, pid, 2, True, None, key)
+        except Exception as e:  # recorded for the assertions below
+            results[i] = e
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=go, args=(i, k)) for i, k in enumerate(keys)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    return results
+
+
+@pytest.fixture
+def slow_writer(monkeypatch):
+    calls = {"n": 0}
+    lock = threading.Lock()
+
+    def write(db, project, count, captions, topics):
+        with lock:
+            calls["n"] += 1
+        time.sleep(0.5)
+        return [{"prompt": f"photo {i}", "caption": f"Caption {i}"} for i in range(count)]
+
+    monkeypatch.setattr(image_posts, "_write", write)
+    return calls
+
+
+@needs_postgres
+@pytest.mark.parametrize("attempt", range(3))
+def test_claude_not_called_twice_same_key_concurrent(pg, dry, slow_writer, attempt):
+    user_id, pid = _pg_seed(pg)
+    results = _race(pg, user_id, pid, ["same-key-1", "same-key-1"])
+    assert slow_writer["n"] == 1
+    made = [r for r in results if isinstance(r, dict) and not r["replayed"]]
+    assert len(made) == 1, results
+    other = next(r for r in results if r is not made[0])
+    assert isinstance(other, request_records.InProgress) or (
+        isinstance(other, dict) and other["replayed"]
+    ), other
+    db = pg()
+    try:
+        assert credit_service.live_balance(db, user_id) == 100 - 2 * CAPTION
+    finally:
+        db.close()
+
+
+@needs_postgres
+@pytest.mark.parametrize("attempt", range(3))
+def test_concurrent_identical_requests_one_batch(pg, dry, slow_writer, attempt):
+    user_id, pid = _pg_seed(pg)
+    results = _race(pg, user_id, pid, ["tab-one-key", "tab-two-key"])
+    made = [r for r in results if isinstance(r, dict)]
+    dups = [r for r in results if isinstance(r, request_records.Duplicate)]
+    assert len(made) == 1 and len(dups) == 1, results
+    assert dups[0].result_ref == made[0]["run"]["id"]
+    assert slow_writer["n"] == 1
+    db = pg()
+    try:
+        assert db.query(Run).filter(Run.project_id == pid).count() == 1
+        assert credit_service.live_balance(db, user_id) == 100 - 2 * CAPTION
+        charges = (
+            db.query(CreditTransaction)
+            .filter(CreditTransaction.user_id == user_id)
+            .filter(CreditTransaction.reference_type == image_posts.REFERENCE_TYPE)
+            .count()
+        )
+        assert charges == 1
+    finally:
+        db.close()

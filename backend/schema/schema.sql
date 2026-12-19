@@ -780,6 +780,25 @@ CREATE INDEX IF NOT EXISTS idx_media_assets_user_id   ON media_assets(user_id);
 CREATE INDEX IF NOT EXISTS idx_media_assets_job_id    ON media_assets(job_id);
 CREATE INDEX IF NOT EXISTS idx_media_assets_hash      ON media_assets(content_hash);
 
+-- ── MEDIA-FOLLOWUPS C (app schema v11): request claims + duplicate window ─────
+-- One row per claimed charged request (image posts; visuals later). The claim on
+-- (user, scope, key) stops one key being worked on twice; request_hash lets an
+-- identical request under another key be refused for 10 minutes.
+CREATE TABLE IF NOT EXISTS request_records (
+    id                TEXT PRIMARY KEY,
+    user_id           TEXT NOT NULL REFERENCES users(id),
+    scope             TEXT NOT NULL,            -- image_posts (visuals later)
+    idempotency_key   TEXT,
+    request_hash      TEXT NOT NULL,            -- sha256 of the canonical request
+    status            TEXT NOT NULL DEFAULT 'in_progress', -- in_progress | completed | failed
+    result_ref        TEXT,                     -- the run id
+    created_at        TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at        TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT uq_request_records_key UNIQUE (user_id, scope, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS ix_request_records_hash
+    ON request_records(user_id, scope, request_hash, created_at);
+
 -- ── Row Level Security: deny-all defense-in-depth ─────────────────────────────
 -- The application connects as the `postgres` role (rolbypassrls = true), so these
 -- statements do NOT affect the backend — it never evaluates RLS policies.
@@ -830,6 +849,7 @@ ALTER TABLE teams                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_members          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE post_approvals        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE request_records       ENABLE ROW LEVEL SECURITY;
 
 -- ── Foreign-key indexes (AUDIT-01 / P4, 2026-08-10) ───────────────────────────
 -- Postgres does NOT auto-index foreign keys (only the referenced primary key), so

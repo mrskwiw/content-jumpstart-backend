@@ -3044,7 +3044,9 @@ export interface paths {
          *
          *     Captions, when asked for, are charged at the microblog rate; the images are
          *     made (and charged) later in the Visuals step. 402 when credits fall short;
-         *     nothing is created then.
+         *     nothing is created then. 409 while the same request is being processed, and
+         *     409 with ``duplicate_of`` (the earlier run id) when an identical batch was
+         *     just made under another key, unless ``allow_duplicate``.
          */
         post: operations["create_image_posts_api_media_image_posts_post"];
         delete?: never;
@@ -6783,6 +6785,11 @@ export interface components {
             confirm: boolean;
             /** Idempotency Key */
             idempotency_key?: string | null;
+            /**
+             * Allow Duplicate
+             * @default false
+             */
+            allow_duplicate: boolean;
         };
         /**
          * InsightsListResponse

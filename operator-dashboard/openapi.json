@@ -6978,7 +6978,7 @@
           "Media Generation"
         ],
         "summary": "Create Image Posts",
-        "description": "Estimate (confirm=false) or write and save (confirm=true) image posts.\n\nCaptions, when asked for, are charged at the microblog rate; the images are\nmade (and charged) later in the Visuals step. 402 when credits fall short;\nnothing is created then.",
+        "description": "Estimate (confirm=false) or write and save (confirm=true) image posts.\n\nCaptions, when asked for, are charged at the microblog rate; the images are\nmade (and charged) later in the Visuals step. 402 when credits fall short;\nnothing is created then. 409 while the same request is being processed, and\n409 with ``duplicate_of`` (the earlier run id) when an identical batch was\njust made under another key, unless ``allow_duplicate``.",
         "operationId": "create_image_posts_api_media_image_posts_post",
         "requestBody": {
           "content": {
@@ -15378,6 +15378,11 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "allow_duplicate": {
+            "type": "boolean",
+            "title": "Allow Duplicate",
+            "default": false
           }
         },
         "type": "object",

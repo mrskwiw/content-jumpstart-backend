@@ -35,6 +35,7 @@ from .client_keywords import ClientKeyword
 from .distribution import PlatformCredential, ScheduledPost, PostedContent
 from .analytics import PostMetric
 from .media import MediaJob, MediaAsset
+from .request_record import RequestRecord
 
 __all__ = [
     "User",
@@ -74,4 +75,5 @@ __all__ = [
     "PostMetric",
     "MediaJob",
     "MediaAsset",
+    "RequestRecord",
 ]
