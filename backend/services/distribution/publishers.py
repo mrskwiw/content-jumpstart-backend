@@ -390,6 +390,17 @@ class TwitterPublisher(BasePublisher):
             )
             if meta.status_code not in (200, 201):
                 return None, self._failure(meta, "X rejected the image alt text")
+            try:
+                meta_errors = meta.json().get("errors")
+            except (ValueError, AttributeError):
+                meta_errors = None
+            if meta_errors:
+                return None, PublishResult(
+                    success=False,
+                    error=LinkedInPublisher._sentence(
+                        "X rejected the image alt text", json.dumps(meta_errors)[:300]
+                    ),
+                )
         return media_id, None
 
     def publish(

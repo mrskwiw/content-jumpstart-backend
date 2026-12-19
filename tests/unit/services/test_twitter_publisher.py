@@ -126,3 +126,11 @@ def test_image_payload_error_surfaces_and_no_calls(net, monkeypatch):
     r = _pub().publish("hi", "https://img/x.png")
     assert r.error == "Unsupported image type."
     assert net.calls == []
+
+
+def test_metadata_200_with_errors_no_tweet(net):
+    net.responses[META] = _Resp(200, {"errors": [{"detail": "bad alt"}]})
+    r = _pub().publish("hi", "https://img/x.png", alt_text="x")
+    assert not r.success
+    assert r.error.endswith(".")
+    assert TWEETS not in net.urls()
