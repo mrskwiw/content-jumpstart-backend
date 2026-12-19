@@ -455,3 +455,7 @@ def test_ensure_fresh_token_noop_when_not_expiring(db_session, monkeypatch):
 
     monkeypatch.setattr(oauth, "refresh_access_token", boom)
     assert oauth.ensure_fresh_token(db_session, cred) == "STILL-GOOD"
+
+
+def test_x_oauth_requests_media_write_scope():
+    assert "media.write" in oauth.PROVIDERS["twitter"].scopes

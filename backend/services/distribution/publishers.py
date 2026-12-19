@@ -328,9 +328,69 @@ _HTTP_TIMEOUT = 30
 
 
 class TwitterPublisher(BasePublisher):
-    """Post a tweet via the X API v2 (POST /2/tweets)."""
+    """Post a tweet via the X API v2, optionally with one image and alt text.
+
+    Image flow: upload (``/2/media/upload``) -> alt text (``/2/media/metadata``, only when
+    given) -> tweet referencing the media id.
+    """
 
     platform = "twitter"
+    TWEETS_URL = "https://api.twitter.com/2/tweets"
+    MEDIA_UPLOAD_URL = "https://api.x.com/2/media/upload"
+    MEDIA_METADATA_URL = "https://api.x.com/2/media/metadata"
+    ALT_TEXT_MAX = 1000
+
+    @staticmethod
+    def _failure(resp, what: str) -> PublishResult:
+        """Build a sentence-style failure; a scope/permission 401/403 asks for a reconnect."""
+        body = (resp.text or "").strip()
+        if resp.status_code in (401, 403) and any(
+            k in body.lower() for k in ("scope", "permission", "forbidden")
+        ):
+            return PublishResult(
+                success=False,
+                error=f"Reconnect X to allow image posts (X said: {body[:200]}).",
+            )
+        return PublishResult(
+            success=False,
+            error=LinkedInPublisher._sentence(f"{what} (HTTP {resp.status_code})", body[:300]),
+            retryable=resp.status_code >= 500 or resp.status_code == 429,
+        )
+
+    def _upload_media(self, headers: dict, media_url: str, alt_text: Optional[str]):
+        """Upload the image (and alt text). Returns ``(media_id, None)`` or ``(None, result)``."""
+        import requests
+
+        image = fetch_image(media_url, platform="twitter")
+        resp = requests.post(
+            self.MEDIA_UPLOAD_URL,
+            headers=headers,
+            files={"media": ("image", image.data, image.mime)},
+            data={"media_category": "tweet_image"},
+            timeout=_HTTP_TIMEOUT,
+        )
+        if resp.status_code not in (200, 201):
+            return None, self._failure(resp, "X rejected the image upload")
+        media_id = str((resp.json().get("data") or {}).get("id") or "")
+        if not media_id:
+            return None, PublishResult(
+                success=False,
+                error="X did not return a media id for the image upload.",
+                retryable=True,
+            )
+        if alt_text and alt_text.strip():
+            meta = requests.post(
+                self.MEDIA_METADATA_URL,
+                headers=headers,
+                json={
+                    "id": media_id,
+                    "metadata": {"alt_text": {"text": alt_text[: self.ALT_TEXT_MAX]}},
+                },
+                timeout=_HTTP_TIMEOUT,
+            )
+            if meta.status_code not in (200, 201):
+                return None, self._failure(meta, "X rejected the image alt text")
+        return media_id, None
 
     def publish(
         self,
@@ -342,13 +402,15 @@ class TwitterPublisher(BasePublisher):
     ) -> PublishResult:
         import requests
 
+        headers = {"Authorization": f"Bearer {self.access_token}"}
         try:
-            resp = requests.post(
-                "https://api.twitter.com/2/tweets",
-                headers={"Authorization": f"Bearer {self.access_token}"},
-                json={"text": content},
-                timeout=_HTTP_TIMEOUT,
-            )
+            body: dict = {"text": content}
+            if media_url:
+                media_id, failed = self._upload_media(headers, media_url, alt_text)
+                if failed is not None:
+                    return failed
+                body["media"] = {"media_ids": [media_id]}
+            resp = requests.post(self.TWEETS_URL, headers=headers, json=body, timeout=_HTTP_TIMEOUT)
             if resp.status_code in (200, 201):
                 tweet_id = (resp.json().get("data") or {}).get("id", "")
                 return PublishResult(
@@ -356,12 +418,14 @@ class TwitterPublisher(BasePublisher):
                     platform_post_id=tweet_id,
                     platform_url=f"https://twitter.com/i/web/status/{tweet_id}",
                 )
-            return PublishResult(
-                success=False, error=f"X API {resp.status_code}: {resp.text[:300]}"
-            )
+            return self._failure(resp, "X rejected the post")
+        except ImagePayloadError as e:
+            return PublishResult(success=False, error=str(e))
         except Exception as e:  # noqa: BLE001 - surface any failure as a result
             logger.warning("Twitter publish failed: %s", e)
-            return PublishResult(success=False, error=str(e))
+            return PublishResult(
+                success=False, error=LinkedInPublisher._sentence("X publish failed", str(e))
+            )
 
 
 class FacebookPublisher(BasePublisher):
