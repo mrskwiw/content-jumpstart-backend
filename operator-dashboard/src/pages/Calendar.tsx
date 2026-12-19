@@ -12,7 +12,10 @@ import {
   Filter,
   X,
   AlertTriangle,
+  ImageIcon,
 } from 'lucide-react';
+import { AddVisualDialog } from '@/components/calendar/AddVisualDialog';
+import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
 import {
   format,
@@ -46,6 +49,8 @@ interface CalendarEvent {
   // Server-computed (Decision #220): whether the worker will still act on this post. A failed
   // post with isActive=false has exhausted its retries — distinguishes "retrying" from "gave up".
   isActive?: boolean;
+  /** The underlying queue row (post events only), for "Add visual". */
+  scheduledPost?: ScheduledPost;
 }
 
 // Only *truly terminal* states are dropped: a posted or canceled job is done and must
@@ -113,6 +118,7 @@ function scheduledPostToEvent(sp: ScheduledPost): CalendarEvent {
     time,
     status: sp.status,
     isActive: sp.is_active,
+    scheduledPost: sp,
   };
 }
 
@@ -121,6 +127,7 @@ export default function Calendar() {
   const [viewMode, setViewMode] = useState<ViewMode>('month');
   const [selectedEventTypes, setSelectedEventTypes] = useState<EventType[]>(['post', 'deadline', 'team']);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [visualFor, setVisualFor] = useState<ScheduledPost | null>(null);
 
   // Real posting schedule from the distribution queue. Deadlines/team events have no
   // backend source yet, so only 'post' events are populated (the filter chips remain).
@@ -428,6 +435,9 @@ export default function Calendar() {
                               <div className="flex items-center gap-1 truncate">
                                 <Icon className="h-3 w-3 flex-shrink-0" />
                                 <span className="truncate">{event.title.split(' - ')[0]}</span>
+                                {event.scheduledPost?.has_media && (
+                                  <ImageIcon aria-label="Has image" className="h-3 w-3 flex-shrink-0" />
+                                )}
                               </div>
                             </div>
                           );
@@ -505,6 +515,35 @@ export default function Calendar() {
                               {event.description && (
                                 <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.description}</p>
                               )}
+                              {event.scheduledPost && (() => {
+                                const sp = event.scheduledPost;
+                                const el = addVisualEligibility(sp, new Date());
+                                return (
+                                  <div className="mt-2 flex items-center gap-2">
+                                    {sp.has_media && (
+                                      <span
+                                        aria-label="Has image"
+                                        className="inline-flex items-center gap-1 rounded bg-primary-100 px-1.5 py-0.5 text-xs text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+                                      >
+                                        <ImageIcon className="h-3 w-3" />
+                                        Image
+                                      </span>
+                                    )}
+                                    {el.show && (
+                                      <button
+                                        type="button"
+                                        disabled={!el.enabled}
+                                        title={el.reason}
+                                        onClick={() => setVisualFor(sp)}
+                                        className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 disabled:cursor-not-allowed disabled:text-neutral-400 dark:text-primary-400 dark:hover:text-primary-300 dark:disabled:text-neutral-600"
+                                      >
+                                        <ImageIcon className="h-3 w-3" />
+                                        Add visual
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                           <div className="text-right">
@@ -620,6 +659,14 @@ export default function Calendar() {
           </div>
         </div>
       </div>
+      {visualFor && (
+        <AddVisualDialog
+          key={visualFor.id}
+          scheduledPost={visualFor}
+          open
+          onClose={() => setVisualFor(null)}
+        />
+      )}
     </div>
   );
 }

@@ -8,7 +8,11 @@ import Calendar from '../Calendar';
 import { distributionApi } from '@/api/distribution';
 
 jest.mock('@/api/distribution', () => ({
-  distributionApi: { queue: jest.fn() },
+  ...jest.requireActual('@/api/distribution'),
+  distributionApi: { queue: jest.fn(), attachMedia: jest.fn() },
+}));
+jest.mock('@/components/media/VisualComposer', () => ({
+  VisualComposer: () => <div>composer</div>,
 }));
 
 const mockedQueue = distributionApi.queue as jest.MockedFunction<typeof distributionApi.queue>;
@@ -149,5 +153,64 @@ describe('Calendar Page', () => {
     // a filtered view, so it must NOT vanish (it's computed from the unfiltered event set).
     fireEvent.click(screen.getByText('Posts'));
     expect(screen.getByTitle(/exhausted their retries/i)).toHaveTextContent('1');
+  });
+
+  describe('Add visual', () => {
+    const inMinutes = (m: number): string => new Date(Date.now() + m * 60_000).toISOString();
+    const base = {
+      platform: 'linkedin',
+      content: 'Lighthouse post',
+      status: 'pending',
+      posted_at: null,
+      platform_url: null,
+      error_message: null,
+      retry_count: 0,
+      is_active: true,
+      will_disclose: false,
+      post_id: 'p1',
+      has_media: false,
+    };
+
+    it('renders Add visual for eligible event', async () => {
+      mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(180) }]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      const btn = await screen.findByRole('button', { name: /add visual/i });
+      expect(btn).toBeEnabled();
+      fireEvent.click(btn);
+      expect(await screen.findByText('composer')).toBeInTheDocument();
+    });
+
+    it('disabled button has reason tooltip', async () => {
+      mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(10) }]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      const btn = await screen.findByRole('button', { name: /add visual/i });
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute('title', 'Too close to publish time (30 minutes)');
+    });
+
+    it('image badge when has_media', async () => {
+      mockedQueue.mockResolvedValue([
+        { ...base, id: 'sp1', has_media: true, scheduled_for: inMinutes(180) },
+      ]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      expect(await screen.findByLabelText('Has image')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /add visual/i })).toHaveAttribute(
+        'title',
+        'Already has an image',
+      );
+    });
+
+    it('shows no Add visual for an unlinked post', async () => {
+      mockedQueue.mockResolvedValue([
+        { ...base, id: 'sp1', post_id: null, scheduled_for: inMinutes(180) },
+      ]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      await screen.findAllByText('Linkedin post');
+      expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
+    });
   });
 });
