@@ -69,7 +69,7 @@ describe('PendingImagePosts (Codex review of cbf2fe8)', () => {
     });
     render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
-    expect(await screen.findByText('These image posts were already created.')).toBeInTheDocument();
+    expect(await screen.findByText('Another request already made these image posts, or is making them now.')).toBeInTheDocument();
     expect(pendingImagePostsRequests('p1')).toEqual([]);
     expect(screen.queryByRole('button', { name: /finish image posts/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/identical batch/i)).not.toBeInTheDocument();

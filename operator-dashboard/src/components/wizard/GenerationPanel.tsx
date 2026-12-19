@@ -151,9 +151,9 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   }, [imagePosts, projectId, customTopics]);
 
   /**
-   * Resend the request as a deliberate repeat: drop the stored request so it gets a new
-   * idempotency key, recorded with the allow-duplicate choice so a retry or a reload
-   * keeps it.
+   * Resend the request as a deliberate repeat under a new idempotency key (the duplicate
+   * 409 already dropped the old stored request), recorded with the allow-duplicate choice
+   * so a retry or a reload keeps it.
    */
   const createAgain = useCallback(() => {
     if (!imagePosts || imagePosts.count <= 0) return;
@@ -163,7 +163,8 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       captions: imagePosts.captions,
       topics: customTopics ?? [],
     };
-    clearImagePostsRequest(input);
+    // The duplicate 409 already forgot this tab's request; an unkeyed clear here would
+    // drop another tab's same-input request and lose its key (final review).
     imagePostsRequest(input, true);
     void createImages();
   }, [imagePosts, projectId, customTopics, createImages]);

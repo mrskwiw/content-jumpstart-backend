@@ -69,10 +69,11 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
       onDone();
     } catch (e) {
       if (isAlreadyMade(e)) {
-        // The batch exists; resending later could reclaim the key and charge again
-        // (final review). Forget the request and say so.
+        // Another key made (or is making) this batch, and that key keeps its own
+        // record; resending this one later could reclaim it and charge again (final
+        // review). Forget it and say so.
         clearImagePostsRequest(pending.input, pending.key);
-        setNotice('These image posts were already created.');
+        setNotice('Another request already made these image posts, or is making them now.');
         next();
         onDone();
         return;

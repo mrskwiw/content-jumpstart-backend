@@ -164,6 +164,22 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
     expect(pendingImagePostsRequests('proj-1')).toEqual([]);
   });
 
+  it("create it again leaves another tab's same-input request alone (final review)", async () => {
+    renderPanel();
+    await startAndHit(duplicate409);
+    await screen.findByText('You just made this batch.');
+    const otherTab = 'wizard_image_posts_v2:proj-1:othertab12345';
+    localStorage.setItem(
+      otherTab,
+      JSON.stringify({ input: { projectId: 'proj-1', count: 2, captions: true, topics: [] }, key: 'othertab12345' }),
+    );
+    createImagePosts.mockRejectedValueOnce({ message: 'Network Error' });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Create it again' }));
+    });
+    expect(localStorage.getItem(otherTab)).not.toBeNull();
+  });
+
   it('open content review navigates', async () => {
     renderPanel();
     await startAndHit(duplicate409);
