@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import { ROUTES } from '@/config/routes';
 import { generatorApi } from '@/api/generator';
 import { runsApi } from '@/api/runs';
 import { creditsApi } from '@/api/credits';
@@ -23,7 +25,21 @@ interface Props {
   onStarted?: (run: Run) => void;
 }
 
-type ApiError = { response?: { status?: number; data?: { detail?: string } }; message?: string };
+type ApiError = {
+  response?: { status?: number; data?: { detail?: string; duplicate_of?: string } };
+  message?: string;
+};
+
+/**
+ * Whether the server refused the request because an identical batch was just created.
+ *
+ * @param e - The thrown error
+ * @returns True for a 409 that names the batch it duplicates
+ */
+function isDuplicateBatch(e: unknown): boolean {
+  const err = e as ApiError;
+  return err?.response?.status === 409 && !!err.response?.data?.duplicate_of;
+}
 
 /**
  * A readable message for a failed image-posts request.
@@ -82,11 +98,18 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   // and kept until it succeeds, so a retry after an unknown outcome (even after a
   // reload) replays instead of charging twice (Codex review of cbf2fe8).
   const imagesStartedRef = useRef(false);
-  const [imagePhase, setImagePhase] = useState<'idle' | 'creating' | 'error' | 'done'>('idle');
+  const [imagePhase, setImagePhase] = useState<'idle' | 'creating' | 'error' | 'duplicate' | 'done'>('idle');
   const [imageError, setImageError] = useState<string | null>(null);
+  const navigate = useNavigate();
+  // Set once the user chose "Create it again", so a retry of that request keeps the flag.
+  const allowDuplicateRef = useRef(false);
   // The text run to hand the parent once the image posts exist (null: images only).
   const pendingRunRef = useRef<Run | null>(null);
 
+  /**
+   * Send the image-posts request, reusing its stored key. A 409 naming a duplicate
+   * batch opens the choice instead of an error.
+   */
   const createImages = useCallback(async () => {
     if (!imagePosts || imagePosts.count <= 0) return;
     const input = {
@@ -99,7 +122,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
     setImagePhase('creating');
     setImageError(null);
     try {
-      const result = await mediaApi.createImagePosts(input, key);
+      const result = await mediaApi.createImagePosts(input, key, allowDuplicateRef.current);
       // Built from the response, never fetched: once the posts exist nothing may fail
       // and invite a retry (Codex review of 49ce613).
       const run: Run = pendingRunRef.current ?? {
@@ -114,10 +137,31 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       onStartedCalledRef.current = true;
       onStartedRef.current?.(run);
     } catch (e) {
+      if (isDuplicateBatch(e)) {
+        setImagePhase('duplicate');
+        return;
+      }
       setImagePhase('error');
       setImageError(imagePostsError(e));
     }
   }, [imagePosts, projectId, customTopics]);
+
+  /**
+   * Resend the request as a deliberate repeat: drop the stored request so it gets a new
+   * idempotency key, and ask the server to allow the duplicate.
+   */
+  const createAgain = useCallback(() => {
+    if (!imagePosts || imagePosts.count <= 0) return;
+    const input = {
+      projectId,
+      count: imagePosts.count,
+      captions: imagePosts.captions,
+      topics: customTopics ?? [],
+    };
+    clearImagePostsRequest(input);
+    allowDuplicateRef.current = true;
+    void createImages();
+  }, [imagePosts, projectId, customTopics, createImages]);
 
   const generate = useMutation({
     mutationFn: (input: GenerateAllInput) => generatorApi.generateAll(input),
@@ -245,7 +289,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
           )}
         </div>
         <button
-          disabled={isGenerating || isSucceeded || hasInsufficientCredits || imagePhase === 'error' || (totalPosts === 0 && imageCount === 0)}
+          disabled={isGenerating || isSucceeded || hasInsufficientCredits || imagePhase === 'error' || imagePhase === 'duplicate' || (totalPosts === 0 && imageCount === 0)}
           onClick={() => {
             if (totalPosts === 0) {
               // Image posts only: nothing for the text pipeline to do.
@@ -284,6 +328,27 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
           >
             Retry image posts
           </button>
+        </div>
+      )}
+      {imagePhase === 'duplicate' && (
+        <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-md bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+          <span>You just made this batch.</span>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => navigate(`${ROUTES.CONTENT_REVIEW}?projectId=${projectId}`)}
+              className="rounded-md border border-amber-300 px-2 py-1 text-xs font-semibold hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/40"
+            >
+              Open Content Review
+            </button>
+            <button
+              type="button"
+              onClick={createAgain}
+              className="rounded-md border border-amber-300 px-2 py-1 text-xs font-semibold hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/40"
+            >
+              Create it again
+            </button>
+          </div>
         </div>
       )}
       {generate.error && (
