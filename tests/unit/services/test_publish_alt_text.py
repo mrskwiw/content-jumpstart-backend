@@ -160,3 +160,30 @@ def test_post_loaded_already_claimed_is_not_republished(db_session, stub, status
     orchestrator._publish(db_session, sp)
     assert sp.status == status
     assert not hasattr(stub, "last_media_url")
+
+
+@pytest.mark.parametrize("step", ["_publishable_content", "_disclose"])
+def test_error_after_the_claim_fails_the_post_instead_of_leaving_it_posting(
+    db_session, stub, monkeypatch, caplog, step
+):
+    """Final review: the claim commits 'posting' first, so an unexpected error in the
+    pre-send steps must fail the post (retryable), not strand it in 'posting'."""
+    db_session.expire_on_commit = False  # as in production (backend/database.py)
+    _user(db_session)
+    sp = _sp(db_session, media_url="https://cdn.example/a.png")
+
+    def _boom(*a, **k):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(orchestrator, step, _boom)
+    with caplog.at_level("ERROR"):
+        result = orchestrator._publish(db_session, sp)
+    assert result is sp
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+    assert sp.retry_count == 1
+    msg = sp.error_message or ""
+    assert msg[:1].isupper() and msg.endswith(".")
+    assert "database went away" not in msg  # no raw exception text for the user
+    assert not hasattr(stub, "last_media_url")  # publisher never called
+    assert any(r.exc_info for r in caplog.records)  # logged with the traceback

@@ -27,7 +27,11 @@ from backend.models.distribution import (
 )
 from backend.services.distribution import disclosure
 from backend.services.distribution.oauth import ensure_fresh_token
-from backend.services.distribution.publishers import dry_run_enabled, get_publisher
+from backend.services.distribution.publishers import (
+    PublishResult,
+    dry_run_enabled,
+    get_publisher,
+)
 from backend.services.platform_compliance import check_compliance
 from backend.services.settings_service import encrypt_value
 from backend.services.tracking import tag_urls_in_text
@@ -493,6 +497,65 @@ def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
 _CLAIMABLE_STATUSES = frozenset({"pending", "failed"})
 
 
+def _prepare_and_send(db: Session, sp: ScheduledPost) -> Optional[tuple[str, PublishResult]]:
+    """Run every pre-send step for a claimed post, then send it.
+
+    Returns the content sent and the publisher's result, or None when a pre-send check
+    failed the post (already recorded and committed)."""
+    # Resolve the exact payload first (UTM tagging adds characters), then gate THAT —
+    # a tweet near 280 chars could tip over once links are tagged, so the gate must
+    # see what is actually sent, not the authored text.
+    disclose = _disclose(db, sp)  # COMPLIANCE-01, decided on the text actually sent
+    content_to_publish = _publishable_content(sp, disclose=disclose)
+
+    # Compliance gate — this is the single choke point every publish path flows
+    # through (worker process_due + publish_now), so it catches content that never
+    # went through schedule_post's gate. A post the platform API would reject is
+    # failed here instead of making a doomed API call.
+    try:
+        _gate_compliance(sp.platform, content_to_publish)
+    except ValueError as e:
+        sp.status = "failed"
+        sp.error_message = str(e)
+        sp.retry_count += 1
+        db.commit()
+        return None
+
+    cred = _load_credential(db, sp.user_id, sp.platform, sp.client_id)
+    can_dry_run = sp.platform == "stub" or dry_run_enabled()
+    if cred is None and not can_dry_run:
+        sp.status = "failed"
+        sp.error_message = f"No active credential connected for '{sp.platform}'"
+        sp.retry_count += 1
+        db.commit()
+        return None
+
+    # Refresh the token first if it's expiring and a refresh path exists; falls
+    # back to the current token otherwise (the live call surfaces any auth error).
+    token = ensure_fresh_token(db, cred) if cred else ""
+    account_ref = cred.account_ref if cred else None
+    publisher = get_publisher(sp.platform, token, account_ref)
+
+    # Resolve a durable media reference to a FRESH signed URL at publish time — a
+    # scheduled post may fire hours after it was queued, long after any URL captured
+    # at schedule time would have expired.
+    try:
+        media_url = _resolve_media_ref(db, sp)
+    except ValueError as e:
+        sp.status = "failed"
+        sp.error_message = str(e)
+        sp.retry_count += 1
+        db.commit()
+        return None
+
+    return content_to_publish, publisher.publish(
+        content_to_publish,
+        media_url,
+        ai_generated=disclose,
+        alt_text=_linked_alt_text(db, sp),
+    )
+
+
 def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     """Publish one scheduled post and record the outcome."""
     # Claim first, conditionally on the status this caller loaded: ``pending`` (publish-now and
@@ -513,58 +576,24 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     if claimed == 0:
         return sp
 
-    # Resolve the exact payload first (UTM tagging adds characters), then gate THAT —
-    # a tweet near 280 chars could tip over once links are tagged, so the gate must
-    # see what is actually sent, not the authored text.
-    disclose = _disclose(db, sp)  # COMPLIANCE-01, decided on the text actually sent
-    content_to_publish = _publishable_content(sp, disclose=disclose)
-
-    # Compliance gate — this is the single choke point every publish path flows
-    # through (worker process_due + publish_now), so it catches content that never
-    # went through schedule_post's gate. A post the platform API would reject is
-    # failed here instead of making a doomed API call.
+    # Everything from here through the send runs with the row already committed as 'posting':
+    # an unexpected error must fail it (retryable), never strand it there (final review).
+    # Bookkeeping after a send stays outside — failing a post that went out would invite
+    # a retry that posts it twice.
     try:
-        _gate_compliance(sp.platform, content_to_publish)
-    except ValueError as e:
+        sent = _prepare_and_send(db, sp)
+    except Exception:
+        logger.exception("Publishing scheduled post %s failed unexpectedly", sp.id)
+        db.rollback()
         sp.status = "failed"
-        sp.error_message = str(e)
+        sp.error_message = "Publishing failed unexpectedly. Try again."
         sp.retry_count += 1
         db.commit()
+        db.refresh(sp)
         return sp
-
-    cred = _load_credential(db, sp.user_id, sp.platform, sp.client_id)
-    can_dry_run = sp.platform == "stub" or dry_run_enabled()
-    if cred is None and not can_dry_run:
-        sp.status = "failed"
-        sp.error_message = f"No active credential connected for '{sp.platform}'"
-        sp.retry_count += 1
-        db.commit()
+    if sent is None:
         return sp
-
-    # Refresh the token first if it's expiring and a refresh path exists; falls
-    # back to the current token otherwise (the live call surfaces any auth error).
-    token = ensure_fresh_token(db, cred) if cred else ""
-    account_ref = cred.account_ref if cred else None
-    publisher = get_publisher(sp.platform, token, account_ref)
-
-    # Resolve a durable media reference to a FRESH signed URL at publish time — a
-    # scheduled post may fire hours after it was queued, long after any URL captured
-    # at schedule time would have expired.
-    try:
-        media_url = _resolve_media_ref(db, sp)
-    except ValueError as e:
-        sp.status = "failed"
-        sp.error_message = str(e)
-        sp.retry_count += 1
-        db.commit()
-        return sp
-
-    result = publisher.publish(
-        content_to_publish,
-        media_url,
-        ai_generated=disclose,
-        alt_text=_linked_alt_text(db, sp),
-    )
+    content_to_publish, result = sent
 
     if result.success:
         sp.status = "posted"
