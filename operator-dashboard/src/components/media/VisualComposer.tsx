@@ -4,6 +4,7 @@ import { ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
 import { creditsApi } from '@/api/credits';
+import { postsApi } from '@/api/posts';
 import {
   mediaApi,
   TERMINAL_JOB_STATUSES,
@@ -19,6 +20,8 @@ export interface ComposerPost {
   targetPlatform?: string | null;
   /** MEDIA-WIZARD-02: an image post (its caption may be empty). */
   isImagePost?: boolean;
+  /** The post's current image alt text (shown once an image is chosen). */
+  imageAltText?: string | null;
 }
 
 export interface VisualComposerProps {
@@ -68,6 +71,20 @@ function labelOf(post: ComposerPost | undefined, max = 70): string {
   return post?.isImagePost ? 'Image post (no caption yet)' : '';
 }
 
+/** Alt text limit (the X limit; the server rejects more with a 422). */
+const ALT_MAX = 1000;
+
+/**
+ * The alt text in a serialized post, whichever key casing the server used.
+ *
+ * @param post - The post JSON returned by the visual or alt-text endpoints
+ * @returns The alt text, or undefined when the response carries none
+ */
+function altOf(post: Record<string, unknown> | null | undefined): string | undefined {
+  const v = post?.imageAltText ?? post?.image_alt_text;
+  return typeof v === 'string' ? v : undefined;
+}
+
 const isPending = (j: VisualJob) =>
   !(TERMINAL_JOB_STATUSES as readonly string[]).includes(j.status);
 
@@ -115,6 +132,10 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
     return key;
   };
   const [error, setError] = useState<string | null>(null);
+  // Alt text the server told us about (from a choice or a save), by post; wins over the
+  // prop. `chosenNow` holds posts whose image was just chosen, before the status refetch.
+  const [altServer, setAltServer] = useState<Record<string, string>>({});
+  const [chosenNow, setChosenNow] = useState<Set<string>>(new Set());
 
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
   const imagesAvailable = pipelines.data?.availability?.gen_image?.available === true;
@@ -171,7 +192,10 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
     mutationFn: ({ postId, assetId }: { postId: string; assetId: string }) =>
       mediaApi.setPostVisual(postId, assetId),
     onMutate: () => setError(null),
-    onSuccess: (_r, { postId, assetId }) => {
+    onSuccess: (post, { postId, assetId }) => {
+      const alt = altOf(post);
+      if (alt !== undefined) setAltServer((prev) => ({ ...prev, [postId]: alt }));
+      setChosenNow((prev) => new Set(prev).add(postId));
       qc.invalidateQueries({ queryKey: ['media', 'visuals'] });
       qc.invalidateQueries({ queryKey: ['posts'] });
       onChosen?.(postId, assetId);
@@ -342,9 +366,75 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
                   />
                 ))}
               </div>
+              {(statusById.get(s.post_id)?.media_asset_id || chosenNow.has(s.post_id)) && (
+                <AltTextField
+                  key={s.post_id}
+                  postId={s.post_id}
+                  saved={altServer[s.post_id] ?? postById.get(s.post_id)?.imageAltText ?? ''}
+                  onSaved={(text) => setAltServer((prev) => ({ ...prev, [s.post_id]: text }))}
+                />
+              )}
             </div>
           ))}
         </section>
+      )}
+    </div>
+  );
+}
+
+interface AltTextFieldProps {
+  postId: string;
+  /** The alt text as last known to the server. */
+  saved: string;
+  onSaved: (text: string) => void;
+}
+
+/**
+ * Editable alt text for a post's chosen image. Saves on blur (only when changed) and
+ * shows "Saved" or the server's error.
+ *
+ * @param props - The post, its last-known alt text, and a callback after a save
+ */
+function AltTextField({ postId, saved, onSaved }: AltTextFieldProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const value = draft ?? saved;
+
+  const save = async () => {
+    if (draft === null || draft === saved) return;
+    try {
+      const post = await postsApi.updateAltText(postId, draft);
+      onSaved(post?.imageAltText ?? draft);
+      setDraft(null);
+      setNote({ ok: true, text: 'Saved' });
+    } catch (e) {
+      setNote({ ok: false, text: errorText(e) });
+    }
+  };
+
+  return (
+    <div className="space-y-1">
+      <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+        Alt text (describes the image for screen readers)
+        <Textarea
+          rows={2}
+          maxLength={ALT_MAX}
+          value={value}
+          onChange={(e) => {
+            setDraft(e.target.value.slice(0, ALT_MAX));
+            setNote(null);
+          }}
+          onBlur={save}
+          className="mt-1 bg-white dark:bg-neutral-900"
+        />
+      </label>
+      {note && (
+        <p
+          role={note.ok ? 'status' : 'alert'}
+          className={`text-xs ${note.ok ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}
+        >
+          {note.text}
+        </p>
       )}
     </div>
   );

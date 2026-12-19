@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { VisualComposer, type ComposerPost } from '@/components/media/VisualComposer';
 import { mediaApi } from '@/api/media';
 import { creditsApi } from '@/api/credits';
+import { postsApi } from '@/api/posts';
 import { renderWithProviders } from '@/test-utils';
 
 jest.mock('@/api/media', () => ({
@@ -16,6 +17,10 @@ jest.mock('@/api/media', () => ({
 }));
 jest.mock('@/api/credits', () => ({
   creditsApi: { getBalance: jest.fn() },
+}));
+
+jest.mock('@/api/posts', () => ({
+  postsApi: { updateAltText: jest.fn() },
 }));
 
 const m = mediaApi as jest.Mocked<typeof mediaApi>;
@@ -318,5 +323,72 @@ describe('VisualComposer required posts (MEDIA-WIZARD-02)', () => {
       ],
     });
     expect(await screen.findByRole('checkbox', { name: /image post \(no caption yet\)/i })).toBeInTheDocument();
+  });
+});
+
+describe('VisualComposer alt text (MEDIA-FOLLOWUPS task 9)', () => {
+  const ALT_LABEL = /alt text \(describes the image for screen readers\)/i;
+  const job = { id: 'j1', status: 'done', asset_id: 'a1', thumbnail_url: 'https://img/1.png', error: null };
+  const update = postsApi.updateAltText as jest.Mock;
+
+  function chosenStatus() {
+    m.visualStatus.mockResolvedValue([
+      { post_id: 'p1', media_asset_id: 'a1', visual_url: 'https://img/1.png', jobs: [job] },
+    ]);
+  }
+
+  it('shows alt text field only after an image is chosen', async () => {
+    m.visualStatus.mockResolvedValue([
+      { post_id: 'p1', media_asset_id: null, visual_url: null, jobs: [job] },
+    ]);
+    renderComposer({ posts: [POSTS[0]] });
+    await screen.findByRole('button', { name: /use this image/i });
+    expect(screen.queryByLabelText(ALT_LABEL)).not.toBeInTheDocument();
+    chosenStatus();
+    const { wrapper } = renderWithProviders();
+    render(<VisualComposer posts={[{ ...POSTS[0], imageAltText: 'Existing alt' }]} />, { wrapper });
+    expect(await screen.findByLabelText(ALT_LABEL)).toHaveValue('Existing alt');
+  });
+
+  it('prefills alt text from the chosen visual response', async () => {
+    m.visualStatus.mockResolvedValue([
+      { post_id: 'p1', media_asset_id: null, visual_url: null, jobs: [job] },
+    ]);
+    m.setPostVisual.mockResolvedValue({ imageAltText: 'A barista pouring coffee' });
+    renderComposer({ posts: [POSTS[0]] });
+    fireEvent.click(await screen.findByRole('button', { name: /use this image/i }));
+    expect(await screen.findByLabelText(ALT_LABEL)).toHaveValue('A barista pouring coffee');
+  });
+
+  it('saves alt text on blur', async () => {
+    chosenStatus();
+    update.mockResolvedValue({ imageAltText: 'A barista' });
+    renderComposer({ posts: [POSTS[0]] });
+    const box = await screen.findByLabelText(ALT_LABEL);
+    fireEvent.change(box, { target: { value: 'A barista' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'A barista'));
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    fireEvent.blur(box); // unchanged: no second save
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows server error when alt text save fails', async () => {
+    chosenStatus();
+    update.mockRejectedValue({ response: { status: 422, data: { detail: 'Alt text is too long.' } } });
+    renderComposer({ posts: [POSTS[0]] });
+    const box = await screen.findByLabelText(ALT_LABEL);
+    fireEvent.change(box, { target: { value: 'x' } });
+    fireEvent.blur(box);
+    expect(await screen.findByText('Alt text is too long.')).toBeInTheDocument();
+  });
+
+  it('caps input at 1000 characters', async () => {
+    chosenStatus();
+    renderComposer({ posts: [POSTS[0]] });
+    const box = await screen.findByLabelText(ALT_LABEL);
+    expect(box).toHaveAttribute('maxlength', '1000');
+    fireEvent.change(box, { target: { value: 'y'.repeat(1200) } });
+    expect((box as HTMLTextAreaElement).value).toHaveLength(1000);
   });
 });

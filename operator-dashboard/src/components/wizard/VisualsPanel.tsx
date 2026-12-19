@@ -32,6 +32,7 @@ export function VisualsPanel({ posts, onSkip, onContinue }: VisualsPanelProps) {
     content: p.content,
     targetPlatform: p.targetPlatform ?? null,
     isImagePost: p.postFormat === 'image',
+    imageAltText: p.imageAltText ?? null,
   }));
   // MEDIA-WIZARD-02: image posts need their image; text posts stay optional.
   const imagePosts = usable.filter((p) => p.postFormat === 'image');

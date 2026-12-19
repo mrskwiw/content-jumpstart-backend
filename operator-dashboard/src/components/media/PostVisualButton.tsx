@@ -11,6 +11,7 @@ export interface PostVisualButtonProps {
     content: string;
     targetPlatform?: string | null;
     mediaAssetId?: string | null;
+    imageAltText?: string | null;
   };
 }
 
@@ -57,7 +58,14 @@ export function PostVisualButton({ post }: PostVisualButtonProps) {
             <DialogTitle>{assetId ? 'Change visual' : 'Add visual'}</DialogTitle>
           </DialogHeader>
           <VisualComposer
-            posts={[{ id: post.id, content: post.content, targetPlatform: post.targetPlatform ?? null }]}
+            posts={[
+              {
+                id: post.id,
+                content: post.content,
+                targetPlatform: post.targetPlatform ?? null,
+                imageAltText: post.imageAltText ?? null,
+              },
+            ]}
             onChosen={() => setOpen(false)}
           />
         </DialogContent>

@@ -152,8 +152,8 @@ export const postsApi = {
    * @param text - The alt text (max 1,000 characters)
    * @returns Updated post
    */
-  async updateAltText(postId: string, text: string): Promise<Post> {
-    const { data } = await apiClient.patch<Post>(`/api/posts/${postId}`, {
+  async updateAltText(postId: string, text: string): Promise<PostDraft> {
+    const { data } = await apiClient.patch<PostDraft>(`/api/posts/${postId}`, {
       image_alt_text: text,
     });
     return data;
