@@ -808,13 +808,8 @@ class BlueskyPublisher(BasePublisher):
         from datetime import datetime, timezone
 
         try:
-            # Image/video embeds require an uploadBlob + record-embed flow not built yet.
-            # Fail closed rather than silently publishing text-only and reporting success.
-            if media_url:
-                return PublishResult(
-                    success=False,
-                    error="Bluesky media embeds are not supported yet — schedule a text-only post (omit media_url)",
-                )
+            # Fetch (and shrink to Bluesky's blob cap) before any network call to the PDS.
+            payload = fetch_image(media_url, platform="bluesky") if media_url else None
             session, err = self._authenticate()
             if err:
                 return err
@@ -825,13 +820,46 @@ class BlueskyPublisher(BasePublisher):
                 session["did"],
             )
             created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            record: dict = {"text": content, "createdAt": created_at}
+            if payload is not None:
+                up = requests.post(
+                    f"{base}/com.atproto.repo.uploadBlob",
+                    headers={"Authorization": f"Bearer {jwt}", "Content-Type": payload.mime},
+                    data=payload.data,
+                    timeout=_HTTP_TIMEOUT,
+                )
+                if up.status_code >= 400:
+                    return PublishResult(
+                        success=False,
+                        retryable=up.status_code >= 500 or up.status_code == 429,
+                        error=LinkedInPublisher._sentence(
+                            f"Bluesky rejected the image upload (HTTP {up.status_code})",
+                            (up.text or "").strip()[:300],
+                        ),
+                    )
+                blob = (up.json() or {}).get("blob")
+                if not blob:
+                    return PublishResult(
+                        success=False,
+                        error="Bluesky accepted the image upload but returned no blob reference.",
+                    )
+                record["embed"] = {
+                    "$type": "app.bsky.embed.images",
+                    "images": [
+                        {
+                            "image": blob,
+                            "alt": alt_text or "",
+                            "aspectRatio": {"width": payload.width, "height": payload.height},
+                        }
+                    ],
+                }
             rec = requests.post(
                 f"{base}/com.atproto.repo.createRecord",
                 headers={"Authorization": f"Bearer {jwt}", "Content-Type": "application/json"},
                 json={
                     "repo": did,
                     "collection": "app.bsky.feed.post",
-                    "record": {"text": content, "createdAt": created_at},
+                    "record": record,
                 },
                 timeout=_HTTP_TIMEOUT,
             )
@@ -843,6 +871,8 @@ class BlueskyPublisher(BasePublisher):
             rkey = uri.rsplit("/", 1)[-1] if uri else ""
             url = f"https://bsky.app/profile/{handle}/post/{rkey}" if rkey else None
             return PublishResult(success=True, platform_post_id=uri, platform_url=url)
+        except ImagePayloadError as e:
+            return PublishResult(success=False, error=str(e))
         except Exception as e:  # network / auth / parse
             logger.warning("Bluesky publish failed: %s", e)
             return PublishResult(success=False, error=str(e))
