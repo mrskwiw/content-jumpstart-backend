@@ -307,11 +307,13 @@ def schedule_post(
 
 _MEDIA_REF_PREFIX = "media-asset://"
 
-# Platforms whose publisher attaches an image (MEDIA-WIZARD-02). Everything else
-# would drop it and publish the caption alone (LinkedIn and Twitter ignore
-# media_url), want a video (TikTok, YouTube) or refuse media (Bluesky). "stub"
-# is the dry-run publisher. Codex review of cbf2fe8.
-IMAGE_PLATFORMS = frozenset({"facebook", "instagram", "threads", "pinterest", "stub"})
+# Platforms whose publisher attaches an image (MEDIA-WIZARD-02, MEDIA-FOLLOWUPS).
+# Everything else would drop it and publish the caption alone, or wants a video
+# (TikTok, YouTube). LinkedIn, X (twitter) and Bluesky attach images as of
+# MEDIA-FOLLOWUPS Tasks 4-6. "stub" is the dry-run publisher.
+IMAGE_PLATFORMS = frozenset(
+    {"facebook", "instagram", "threads", "pinterest", "linkedin", "twitter", "bluesky", "stub"}
+)
 
 
 def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> None:
@@ -327,7 +329,7 @@ def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> Non
     if platform not in IMAGE_PLATFORMS:
         raise ValueError(
             f"{platform.capitalize()} can't publish an image post here yet; "
-            "use Facebook, Instagram, Threads or Pinterest"
+            "use Facebook, Instagram, Threads, Pinterest, LinkedIn, X or Bluesky"
         )
 
 
