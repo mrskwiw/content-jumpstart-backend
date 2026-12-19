@@ -39,6 +39,7 @@ aiofiles==23.2.1
 # HTTP clients (backend + tests)
 httpx==0.26.0
 requests==2.31.0
+Pillow==12.3.0      # image re-encode/shrink for social publishers (MEDIA-FOLLOWUPS)
 
 # Agent integration helpers (backend-only)
 cachetools==5.3.2  # In-memory caching for query results
