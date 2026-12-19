@@ -44,12 +44,14 @@ describe('PostVisualButton (MEDIA-WIZARD-01 step 8)', () => {
     expect(assetUrl).toHaveBeenCalledWith('a1');
   });
 
-  it('opens the composer for this one post and closes after a choice', async () => {
+  it('opens the composer for this one post and stays open after a choice until Done', async () => {
     renderButton(null);
     fireEvent.click(screen.getByRole('button', { name: /add visual/i }));
     const props = composer.mock.calls[0][0] as { posts: { id: string }[] };
     expect(props.posts.map((p) => p.id)).toEqual(['p1']);
     fireEvent.click(screen.getByRole('button', { name: /pick a9/i }));
+    expect(screen.getByRole('button', { name: /pick a9/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^done$/i }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /pick a9/i })).not.toBeInTheDocument());
   });
 });

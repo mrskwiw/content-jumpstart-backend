@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ImageIcon } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/Button';
 import { VisualComposer } from '@/components/media/VisualComposer';
 import { mediaApi } from '@/api/media';
 
@@ -66,8 +67,12 @@ export function PostVisualButton({ post }: PostVisualButtonProps) {
                 imageAltText: post.imageAltText ?? null,
               },
             ]}
-            onChosen={() => setOpen(false)}
           />
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Done
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

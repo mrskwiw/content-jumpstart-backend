@@ -383,6 +383,24 @@ describe('VisualComposer alt text (MEDIA-FOLLOWUPS task 9)', () => {
     expect(await screen.findByText('Alt text is too long.')).toBeInTheDocument();
   });
 
+  it('shows alt text for a post with a chosen visual but no jobs', async () => {
+    m.visualStatus.mockResolvedValue([
+      { post_id: 'p1', media_asset_id: 'a1', visual_url: 'https://img/1.png', jobs: [] },
+    ]);
+    renderComposer({ posts: [{ ...POSTS[0], imageAltText: 'Kept alt' }] });
+    expect(await screen.findByLabelText(ALT_LABEL)).toHaveValue('Kept alt');
+  });
+
+  it('saves a pending alt text edit when the composer unmounts', async () => {
+    chosenStatus();
+    update.mockResolvedValue({ imageAltText: 'Late edit' });
+    const { wrapper } = renderWithProviders();
+    const view = render(<VisualComposer posts={[POSTS[0]]} />, { wrapper });
+    fireEvent.change(await screen.findByLabelText(ALT_LABEL), { target: { value: 'Late edit' } });
+    view.unmount();
+    await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'Late edit'));
+  });
+
   it('caps input at 1000 characters', async () => {
     chosenStatus();
     renderComposer({ posts: [POSTS[0]] });

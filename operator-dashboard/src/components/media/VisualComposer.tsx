@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -248,7 +248,10 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
 
   const statusById = new Map((status.data ?? []).map((s) => [s.post_id, s]));
   const postById = new Map(posts.map((p) => [p.id, p]));
-  const galleryPosts = (status.data ?? []).filter((s) => s.jobs.length > 0);
+  // Posts with generated images, or a chosen visual even without jobs (alt text applies to it).
+  const galleryPosts = (status.data ?? []).filter(
+    (s) => s.jobs.length > 0 || !!s.media_asset_id || chosenNow.has(s.post_id),
+  );
 
   return (
     <div className="space-y-5">
@@ -404,17 +407,44 @@ function AltTextField({ postId, saved, onSaved }: AltTextFieldProps) {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const value = draft ?? saved;
 
+  // Latest props/state for the unmount flush, and the value last sent (no double save).
+  const latest = useRef({ draft, saved, postId, onSaved });
+  useEffect(() => {
+    latest.current = { draft, saved, postId, onSaved };
+  });
+  const sent = useRef<string | null>(null);
+  const mounted = useRef(true);
+
   const save = async () => {
-    if (draft === null || draft === saved) return;
+    if (draft === null || draft === saved || draft === sent.current) return;
+    sent.current = draft;
     try {
       const post = await postsApi.updateAltText(postId, draft);
       onSaved(post?.imageAltText ?? draft);
-      setDraft(null);
-      setNote({ ok: true, text: 'Saved' });
+      if (mounted.current) {
+        setDraft(null);
+        setNote({ ok: true, text: 'Saved' });
+      }
     } catch (e) {
-      setNote({ ok: false, text: errorText(e) });
+      sent.current = null;
+      if (mounted.current) setNote({ ok: false, text: errorText(e) });
     }
   };
+
+  // Closing the dialog unmounts the field without a blur: save a pending edit then.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const { draft: d, saved: s, postId: id, onSaved: done } = latest.current;
+      if (d === null || d === s || d === sent.current) return;
+      sent.current = d;
+      postsApi
+        .updateAltText(id, d)
+        .then((post) => done(post?.imageAltText ?? d))
+        .catch(() => undefined);
+    };
+  }, []);
 
   return (
     <div className="space-y-1">
