@@ -142,6 +142,9 @@ _LITTLE_TEXT_RESERVED = "|{}@[]()<>#*_~"
 #: word characters (Unicode letters, digits, underscore).
 _HASHTAG = re.compile(r"(?<!\w)#(\w+)")
 
+#: A URL token; a ``#`` inside one is a fragment, never a hashtag.
+_URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
 
 def _escape_reserved(text: str) -> str:
     """Backslash-escape every little-text reserved character, the backslash first so the
@@ -158,8 +161,21 @@ def escape_little_text(text: str) -> str:
     Reserved: ``\\ | { } @ [ ] ( ) < > # * _ ~`` each get a backslash, except that a
     word-initial ``#tag`` becomes the hashtag template ``{hashtag|\\#|tag}`` (tag itself
     escaped) so it stays clickable — a plain ``\\#tag`` renders as text (spec v1.3). Any
-    other ``#`` (``C#``, ``issue#4``, a lone ``#``) is escaped. Newlines and emoji are kept.
+    other ``#`` (``C#``, ``issue#4``, a lone ``#``, a URL fragment) is escaped. Newlines and
+    emoji are kept.
     """
+    parts: list[str] = []
+    pos = 0
+    for url in _URL.finditer(text):
+        parts.append(_with_hashtags(text[pos : url.start()]))
+        parts.append(_escape_reserved(url.group(0)))
+        pos = url.end()
+    parts.append(_with_hashtags(text[pos:]))
+    return "".join(parts)
+
+
+def _with_hashtags(text: str) -> str:
+    """Escape URL-free text, sending each word-initial ``#tag`` as the hashtag template."""
     parts: list[str] = []
     pos = 0
     for m in _HASHTAG.finditer(text):

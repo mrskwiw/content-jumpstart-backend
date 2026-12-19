@@ -144,6 +144,9 @@ def test_commentary_escapes_every_reserved_char_and_keeps_newlines():
         ("(#paren)", r"\({hashtag|\#|paren}\)"),
         ("#café 🚀", r"{hashtag|\#|café} 🚀"),
         ("#2026", r"{hashtag|\#|2026}"),
+        # A '#' inside a URL is a fragment, not a hashtag.
+        ("https://x.com/#top #tag", r"https://x.com/\#top {hashtag|\#|tag}"),
+        ("www.x.com/app/#/route", r"www.x.com/app/\#/route"),
     ],
 )
 def test_commentary_word_initial_hashtags_use_the_template(text, expected):
