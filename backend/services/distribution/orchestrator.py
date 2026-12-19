@@ -369,7 +369,7 @@ def _owned_media_asset(db: Session, user_id: str, media_url: Optional[str]):
         .first()
     )
     if asset is None:
-        raise ValueError(f"Media asset {asset_id} not found or not owned by you")
+        raise ValueError("The post's image is no longer available; choose another or remove it")
     return asset
 
 
@@ -386,6 +386,18 @@ def _resolve_media_ref(db: Session, sp: ScheduledPost) -> Optional[str]:
         return signed_url_for(asset.url)
     except StorageError as e:
         raise ValueError(f"Storage unavailable to sign media asset: {e}")
+
+
+def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
+    """Return the linked post's image alt text, or None when the scheduled post is
+    unlinked, has no media, or the post has no (non-blank) alt text."""
+    if not sp.post_id or not sp.media_url:
+        return None
+    from backend.models.post import Post
+
+    post = db.get(Post, sp.post_id)
+    alt = getattr(post, "image_alt_text", None) if post is not None else None
+    return alt if alt and alt.strip() else None
 
 
 def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
@@ -439,7 +451,12 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
         db.commit()
         return sp
 
-    result = publisher.publish(content_to_publish, media_url, ai_generated=disclose)
+    result = publisher.publish(
+        content_to_publish,
+        media_url,
+        ai_generated=disclose,
+        alt_text=_linked_alt_text(db, sp),
+    )
 
     if result.success:
         sp.status = "posted"

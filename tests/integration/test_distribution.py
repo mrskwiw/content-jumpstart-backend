@@ -436,7 +436,7 @@ def _spy_publish(monkeypatch):
     calls = []
 
     class _Spy:
-        def publish(self, content, media_url=None, *, ai_generated=False):
+        def publish(self, content, media_url=None, *, ai_generated=False, alt_text=None):
             calls.append({"content": content, "ai_generated": ai_generated})
             return PublishResult(success=True, platform_post_id="p1", platform_url="https://x/1")
 

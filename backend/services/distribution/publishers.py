@@ -49,13 +49,21 @@ class BasePublisher:
         self.account_ref = account_ref
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:  # pragma: no cover
         """Publish ``content``.
 
         ``ai_generated`` (COMPLIANCE-01) asks the platform's NATIVE AI-content flag to be
         set where its API has one (TikTok, YouTube). Platforms without one ignore it; their
         visible label is already in ``content`` (distribution/disclosure.py).
+
+        ``alt_text`` is the linked post's image description; publishers whose API
+        accepts alt text for an image send it, others ignore it.
         """
         raise NotImplementedError
 
@@ -76,10 +84,17 @@ class StubPublisher(BasePublisher):
     platform = "stub"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import hashlib
 
+        self.last_alt_text = alt_text
+        self.last_media_url = media_url
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
         return PublishResult(
             success=True,
@@ -96,7 +111,12 @@ class NotImplementedPublisher(BasePublisher):
         self.platform = platform
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         return PublishResult(
             success=False,
@@ -119,7 +139,12 @@ class LinkedInPublisher(BasePublisher):
     BASE_URL = "https://api.linkedin.com/v2"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -185,7 +210,12 @@ class TwitterPublisher(BasePublisher):
     platform = "twitter"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -221,7 +251,12 @@ class FacebookPublisher(BasePublisher):
     GRAPH = "https://graph.facebook.com/v19.0"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -265,7 +300,12 @@ class InstagramPublisher(BasePublisher):
     GRAPH = "https://graph.facebook.com/v19.0"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -327,7 +367,12 @@ class TikTokPublisher(BasePublisher):
     INIT = "https://open.tiktokapis.com/v2/post/publish/video/init/"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -376,7 +421,12 @@ class YouTubePublisher(BasePublisher):
     UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import json as _json
 
@@ -543,7 +593,12 @@ class BlueskyPublisher(BasePublisher):
             )
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
         from datetime import datetime, timezone
@@ -601,7 +656,12 @@ class ThreadsPublisher(BasePublisher):
     GRAPH = "https://graph.threads.net/v1.0"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -658,7 +718,12 @@ class PinterestPublisher(BasePublisher):
     BASE_URL = "https://api.pinterest.com/v5"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
