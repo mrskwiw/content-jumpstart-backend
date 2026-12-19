@@ -69,6 +69,8 @@ class Post(Base, SoftDeleteMixin):
     # written with the post, reused by the Visuals step.
     post_format = Column(String, nullable=True)
     image_prompt = Column(Text, nullable=True)
+    # MEDIA-FOLLOWUPS: alt text for the post's visual (defaults from image_prompt).
+    image_alt_text = Column(Text, nullable=True)
 
     # Relationships (using fully qualified paths to avoid conflicts with Pydantic models in src.models)
     project = relationship("backend.models.project.Project", back_populates="posts")

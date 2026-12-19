@@ -34,6 +34,7 @@ interface PostListWire {
   media_asset_id?: string | null;
   post_format?: string | null;
   image_prompt?: string | null;
+  image_alt_text?: string | null;
   approval_status?: string | null;
 }
 
@@ -74,12 +75,14 @@ export function fromPostListWire(wire: PostListWire): PostListItem {
     mediaAssetId: wire.media_asset_id,
     postFormat: wire.post_format,
     imagePrompt: wire.image_prompt,
+    imageAltText: wire.image_alt_text,
     approval_status: wire.approval_status,
   };
 }
 
 export interface UpdatePostInput {
-  content: string;
+  content?: string;
+  image_alt_text?: string;
   approve_override?: boolean;
 }
 
@@ -139,6 +142,20 @@ export const postsApi = {
    */
   async update(postId: string, input: UpdatePostInput): Promise<Post> {
     const { data } = await apiClient.patch<Post>(`/api/posts/${postId}`, input);
+    return data;
+  },
+
+  /**
+   * Set a post's image alt text without touching its content or quality scores.
+   *
+   * @param postId - The post ID to update
+   * @param text - The alt text (max 1,000 characters)
+   * @returns Updated post
+   */
+  async updateAltText(postId: string, text: string): Promise<Post> {
+    const { data } = await apiClient.patch<Post>(`/api/posts/${postId}`, {
+      image_alt_text: text,
+    });
     return data;
   },
 };

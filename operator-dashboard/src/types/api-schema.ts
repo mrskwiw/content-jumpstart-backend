@@ -7368,6 +7368,8 @@ export interface components {
             postFormat?: string | null;
             /** Imageprompt */
             imagePrompt?: string | null;
+            /** Imagealttext */
+            imageAltText?: string | null;
         };
         /**
          * PostSummary
@@ -7399,7 +7401,8 @@ export interface components {
          * @description Schema for updating a post.
          *
          *     TR-022: Mass assignment protection
-         *     - Updatable: content, approve_override
+         *     - Updatable: content, image_alt_text, approve_override
+         *     - At least one of content / image_alt_text is required (alt text may be sent alone).
          *     - Protected fields (never updatable): id, project_id, run_id, template_id, template_name,
          *                                            variant, target_platform, word_count, readability_score,
          *                                            has_cta, status, flags, created_at
@@ -7408,7 +7411,9 @@ export interface components {
          */
         PostUpdate: {
             /** Content */
-            content: string;
+            content?: string | null;
+            /** Image Alt Text */
+            image_alt_text?: string | null;
             /**
              * Approve Override
              * @description When True, clears validation flags and forces status to 'approved'

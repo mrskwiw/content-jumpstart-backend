@@ -17007,6 +17007,17 @@
               }
             ],
             "title": "Imageprompt"
+          },
+          "imageAltText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagealttext"
           }
         },
         "type": "object",
@@ -17100,8 +17111,27 @@
       "PostUpdate": {
         "properties": {
           "content": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Content"
+          },
+          "image_alt_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt Text"
           },
           "approve_override": {
             "type": "boolean",
@@ -17112,11 +17142,8 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "content"
-        ],
         "title": "PostUpdate",
-        "description": "Schema for updating a post.\n\nTR-022: Mass assignment protection\n- Updatable: content, approve_override\n- Protected fields (never updatable): id, project_id, run_id, template_id, template_name,\n                                       variant, target_platform, word_count, readability_score,\n                                       has_cta, status, flags, created_at\n- Note: Quality metrics (word_count, readability_score, has_cta, flags) are calculated fields.\n        approve_override=True clears flags and forces status=\"approved\" after save."
+        "description": "Schema for updating a post.\n\nTR-022: Mass assignment protection\n- Updatable: content, image_alt_text, approve_override\n- At least one of content / image_alt_text is required (alt text may be sent alone).\n- Protected fields (never updatable): id, project_id, run_id, template_id, template_name,\n                                       variant, target_platform, word_count, readability_score,\n                                       has_cta, status, flags, created_at\n- Note: Quality metrics (word_count, readability_score, has_cta, flags) are calculated fields.\n        approve_override=True clears flags and forces status=\"approved\" after save."
       },
       "PostVisualUpdate": {
         "properties": {
