@@ -136,8 +136,42 @@ def test_svg_refused():
 def test_pixel_bomb_refused():
     # 7000x7000 = 49 MP > 40 MP; a flat PNG compresses to a tiny file.
     data = _png(size=(7000, 7000))
-    with pytest.raises(ImagePayloadError):
+    with pytest.raises(ImagePayloadError, match="too many pixels"):
         fit_to_cap(data, cap=8_000_000, platform_label="LinkedIn")
+
+
+def test_pixel_bomb_hard_limit_refused():
+    # 9000x9000 = 81 MP > 80 MP (2x limit): Pillow raises DecompressionBombError.
+    data = _png(size=(9000, 9000), mode="L", color=0)
+    with pytest.raises(ImagePayloadError, match="too many pixels"):
+        fit_to_cap(data, cap=8_000_000, platform_label="LinkedIn")
+
+
+def test_unusual_mode_never_escapes_as_raw_exception():
+    # 16-bit grayscale PNG, forced over the cap so the re-encode path runs.
+    buf = io.BytesIO()
+    Image.new("I;16", (64, 64), 1000).save(buf, format="PNG")
+    try:
+        result = fit_to_cap(buf.getvalue(), cap=10, platform_label="LinkedIn")
+    except ImagePayloadError:
+        return
+    assert result.mime == "image/jpeg"
+
+
+@pytest.mark.parametrize("exc", [ValueError("bad"), OSError("disk"), MemoryError()])
+def test_reencode_failure_wrapped(exc):
+    data = _png(size=(200, 200))
+    with patch.object(image_payload, "_encode_jpeg", side_effect=exc):
+        with pytest.raises(ImagePayloadError, match="Couldn't prepare the image") as ei:
+            fit_to_cap(data, cap=10, platform_label="LinkedIn")
+    assert ei.value.__cause__ is exc
+
+
+def test_malformed_exif_transpose_wrapped():
+    data = _png(size=(200, 200))
+    with patch.object(image_payload.ImageOps, "exif_transpose", side_effect=ValueError("exif")):
+        with pytest.raises(ImagePayloadError, match="Couldn't prepare the image"):
+            fit_to_cap(data, cap=10, platform_label="LinkedIn")
 
 
 def test_download_cap_enforced():

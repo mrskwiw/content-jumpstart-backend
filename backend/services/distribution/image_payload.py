@@ -93,6 +93,7 @@ def _flatten_to_rgb(img: Image.Image) -> Image.Image:
 
 
 def _encode_jpeg(img: Image.Image, quality: int) -> bytes:
+    """Encode an RGB image as optimized JPEG at ``quality`` and return the bytes."""
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=quality, optimize=True)
     return buf.getvalue()
@@ -114,20 +115,25 @@ def fit_to_cap(data: bytes, *, cap: int, platform_label: str) -> ImagePayload:
     if len(data) <= cap:
         return ImagePayload(data, _MIME_BY_FORMAT[fmt], img.width, img.height)
 
-    # Bake EXIF orientation into the pixels: re-encoding drops the tag.
-    rgb = _flatten_to_rgb(ImageOps.exif_transpose(img))
-    while True:
-        for quality in JPEG_QUALITIES:
-            out = _encode_jpeg(rgb, quality)
-            if len(out) <= cap:
-                return ImagePayload(out, "image/jpeg", rgb.width, rgb.height)
-        longest = max(rgb.size)
-        if longest <= MIN_LONG_SIDE:
-            break
-        new_longest = max(MIN_LONG_SIDE, longest // 2)
-        scale = new_longest / longest
-        new_size = (max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale)))
-        rgb = rgb.resize(new_size, Image.Resampling.LANCZOS)
+    try:
+        # Bake EXIF orientation into the pixels: re-encoding drops the tag.
+        rgb = _flatten_to_rgb(ImageOps.exif_transpose(img))
+        while True:
+            for quality in JPEG_QUALITIES:
+                out = _encode_jpeg(rgb, quality)
+                if len(out) <= cap:
+                    return ImagePayload(out, "image/jpeg", rgb.width, rgb.height)
+            longest = max(rgb.size)
+            if longest <= MIN_LONG_SIDE:
+                break
+            new_longest = max(MIN_LONG_SIDE, longest // 2)
+            scale = new_longest / longest
+            new_size = (max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale)))
+            rgb = rgb.resize(new_size, Image.Resampling.LANCZOS)
+    except ImagePayloadError:
+        raise
+    except Exception as exc:  # odd modes, malformed EXIF, Pillow limits, OOM
+        raise ImagePayloadError("Couldn't prepare the image for upload.") from exc
     raise ImagePayloadError(
         f"Couldn't shrink the image under {platform_label}'s limit. "
         "Try a smaller or simpler image."
