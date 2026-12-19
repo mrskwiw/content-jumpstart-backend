@@ -134,3 +134,54 @@ def test_metadata_200_with_errors_no_tweet(net):
     assert not r.success
     assert r.error.endswith(".")
     assert TWEETS not in net.urls()
+
+
+def test_text_only_403_forbidden_shows_x_message_not_reconnect(net):
+    net.responses[TWEETS] = _Resp(
+        403,
+        text='{"title":"Forbidden","detail":"You are not allowed to create a Tweet with duplicate content."}',
+    )
+    r = _pub().publish("hello")
+    assert not r.success
+    assert not r.error.startswith("Reconnect X")
+    assert "duplicate content" in r.error
+    assert r.error.endswith(".")
+
+
+def test_tweet_step_403_after_upload_is_not_reconnect(net):
+    net.responses[TWEETS] = _Resp(403, text='{"title":"Forbidden","detail":"duplicate"}')
+    r = _pub().publish("hi", "https://img/x.png")
+    assert not r.success
+    assert not r.error.startswith("Reconnect X")
+    assert net.urls() == [UPLOAD, TWEETS]
+
+
+@pytest.mark.parametrize("status", [500, 503, 429])
+def test_tweet_step_retryable_failure_with_image(net, status):
+    net.responses[TWEETS] = _Resp(status, text="try later")
+    r = _pub().publish("hi", "https://img/x.png")
+    assert not r.success
+    assert r.retryable
+    assert r.error.endswith(".")
+    assert net.urls() == [UPLOAD, TWEETS]
+
+
+def test_tweet_step_400_with_image_not_retryable(net):
+    net.responses[TWEETS] = _Resp(400, text="bad media id")
+    r = _pub().publish("hi", "https://img/x.png")
+    assert not r.success
+    assert not r.retryable
+    assert r.error.endswith(".")
+
+
+def test_non_json_201_tweet_response_not_retryable_sentence(net):
+    class _Bad(_Resp):
+        def json(self):
+            raise ValueError("not json")
+
+    net.responses[TWEETS] = _Bad(201, text="<html>")
+    r = _pub().publish("hi", "https://img/x.png")
+    assert not r.success
+    assert r.retryable is False
+    assert r.error.endswith(".")
+    assert net.urls() == [UPLOAD, TWEETS]

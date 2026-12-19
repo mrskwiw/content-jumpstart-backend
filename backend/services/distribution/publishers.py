@@ -341,11 +341,17 @@ class TwitterPublisher(BasePublisher):
     ALT_TEXT_MAX = 1000
 
     @staticmethod
-    def _failure(resp, what: str) -> PublishResult:
-        """Build a sentence-style failure; a scope/permission 401/403 asks for a reconnect."""
+    def _failure(resp, what: str, *, media: bool = False) -> PublishResult:
+        """Build a sentence-style failure.
+
+        Only for media steps (``media=True``) does a scope/permission 401/403 ask for a
+        reconnect; the tweet POST always surfaces X's own message.
+        """
         body = (resp.text or "").strip()
-        if resp.status_code in (401, 403) and any(
-            k in body.lower() for k in ("scope", "permission", "forbidden")
+        if (
+            media
+            and resp.status_code in (401, 403)
+            and any(k in body.lower() for k in ("scope", "permission", "forbidden"))
         ):
             return PublishResult(
                 success=False,
@@ -370,7 +376,7 @@ class TwitterPublisher(BasePublisher):
             timeout=_HTTP_TIMEOUT,
         )
         if resp.status_code not in (200, 201):
-            return None, self._failure(resp, "X rejected the image upload")
+            return None, self._failure(resp, "X rejected the image upload", media=True)
         media_id = str((resp.json().get("data") or {}).get("id") or "")
         if not media_id:
             return None, PublishResult(
@@ -389,7 +395,7 @@ class TwitterPublisher(BasePublisher):
                 timeout=_HTTP_TIMEOUT,
             )
             if meta.status_code not in (200, 201):
-                return None, self._failure(meta, "X rejected the image alt text")
+                return None, self._failure(meta, "X rejected the image alt text", media=True)
             try:
                 meta_errors = meta.json().get("errors")
             except (ValueError, AttributeError):
