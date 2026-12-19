@@ -85,6 +85,12 @@ jobs:
       # databases on every boot. BLOCKING: a false positive here costs one commit,
       # a false negative costs a fortnight.
       - name: Schema drift (models vs schema.sql)
+        # Bug #288: the script imports backend.database -> backend.config, whose
+        # Settings requires ANTHROPIC_API_KEY. Without it the step died with a
+        # pydantic ValidationError before checking anything. A placeholder is
+        # enough: this step never calls Anthropic. Never use a real key here.
+        env:
+          ANTHROPIC_API_KEY: "sk-ant-api03-ci-import-check-key-0000000000000000"  # pragma: allowlist secret
         run: |
           # --require: the vendored backend/schema/schema.sql is always present, so a
           # skip here would mean the gate silently stopped working.
