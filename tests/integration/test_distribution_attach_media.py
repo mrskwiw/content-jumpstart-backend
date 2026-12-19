@@ -227,3 +227,10 @@ def test_removing_media_where_the_platform_requires_it_is_400(client, db_session
         r = _put(client, u, f"sp-am12-{i}", None)
         assert r.status_code == 400, platform
         assert r.json()["detail"].endswith("posts need their media")
+
+
+def test_image_asset_with_no_mime_still_attaches(client, db_session):
+    u = _user(db_session, "am-u13")
+    aid = _asset(db_session, u.id, "as-am13", mime=None)
+    _sp(db_session, u.id, "sp-am13")
+    assert _put(client, u, "sp-am13", aid).status_code == 200

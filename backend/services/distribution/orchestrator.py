@@ -380,7 +380,9 @@ def attach_media(
             asset = _owned_media_asset(db, user_id, media_url)
         except ValueError:
             raise LookupError("Image not found") from None
-        if not (getattr(asset, "mime", None) or "").lower().startswith("image/"):
+        mime = (getattr(asset, "mime", None) or "").lower()
+        # MIME is nullable on older assets; fall back to the kind when it is missing.
+        if not (mime.startswith("image/") if mime else getattr(asset, "kind", None) == "image"):
             raise ValueError("That file is not an image")
     elif sp.platform in MEDIA_REQUIRED_PLATFORMS:
         raise ValueError(f"{sp.platform.capitalize()} posts need their media")
