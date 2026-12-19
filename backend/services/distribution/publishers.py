@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
+from backend.services.distribution.image_payload import ImagePayloadError, fetch_image
 from backend.services.distribution.net_guard import safe_stream_get
 
 logger = logging.getLogger(__name__)
@@ -132,11 +134,83 @@ class NotImplementedPublisher(BasePublisher):
         return self.publish("")
 
 
+_LITTLE_TEXT_RESERVED = "|{}@[]()<>#*_~"
+
+
+def escape_little_text(text: str) -> str:
+    """Escape LinkedIn "little text" reserved characters so commentary publishes verbatim.
+
+    Reserved: ``\\ | { } @ [ ] ( ) < > # * _ ~``. The backslash is escaped first so the
+    escapes added for the other characters are not themselves doubled. Newlines are kept.
+    """
+    out = text.replace("\\", "\\\\")
+    for ch in _LITTLE_TEXT_RESERVED:
+        out = out.replace(ch, "\\" + ch)
+    return out
+
+
+_MEDIA_NOT_READY_MARKERS = ("processing", "not ready", "not available")
+_MEDIA_RETRY_DELAYS = (2, 4, 8)
+
+
 class LinkedInPublisher(BasePublisher):
-    """LinkedIn UGC text post via api.linkedin.com/v2 (real network call)."""
+    """LinkedIn post (text or image) via the versioned Posts + Images REST API."""
 
     platform = "linkedin"
-    BASE_URL = "https://api.linkedin.com/v2"
+    BASE_URL = "https://api.linkedin.com/v2"  # OIDC /userinfo only
+    REST_URL = "https://api.linkedin.com/rest"
+
+    def __init__(self, *args, sleep: Optional[Callable[[float], None]] = None, **kw):
+        super().__init__(*args, **kw)
+        # Injected so tests don't actually wait during media-not-ready retries.
+        self.sleep: Callable[[float], None] = sleep or time.sleep
+
+    def _rest_headers(self) -> dict:
+        """Headers required on every ``rest/`` call (versioned API + Rest.li 2.0)."""
+        return {
+            "Authorization": f"Bearer {self.access_token}",
+            "Content-Type": "application/json",
+            "LinkedIn-Version": os.getenv("LINKEDIN_API_VERSION", "202611"),
+            "X-Restli-Protocol-Version": "2.0.0",
+        }
+
+    @staticmethod
+    def _failure(resp) -> PublishResult:
+        return PublishResult(
+            success=False,
+            error=f"LinkedIn API {resp.status_code}: {resp.text[:300]}",
+            retryable=resp.status_code >= 500 or resp.status_code == 429,
+        )
+
+    def _upload_image(self, headers: dict, author: str, media_url: str) -> tuple:
+        """Run initializeUpload + PUT. Returns ``(image_urn, None)`` or ``(None, error)``."""
+        import requests
+
+        payload = fetch_image(media_url, platform="linkedin")
+        init = requests.post(
+            f"{self.REST_URL}/images?action=initializeUpload",
+            headers=headers,
+            json={"initializeUploadRequest": {"owner": author}},
+            timeout=30,
+        )
+        if init.status_code not in (200, 201):
+            return None, self._failure(init).error
+        value = init.json().get("value") or {}
+        upload_url, image_urn = value.get("uploadUrl"), value.get("image")
+        if not upload_url or not image_urn:
+            return None, "LinkedIn did not return an image upload URL."
+        put = requests.put(
+            upload_url,
+            headers={
+                "Authorization": f"Bearer {self.access_token}",
+                "Content-Type": payload.mime,
+            },
+            data=payload.data,
+            timeout=60,
+        )
+        if put.status_code not in (200, 201):
+            return None, f"LinkedIn image upload failed ({put.status_code}): {put.text[:300]}"
+        return image_urn, None
 
     def publish(
         self,
@@ -149,40 +223,56 @@ class LinkedInPublisher(BasePublisher):
         import requests
 
         try:
-            headers = {
-                "Authorization": f"Bearer {self.access_token}",
-                "Content-Type": "application/json",
-                "X-Restli-Protocol-Version": "2.0.0",
-            }
+            headers = self._rest_headers()
             author = (
                 f"urn:li:organization:{self.account_ref}"
                 if self.account_ref
                 else self._person_urn(headers)
             )
-            payload = {
+            body: dict = {
                 "author": author,
-                "lifecycleState": "PUBLISHED",
-                "specificContent": {
-                    "com.linkedin.ugc.ShareContent": {
-                        "shareCommentary": {"text": content},
-                        "shareMediaCategory": "NONE",
-                    }
+                "commentary": escape_little_text(content),
+                "visibility": "PUBLIC",
+                "distribution": {
+                    "feedDistribution": "MAIN_FEED",
+                    "targetEntities": [],
+                    "thirdPartyDistributionChannels": [],
                 },
-                "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
+                "lifecycleState": "PUBLISHED",
+                "isReshareDisabledByAuthor": False,
             }
-            resp = requests.post(
-                f"{self.BASE_URL}/ugcPosts", headers=headers, json=payload, timeout=30
-            )
-            if resp.status_code == 201:
-                post_id = resp.headers.get("X-RestLi-Id", "")
-                return PublishResult(
-                    success=True,
-                    platform_post_id=post_id,
-                    platform_url=f"https://www.linkedin.com/feed/update/{post_id}",
+            if media_url:
+                try:
+                    image_urn, err = self._upload_image(headers, author, media_url)
+                except ImagePayloadError as e:
+                    return PublishResult(success=False, error=str(e))
+                if err or not image_urn:
+                    return PublishResult(success=False, error=err)
+                media: dict = {"id": image_urn}
+                if alt_text:
+                    media["altText"] = alt_text
+                body["content"] = {"media": media}
+
+            delays = list(_MEDIA_RETRY_DELAYS) if media_url else []
+            while True:
+                resp = requests.post(
+                    f"{self.REST_URL}/posts", headers=headers, json=body, timeout=30
                 )
-            return PublishResult(
-                success=False, error=f"LinkedIn API {resp.status_code}: {resp.text[:300]}"
-            )
+                if resp.status_code == 201:
+                    post_id = resp.headers.get("x-restli-id", "")
+                    return PublishResult(
+                        success=True,
+                        platform_post_id=post_id,
+                        platform_url=f"https://www.linkedin.com/feed/update/{post_id}",
+                    )
+                text = (resp.text or "").lower()
+                not_ready = 400 <= resp.status_code < 500 and any(
+                    m in text for m in _MEDIA_NOT_READY_MARKERS
+                )
+                if not_ready and delays:
+                    self.sleep(delays.pop(0))
+                    continue
+                return self._failure(resp)
         except Exception as e:  # network / auth / parse
             logger.warning("LinkedIn publish failed: %s", e)
             return PublishResult(success=False, error=str(e))
