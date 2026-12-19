@@ -176,8 +176,19 @@ export const mediaApi = {
     });
     return data;
   },
-  /** Write and save image posts (captions charged when asked for). Reuse the key on retry. */
-  async createImagePosts(input: ImagePostsInput, idempotencyKey?: string): Promise<ImagePostsCreated> {
+  /**
+   * Write and save image posts (captions charged when asked for). Reuse the key on retry.
+   *
+   * @param input - What to create
+   * @param idempotencyKey - The request's key; reuse it when retrying the same request
+   * @param allowDuplicate - Create the batch even if an identical one was just made
+   * @returns The created run and posts
+   */
+  async createImagePosts(
+    input: ImagePostsInput,
+    idempotencyKey?: string,
+    allowDuplicate?: boolean,
+  ): Promise<ImagePostsCreated> {
     const { data } = await apiClient.post<ImagePostsCreated>('/api/media/image-posts', {
       project_id: input.projectId,
       count: input.count,
@@ -185,6 +196,7 @@ export const mediaApi = {
       topics: input.topics ?? [],
       confirm: true,
       ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      ...(allowDuplicate ? { allow_duplicate: true } : {}),
     });
     return data;
   },
@@ -194,8 +206,22 @@ export const mediaApi = {
     });
     return data.posts;
   },
-  async setPostVisual(postId: string, mediaAssetId: string | null): Promise<void> {
-    await apiClient.put(`/api/posts/${postId}/visual`, { media_asset_id: mediaAssetId });
+  /**
+   * Set or clear a post's visual.
+   *
+   * @param postId - The post
+   * @param mediaAssetId - The chosen asset, or null to clear
+   * @returns The updated post as the server serializes it (carries the defaulted alt text)
+   */
+  async setPostVisual(
+    postId: string,
+    mediaAssetId: string | null,
+  ): Promise<Record<string, unknown> | undefined> {
+    const { data } = await apiClient.put<Record<string, unknown> | undefined>(
+      `/api/posts/${postId}/visual`,
+      { media_asset_id: mediaAssetId },
+    );
+    return data;
   },
   async generate(body: GenerateBody): Promise<GenerateResponse> {
     const { data } = await apiClient.post<GenerateResponse>('/api/media/generate', body);

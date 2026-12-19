@@ -2682,6 +2682,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/distribution/scheduled/{scheduled_post_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Attach Media
+         * @description Attach or remove the image on a pending scheduled post (404 / 409 / 400 per the rules).
+         */
+        put: operations["attach_media_api_distribution_scheduled__scheduled_post_id__media_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/distribution/process-due": {
         parameters: {
             query?: never;
@@ -3024,7 +3044,9 @@ export interface paths {
          *
          *     Captions, when asked for, are charged at the microblog rate; the images are
          *     made (and charged) later in the Visuals step. 402 when credits fall short;
-         *     nothing is created then.
+         *     nothing is created then. 409 while the same request is being processed, and
+         *     409 with ``duplicate_of`` (the earlier run id) when an identical batch was
+         *     just made under another key, unless ``allow_duplicate``.
          */
         post: operations["create_image_posts_api_media_image_posts_post"];
         delete?: never;
@@ -5558,6 +5580,14 @@ export interface components {
             pull_quotes: string[];
         };
         /**
+         * AttachMediaBody
+         * @description ``media_asset_id`` null removes the image.
+         */
+        AttachMediaBody: {
+            /** Media Asset Id */
+            media_asset_id?: string | null;
+        };
+        /**
          * AvailableStoriesRequest
          * @description Request for getting available stories (excluding used on platform)
          */
@@ -6755,6 +6785,11 @@ export interface components {
             confirm: boolean;
             /** Idempotency Key */
             idempotency_key?: string | null;
+            /**
+             * Allow Duplicate
+             * @default false
+             */
+            allow_duplicate: boolean;
         };
         /**
          * InsightsListResponse
@@ -7368,6 +7403,8 @@ export interface components {
             postFormat?: string | null;
             /** Imageprompt */
             imagePrompt?: string | null;
+            /** Imagealttext */
+            imageAltText?: string | null;
         };
         /**
          * PostSummary
@@ -7399,7 +7436,8 @@ export interface components {
          * @description Schema for updating a post.
          *
          *     TR-022: Mass assignment protection
-         *     - Updatable: content, approve_override
+         *     - Updatable: content, image_alt_text, approve_override
+         *     - At least one of content / image_alt_text is required (alt text may be sent alone).
          *     - Protected fields (never updatable): id, project_id, run_id, template_id, template_name,
          *                                            variant, target_platform, word_count, readability_score,
          *                                            has_cta, status, flags, created_at
@@ -7408,7 +7446,9 @@ export interface components {
          */
         PostUpdate: {
             /** Content */
-            content: string;
+            content?: string | null;
+            /** Image Alt Text */
+            image_alt_text?: string | null;
             /**
              * Approve Override
              * @description When True, clears validation flags and forces status to 'approved'
@@ -8264,6 +8304,13 @@ export interface components {
              * @default false
              */
             will_disclose: boolean;
+            /** Post Id */
+            post_id?: string | null;
+            /**
+             * Has Media
+             * @default false
+             */
+            has_media: boolean;
         };
         /**
          * SearchHistoryResponse
@@ -12815,6 +12862,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledPostOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_media_api_distribution_scheduled__scheduled_post_id__media_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheduled_post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachMediaBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

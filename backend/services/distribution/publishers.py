@@ -14,11 +14,15 @@ credential) to route every publish to the stub — safe for demos and tests.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
+import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
+from backend.services.distribution.image_payload import ImagePayloadError, fetch_image
 from backend.services.distribution.net_guard import safe_stream_get
 
 logger = logging.getLogger(__name__)
@@ -49,13 +53,21 @@ class BasePublisher:
         self.account_ref = account_ref
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:  # pragma: no cover
         """Publish ``content``.
 
         ``ai_generated`` (COMPLIANCE-01) asks the platform's NATIVE AI-content flag to be
         set where its API has one (TikTok, YouTube). Platforms without one ignore it; their
         visible label is already in ``content`` (distribution/disclosure.py).
+
+        ``alt_text`` is the linked post's image description; publishers whose API
+        accepts alt text for an image send it, others ignore it.
         """
         raise NotImplementedError
 
@@ -76,10 +88,17 @@ class StubPublisher(BasePublisher):
     platform = "stub"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import hashlib
 
+        self.last_alt_text = alt_text
+        self.last_media_url = media_url
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
         return PublishResult(
             success=True,
@@ -96,7 +115,12 @@ class NotImplementedPublisher(BasePublisher):
         self.platform = platform
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         return PublishResult(
             success=False,
@@ -112,55 +136,212 @@ class NotImplementedPublisher(BasePublisher):
         return self.publish("")
 
 
+_LITTLE_TEXT_RESERVED = "|{}@[]()<>#*_~"
+
+#: A word-initial hashtag: ``#`` not preceded by a word character, followed by one or more
+#: word characters (Unicode letters, digits, underscore).
+_HASHTAG = re.compile(r"(?<!\w)#(\w+)")
+
+#: A URL token; a ``#`` inside one is a fragment, never a hashtag.
+_URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
+def _escape_reserved(text: str) -> str:
+    """Backslash-escape every little-text reserved character, the backslash first so the
+    escapes added for the other characters are not themselves doubled."""
+    out = text.replace("\\", "\\\\")
+    for ch in _LITTLE_TEXT_RESERVED:
+        out = out.replace(ch, "\\" + ch)
+    return out
+
+
+def escape_little_text(text: str) -> str:
+    """Build LinkedIn "little text" commentary that publishes verbatim.
+
+    Reserved: ``\\ | { } @ [ ] ( ) < > # * _ ~`` each get a backslash, except that a
+    word-initial ``#tag`` becomes the hashtag template ``{hashtag|\\#|tag}`` (tag itself
+    escaped) so it stays clickable — a plain ``\\#tag`` renders as text (spec v1.3). Any
+    other ``#`` (``C#``, ``issue#4``, a lone ``#``, a URL fragment) is escaped. Newlines and
+    emoji are kept.
+    """
+    parts: list[str] = []
+    pos = 0
+    for url in _URL.finditer(text):
+        parts.append(_with_hashtags(text[pos : url.start()]))
+        parts.append(_escape_reserved(url.group(0)))
+        pos = url.end()
+    parts.append(_with_hashtags(text[pos:]))
+    return "".join(parts)
+
+
+def _with_hashtags(text: str) -> str:
+    """Escape URL-free text, sending each word-initial ``#tag`` as the hashtag template."""
+    parts: list[str] = []
+    pos = 0
+    for m in _HASHTAG.finditer(text):
+        parts.append(_escape_reserved(text[pos : m.start()]))
+        parts.append("{hashtag|\\#|" + _escape_reserved(m.group(1)) + "}")
+        pos = m.end()
+    parts.append(_escape_reserved(text[pos:]))
+    return "".join(parts)
+
+
+_MEDIA_NOT_READY_MARKERS = ("processing", "not ready", "not available")
+_MEDIA_RETRY_DELAYS = (2, 4, 8)
+
+
 class LinkedInPublisher(BasePublisher):
-    """LinkedIn UGC text post via api.linkedin.com/v2 (real network call)."""
+    """LinkedIn post (text or image) via the versioned Posts + Images REST API."""
 
     platform = "linkedin"
-    BASE_URL = "https://api.linkedin.com/v2"
+    BASE_URL = "https://api.linkedin.com/v2"  # OIDC /userinfo only
+    REST_URL = "https://api.linkedin.com/rest"
+
+    def __init__(self, *args, sleep: Optional[Callable[[float], None]] = None, **kw):
+        super().__init__(*args, **kw)
+        # Injected so tests don't actually wait during media-not-ready retries.
+        self.sleep: Callable[[float], None] = sleep or time.sleep
+
+    def _rest_headers(self) -> dict:
+        """Headers required on every ``rest/`` call (versioned API + Rest.li 2.0)."""
+        return {
+            "Authorization": f"Bearer {self.access_token}",
+            "Content-Type": "application/json",
+            "LinkedIn-Version": os.getenv("LINKEDIN_API_VERSION", "202611"),
+            "X-Restli-Protocol-Version": "2.0.0",
+        }
+
+    @staticmethod
+    def _detail(resp) -> str:
+        """LinkedIn's JSON ``message`` if present, else the first 300 chars of the body."""
+        text = (resp.text or "").strip()
+        try:
+            msg = json.loads(text).get("message")
+            if isinstance(msg, str) and msg.strip():
+                return msg.strip()
+        except (ValueError, AttributeError):
+            pass
+        return text[:300]
+
+    @staticmethod
+    def _sentence(lead: str, detail: str) -> str:
+        """``lead: detail.`` (or ``lead.`` when there is no detail), ending in one period."""
+        detail = detail.strip().rstrip(".")
+        return f"{lead}: {detail}." if detail else f"{lead}."
+
+    @classmethod
+    def _failure(cls, resp, what: str = "LinkedIn rejected the post") -> PublishResult:
+        return PublishResult(
+            success=False,
+            error=cls._sentence(f"{what} (HTTP {resp.status_code})", cls._detail(resp)),
+            retryable=resp.status_code >= 500 or resp.status_code == 429,
+        )
+
+    def _upload_image(self, headers: dict, author: str, media_url: str) -> tuple:
+        """Run initializeUpload + PUT. Returns ``(image_urn, None)`` or ``(None, error)``."""
+        import requests
+
+        payload = fetch_image(media_url, platform="linkedin")
+        init = requests.post(
+            f"{self.REST_URL}/images?action=initializeUpload",
+            headers=headers,
+            json={"initializeUploadRequest": {"owner": author}},
+            timeout=30,
+        )
+        if init.status_code not in (200, 201):
+            return None, self._failure(init, "LinkedIn rejected the image upload request").error
+        value = init.json().get("value") or {}
+        upload_url, image_urn = value.get("uploadUrl"), value.get("image")
+        if not upload_url or not image_urn:
+            return None, "LinkedIn did not return an image upload URL."
+        put = requests.put(
+            upload_url,
+            headers={
+                "Authorization": f"Bearer {self.access_token}",
+                "Content-Type": payload.mime,
+            },
+            data=payload.data,
+            timeout=60,
+        )
+        if put.status_code not in (200, 201):
+            return None, self._failure(put, "LinkedIn did not accept the image upload").error
+        return image_urn, None
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
         try:
-            headers = {
-                "Authorization": f"Bearer {self.access_token}",
-                "Content-Type": "application/json",
-                "X-Restli-Protocol-Version": "2.0.0",
-            }
+            headers = self._rest_headers()
             author = (
                 f"urn:li:organization:{self.account_ref}"
                 if self.account_ref
                 else self._person_urn(headers)
             )
-            payload = {
+            body: dict = {
                 "author": author,
-                "lifecycleState": "PUBLISHED",
-                "specificContent": {
-                    "com.linkedin.ugc.ShareContent": {
-                        "shareCommentary": {"text": content},
-                        "shareMediaCategory": "NONE",
-                    }
+                "commentary": escape_little_text(content),
+                "visibility": "PUBLIC",
+                "distribution": {
+                    "feedDistribution": "MAIN_FEED",
+                    "targetEntities": [],
+                    "thirdPartyDistributionChannels": [],
                 },
-                "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
+                "lifecycleState": "PUBLISHED",
+                "isReshareDisabledByAuthor": False,
             }
-            resp = requests.post(
-                f"{self.BASE_URL}/ugcPosts", headers=headers, json=payload, timeout=30
-            )
-            if resp.status_code == 201:
-                post_id = resp.headers.get("X-RestLi-Id", "")
-                return PublishResult(
-                    success=True,
-                    platform_post_id=post_id,
-                    platform_url=f"https://www.linkedin.com/feed/update/{post_id}",
+            if media_url:
+                try:
+                    image_urn, err = self._upload_image(headers, author, media_url)
+                except ImagePayloadError as e:
+                    return PublishResult(success=False, error=str(e))
+                if err or not image_urn:
+                    return PublishResult(success=False, error=err)
+                media: dict = {"id": image_urn}
+                if alt_text:
+                    media["altText"] = alt_text
+                body["content"] = {"media": media}
+
+            delays = list(_MEDIA_RETRY_DELAYS) if media_url else []
+            while True:
+                resp = requests.post(
+                    f"{self.REST_URL}/posts", headers=headers, json=body, timeout=30
                 )
-            return PublishResult(
-                success=False, error=f"LinkedIn API {resp.status_code}: {resp.text[:300]}"
-            )
+                if resp.status_code == 201:
+                    post_id = resp.headers.get("x-restli-id", "")
+                    return PublishResult(
+                        success=True,
+                        platform_post_id=post_id,
+                        platform_url=f"https://www.linkedin.com/feed/update/{post_id}",
+                    )
+                text = (resp.text or "").lower()
+                not_ready = 400 <= resp.status_code < 500 and any(
+                    m in text for m in _MEDIA_NOT_READY_MARKERS
+                )
+                if not_ready and delays:
+                    self.sleep(delays.pop(0))
+                    continue
+                if not_ready:
+                    return PublishResult(
+                        success=False,
+                        error=self._sentence(
+                            f"LinkedIn was still processing the image after "
+                            f"{len(_MEDIA_RETRY_DELAYS)} retries",
+                            self._detail(resp),
+                        ),
+                    )
+                return self._failure(resp)
         except Exception as e:  # network / auth / parse
             logger.warning("LinkedIn publish failed: %s", e)
-            return PublishResult(success=False, error=str(e))
+            return PublishResult(
+                success=False, error=self._sentence("LinkedIn publish failed", str(e))
+            )
 
     def _person_urn(self, headers: dict) -> str:
         import requests
@@ -173,29 +354,116 @@ class LinkedInPublisher(BasePublisher):
         # author URN (equivalent to persisting the id at connect time).
         resp = requests.get(f"{self.BASE_URL}/userinfo", headers=headers, timeout=30)
         resp.raise_for_status()
-        return f"urn:li:person:{resp.json()['sub']}"
+        sub = resp.json().get("sub")
+        if not sub:
+            raise ValueError("missing 'sub' in the profile response")
+        return f"urn:li:person:{sub}"
 
 
 _HTTP_TIMEOUT = 30
 
 
 class TwitterPublisher(BasePublisher):
-    """Post a tweet via the X API v2 (POST /2/tweets)."""
+    """Post a tweet via the X API v2, optionally with one image and alt text.
+
+    Image flow: upload (``/2/media/upload``) -> alt text (``/2/media/metadata``, only when
+    given) -> tweet referencing the media id.
+    """
 
     platform = "twitter"
+    TWEETS_URL = "https://api.twitter.com/2/tweets"
+    MEDIA_UPLOAD_URL = "https://api.x.com/2/media/upload"
+    MEDIA_METADATA_URL = "https://api.x.com/2/media/metadata"
+    ALT_TEXT_MAX = 1000
+
+    @staticmethod
+    def _failure(resp, what: str, *, media: bool = False) -> PublishResult:
+        """Build a sentence-style failure.
+
+        Only for media steps (``media=True``) does a scope/permission 401/403 ask for a
+        reconnect; the tweet POST always surfaces X's own message.
+        """
+        body = (resp.text or "").strip()
+        if (
+            media
+            and resp.status_code in (401, 403)
+            and any(k in body.lower() for k in ("scope", "permission", "forbidden"))
+        ):
+            return PublishResult(
+                success=False,
+                error=f"Reconnect X to allow image posts (X said: {body[:200]}).",
+            )
+        return PublishResult(
+            success=False,
+            error=LinkedInPublisher._sentence(f"{what} (HTTP {resp.status_code})", body[:300]),
+            retryable=resp.status_code >= 500 or resp.status_code == 429,
+        )
+
+    def _upload_media(self, headers: dict, media_url: str, alt_text: Optional[str]):
+        """Upload the image (and alt text). Returns ``(media_id, None)`` or ``(None, result)``."""
+        import requests
+
+        image = fetch_image(media_url, platform="twitter")
+        resp = requests.post(
+            self.MEDIA_UPLOAD_URL,
+            headers=headers,
+            files={"media": ("image", image.data, image.mime)},
+            data={"media_category": "tweet_image"},
+            timeout=_HTTP_TIMEOUT,
+        )
+        if resp.status_code not in (200, 201):
+            return None, self._failure(resp, "X rejected the image upload", media=True)
+        media_id = str((resp.json().get("data") or {}).get("id") or "")
+        if not media_id:
+            return None, PublishResult(
+                success=False,
+                error="X did not return a media id for the image upload.",
+                retryable=True,
+            )
+        if alt_text and alt_text.strip():
+            meta = requests.post(
+                self.MEDIA_METADATA_URL,
+                headers=headers,
+                json={
+                    "id": media_id,
+                    "metadata": {"alt_text": {"text": alt_text[: self.ALT_TEXT_MAX]}},
+                },
+                timeout=_HTTP_TIMEOUT,
+            )
+            if meta.status_code not in (200, 201):
+                return None, self._failure(meta, "X rejected the image alt text", media=True)
+            try:
+                meta_errors = meta.json().get("errors")
+            except (ValueError, AttributeError):
+                meta_errors = None
+            if meta_errors:
+                return None, PublishResult(
+                    success=False,
+                    error=LinkedInPublisher._sentence(
+                        "X rejected the image alt text", json.dumps(meta_errors)[:300]
+                    ),
+                )
+        return media_id, None
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
+        headers = {"Authorization": f"Bearer {self.access_token}"}
         try:
-            resp = requests.post(
-                "https://api.twitter.com/2/tweets",
-                headers={"Authorization": f"Bearer {self.access_token}"},
-                json={"text": content},
-                timeout=_HTTP_TIMEOUT,
-            )
+            body: dict = {"text": content}
+            if media_url:
+                media_id, failed = self._upload_media(headers, media_url, alt_text)
+                if failed is not None:
+                    return failed
+                body["media"] = {"media_ids": [media_id]}
+            resp = requests.post(self.TWEETS_URL, headers=headers, json=body, timeout=_HTTP_TIMEOUT)
             if resp.status_code in (200, 201):
                 tweet_id = (resp.json().get("data") or {}).get("id", "")
                 return PublishResult(
@@ -203,12 +471,14 @@ class TwitterPublisher(BasePublisher):
                     platform_post_id=tweet_id,
                     platform_url=f"https://twitter.com/i/web/status/{tweet_id}",
                 )
-            return PublishResult(
-                success=False, error=f"X API {resp.status_code}: {resp.text[:300]}"
-            )
+            return self._failure(resp, "X rejected the post")
+        except ImagePayloadError as e:
+            return PublishResult(success=False, error=str(e))
         except Exception as e:  # noqa: BLE001 - surface any failure as a result
             logger.warning("Twitter publish failed: %s", e)
-            return PublishResult(success=False, error=str(e))
+            return PublishResult(
+                success=False, error=LinkedInPublisher._sentence("X publish failed", str(e))
+            )
 
 
 class FacebookPublisher(BasePublisher):
@@ -221,7 +491,12 @@ class FacebookPublisher(BasePublisher):
     GRAPH = "https://graph.facebook.com/v19.0"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -265,7 +540,12 @@ class InstagramPublisher(BasePublisher):
     GRAPH = "https://graph.facebook.com/v19.0"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -327,7 +607,12 @@ class TikTokPublisher(BasePublisher):
     INIT = "https://open.tiktokapis.com/v2/post/publish/video/init/"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -376,7 +661,12 @@ class YouTubePublisher(BasePublisher):
     UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import json as _json
 
@@ -543,19 +833,19 @@ class BlueskyPublisher(BasePublisher):
             )
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
         from datetime import datetime, timezone
 
         try:
-            # Image/video embeds require an uploadBlob + record-embed flow not built yet.
-            # Fail closed rather than silently publishing text-only and reporting success.
-            if media_url:
-                return PublishResult(
-                    success=False,
-                    error="Bluesky media embeds are not supported yet — schedule a text-only post (omit media_url)",
-                )
+            # Fetch (and shrink to Bluesky's blob cap) before any network call to the PDS.
+            payload = fetch_image(media_url, platform="bluesky") if media_url else None
             session, err = self._authenticate()
             if err:
                 return err
@@ -566,13 +856,46 @@ class BlueskyPublisher(BasePublisher):
                 session["did"],
             )
             created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            record: dict = {"text": content, "createdAt": created_at}
+            if payload is not None:
+                up = requests.post(
+                    f"{base}/com.atproto.repo.uploadBlob",
+                    headers={"Authorization": f"Bearer {jwt}", "Content-Type": payload.mime},
+                    data=payload.data,
+                    timeout=_HTTP_TIMEOUT,
+                )
+                if up.status_code >= 400:
+                    return PublishResult(
+                        success=False,
+                        retryable=up.status_code >= 500 or up.status_code == 429,
+                        error=LinkedInPublisher._sentence(
+                            f"Bluesky rejected the image upload (HTTP {up.status_code})",
+                            (up.text or "").strip()[:300],
+                        ),
+                    )
+                blob = (up.json() or {}).get("blob")
+                if not blob:
+                    return PublishResult(
+                        success=False,
+                        error="Bluesky accepted the image upload but returned no blob reference.",
+                    )
+                record["embed"] = {
+                    "$type": "app.bsky.embed.images",
+                    "images": [
+                        {
+                            "image": blob,
+                            "alt": alt_text or "",
+                            "aspectRatio": {"width": payload.width, "height": payload.height},
+                        }
+                    ],
+                }
             rec = requests.post(
                 f"{base}/com.atproto.repo.createRecord",
                 headers={"Authorization": f"Bearer {jwt}", "Content-Type": "application/json"},
                 json={
                     "repo": did,
                     "collection": "app.bsky.feed.post",
-                    "record": {"text": content, "createdAt": created_at},
+                    "record": record,
                 },
                 timeout=_HTTP_TIMEOUT,
             )
@@ -584,6 +907,8 @@ class BlueskyPublisher(BasePublisher):
             rkey = uri.rsplit("/", 1)[-1] if uri else ""
             url = f"https://bsky.app/profile/{handle}/post/{rkey}" if rkey else None
             return PublishResult(success=True, platform_post_id=uri, platform_url=url)
+        except ImagePayloadError as e:
+            return PublishResult(success=False, error=str(e))
         except Exception as e:  # network / auth / parse
             logger.warning("Bluesky publish failed: %s", e)
             return PublishResult(success=False, error=str(e))
@@ -601,7 +926,12 @@ class ThreadsPublisher(BasePublisher):
     GRAPH = "https://graph.threads.net/v1.0"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 
@@ -658,7 +988,12 @@ class PinterestPublisher(BasePublisher):
     BASE_URL = "https://api.pinterest.com/v5"
 
     def publish(
-        self, content: str, media_url: Optional[str] = None, *, ai_generated: bool = False
+        self,
+        content: str,
+        media_url: Optional[str] = None,
+        *,
+        ai_generated: bool = False,
+        alt_text: Optional[str] = None,
     ) -> PublishResult:
         import requests
 

@@ -6307,6 +6307,65 @@
         }
       }
     },
+    "/api/distribution/scheduled/{scheduled_post_id}/media": {
+      "put": {
+        "tags": [
+          "Distribution",
+          "Distribution"
+        ],
+        "summary": "Attach Media",
+        "description": "Attach or remove the image on a pending scheduled post (404 / 409 / 400 per the rules).",
+        "operationId": "attach_media_api_distribution_scheduled__scheduled_post_id__media_put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheduled_post_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scheduled Post Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachMediaBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledPostOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/distribution/process-due": {
       "post": {
         "tags": [
@@ -6919,7 +6978,7 @@
           "Media Generation"
         ],
         "summary": "Create Image Posts",
-        "description": "Estimate (confirm=false) or write and save (confirm=true) image posts.\n\nCaptions, when asked for, are charged at the microblog rate; the images are\nmade (and charged) later in the Visuals step. 402 when credits fall short;\nnothing is created then.",
+        "description": "Estimate (confirm=false) or write and save (confirm=true) image posts.\n\nCaptions, when asked for, are charged at the microblog rate; the images are\nmade (and charged) later in the Visuals step. 402 when credits fall short;\nnothing is created then. 409 while the same request is being processed, and\n409 with ``duplicate_of`` (the earlier run id) when an identical batch was\njust made under another key, unless ``allow_duplicate``.",
         "operationId": "create_image_posts_api_media_image_posts_post",
         "requestBody": {
           "content": {
@@ -12000,6 +12059,25 @@
         "title": "AtomizeResponse",
         "description": "A numbered thread plus standalone pull-quote candidates."
       },
+      "AttachMediaBody": {
+        "properties": {
+          "media_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Asset Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AttachMediaBody",
+        "description": "``media_asset_id`` null removes the image."
+      },
       "AvailableStoriesRequest": {
         "properties": {
           "client_id": {
@@ -15300,6 +15378,11 @@
               }
             ],
             "title": "Idempotency Key"
+          },
+          "allow_duplicate": {
+            "type": "boolean",
+            "title": "Allow Duplicate",
+            "default": false
           }
         },
         "type": "object",
@@ -17007,6 +17090,17 @@
               }
             ],
             "title": "Imageprompt"
+          },
+          "imageAltText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagealttext"
           }
         },
         "type": "object",
@@ -17100,8 +17194,27 @@
       "PostUpdate": {
         "properties": {
           "content": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Content"
+          },
+          "image_alt_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt Text"
           },
           "approve_override": {
             "type": "boolean",
@@ -17112,11 +17225,8 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "content"
-        ],
         "title": "PostUpdate",
-        "description": "Schema for updating a post.\n\nTR-022: Mass assignment protection\n- Updatable: content, approve_override\n- Protected fields (never updatable): id, project_id, run_id, template_id, template_name,\n                                       variant, target_platform, word_count, readability_score,\n                                       has_cta, status, flags, created_at\n- Note: Quality metrics (word_count, readability_score, has_cta, flags) are calculated fields.\n        approve_override=True clears flags and forces status=\"approved\" after save."
+        "description": "Schema for updating a post.\n\nTR-022: Mass assignment protection\n- Updatable: content, image_alt_text, approve_override\n- At least one of content / image_alt_text is required (alt text may be sent alone).\n- Protected fields (never updatable): id, project_id, run_id, template_id, template_name,\n                                       variant, target_platform, word_count, readability_score,\n                                       has_cta, status, flags, created_at\n- Note: Quality metrics (word_count, readability_score, has_cta, flags) are calculated fields.\n        approve_override=True clears flags and forces status=\"approved\" after save."
       },
       "PostVisualUpdate": {
         "properties": {
@@ -19424,6 +19534,22 @@
           "will_disclose": {
             "type": "boolean",
             "title": "Will Disclose",
+            "default": false
+          },
+          "post_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Id"
+          },
+          "has_media": {
+            "type": "boolean",
+            "title": "Has Media",
             "default": false
           }
         },

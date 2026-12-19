@@ -1,14 +1,19 @@
 /**
  * Smoke + data tests for Calendar page.
  */
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
+import { format } from 'date-fns';
 import Calendar from '../Calendar';
 import { distributionApi } from '@/api/distribution';
 
 jest.mock('@/api/distribution', () => ({
-  distributionApi: { queue: jest.fn() },
+  ...jest.requireActual('@/api/distribution'),
+  distributionApi: { queue: jest.fn(), attachMedia: jest.fn() },
+}));
+jest.mock('@/components/media/VisualComposer', () => ({
+  VisualComposer: () => <div>composer</div>,
 }));
 
 const mockedQueue = distributionApi.queue as jest.MockedFunction<typeof distributionApi.queue>;
@@ -149,5 +154,115 @@ describe('Calendar Page', () => {
     // a filtered view, so it must NOT vanish (it's computed from the unfiltered event set).
     fireEvent.click(screen.getByText('Posts'));
     expect(screen.getByTitle(/exhausted their retries/i)).toHaveTextContent('1');
+  });
+
+  describe('Add visual', () => {
+    const inMinutes = (m: number): string => new Date(Date.now() + m * 60_000).toISOString();
+    const base = {
+      platform: 'linkedin',
+      content: 'Lighthouse post',
+      status: 'pending',
+      posted_at: null,
+      platform_url: null,
+      error_message: null,
+      retry_count: 0,
+      is_active: true,
+      will_disclose: false,
+      post_id: 'p1',
+      has_media: false,
+    };
+
+    it('renders Add visual for eligible event', async () => {
+      mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(180) }]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      const btn = await screen.findByRole('button', { name: /add visual/i });
+      expect(btn).toBeEnabled();
+      fireEvent.click(btn);
+      expect(await screen.findByText('composer')).toBeInTheDocument();
+    });
+
+    it('disabled button has reason tooltip', async () => {
+      mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(10) }]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      const btn = await screen.findByRole('button', { name: /add visual/i });
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute('title', 'Too close to publish time (30 minutes)');
+    });
+
+    it('image badge when has_media', async () => {
+      mockedQueue.mockResolvedValue([
+        { ...base, id: 'sp1', has_media: true, scheduled_for: inMinutes(180) },
+      ]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      expect(await screen.findByLabelText('Has image')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /add visual/i })).toHaveAttribute(
+        'title',
+        'Already has an image',
+      );
+    });
+
+    // Pin only Date (timers stay real so React Query / waitFor keep working). The second
+    // case is the last day of a month ending on a Saturday (grid edge); posts are scheduled
+    // relative to the pinned clock, and the day cell is selected by test id.
+    describe.each([
+      ['mid-month', '2026-12-15T12:00:00'],
+      ['month-end Saturday', '2026-10-31T08:00:00'],
+    ])('month view (%s)', (_label, pinned) => {
+      const pinnedNow = new Date(pinned);
+      const realTimers = [
+        'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate',
+        'clearImmediate', 'queueMicrotask', 'nextTick', 'requestAnimationFrame',
+        'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'hrtime', 'performance',
+      ] as const;
+      const dayTestId = (m: number): string =>
+        `day-${format(new Date(pinnedNow.getTime() + m * 60_000), 'yyyy-MM-dd')}`;
+
+      beforeEach(() => {
+        jest.useFakeTimers({ now: pinnedNow, doNotFake: [...realTimers] });
+      });
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('selecting a day lists its posts with an enabled Add visual that opens the dialog', async () => {
+        mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(180) }]);
+        renderWithProviders(<Calendar />);
+        // Month view is the default; no day selected yet, so no button.
+        const cell = await screen.findByTestId(dayTestId(180));
+        await within(cell).findByText('Linkedin post');
+        expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
+        fireEvent.click(cell);
+        const panel = await screen.findByTestId('selected-day-events');
+        const btn = within(panel).getByRole('button', { name: /add visual/i });
+        expect(btn).toBeEnabled();
+        fireEvent.click(btn);
+        expect(await screen.findByText('composer')).toBeInTheDocument();
+      });
+
+      it('a disabled post in the selected day shows its reason', async () => {
+        mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(10) }]);
+        renderWithProviders(<Calendar />);
+        const cell = await screen.findByTestId(dayTestId(10));
+        await within(cell).findByText('Linkedin post');
+        fireEvent.click(cell);
+        const panel = await screen.findByTestId('selected-day-events');
+        const btn = within(panel).getByRole('button', { name: /add visual/i });
+        expect(btn).toBeDisabled();
+        expect(btn).toHaveAttribute('title', 'Too close to publish time (30 minutes)');
+      });
+    });
+
+    it('shows no Add visual for an unlinked post', async () => {
+      mockedQueue.mockResolvedValue([
+        { ...base, id: 'sp1', post_id: null, scheduled_for: inMinutes(180) },
+      ]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      await screen.findAllByText('Linkedin post');
+      expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
+    });
   });
 });

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ImageIcon } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/Button';
 import { VisualComposer } from '@/components/media/VisualComposer';
 import { mediaApi } from '@/api/media';
 
@@ -11,6 +12,7 @@ export interface PostVisualButtonProps {
     content: string;
     targetPlatform?: string | null;
     mediaAssetId?: string | null;
+    imageAltText?: string | null;
   };
 }
 
@@ -57,9 +59,20 @@ export function PostVisualButton({ post }: PostVisualButtonProps) {
             <DialogTitle>{assetId ? 'Change visual' : 'Add visual'}</DialogTitle>
           </DialogHeader>
           <VisualComposer
-            posts={[{ id: post.id, content: post.content, targetPlatform: post.targetPlatform ?? null }]}
-            onChosen={() => setOpen(false)}
+            posts={[
+              {
+                id: post.id,
+                content: post.content,
+                targetPlatform: post.targetPlatform ?? null,
+                imageAltText: post.imageAltText ?? null,
+              },
+            ]}
           />
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Done
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

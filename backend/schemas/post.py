@@ -5,7 +5,14 @@ Pydantic schemas for Post API.
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, AliasChoices, field_serializer
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    model_validator,
+)
 
 from src.models.client_brief import Platform
 
@@ -54,7 +61,8 @@ class PostUpdate(BaseModel):
     Schema for updating a post.
 
     TR-022: Mass assignment protection
-    - Updatable: content, approve_override
+    - Updatable: content, image_alt_text, approve_override
+    - At least one of content / image_alt_text is required (alt text may be sent alone).
     - Protected fields (never updatable): id, project_id, run_id, template_id, template_name,
                                            variant, target_platform, word_count, readability_score,
                                            has_cta, status, flags, created_at
@@ -62,7 +70,8 @@ class PostUpdate(BaseModel):
             approve_override=True clears flags and forces status="approved" after save.
     """
 
-    content: str = Field(..., validation_alias=AliasChoices("content"))
+    content: Optional[str] = Field(default=None, validation_alias=AliasChoices("content"))
+    image_alt_text: Optional[str] = Field(default=None, max_length=1000)
     approve_override: bool = Field(
         False,
         description="When True, clears validation flags and forces status to 'approved'",
@@ -73,6 +82,13 @@ class PostUpdate(BaseModel):
         populate_by_name=True,
         extra="forbid",  # TR-022: Reject unknown fields like status, quality_score
     )
+
+    @model_validator(mode="after")
+    def _require_content_or_alt_text(self) -> "PostUpdate":
+        """Reject an update that changes nothing (neither content nor alt text)."""
+        if self.content is None and self.image_alt_text is None:
+            raise ValueError("Provide content or image_alt_text.")
+        return self
 
 
 class PostResponse(BaseModel):
@@ -116,6 +132,8 @@ class PostResponse(BaseModel):
     # MEDIA-WIZARD-02: "image" for an image post; None means a text post.
     post_format: Optional[str] = Field(default=None, serialization_alias="postFormat")
     image_prompt: Optional[str] = Field(default=None, serialization_alias="imagePrompt")
+    # MEDIA-FOLLOWUPS: alt text sent with the visual to publishers.
+    image_alt_text: Optional[str] = Field(default=None, serialization_alias="imageAltText")
 
     model_config = ConfigDict(
         from_attributes=True,

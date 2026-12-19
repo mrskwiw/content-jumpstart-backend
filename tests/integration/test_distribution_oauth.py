@@ -144,7 +144,7 @@ def test_linkedin_person_publish_uses_oidc_userinfo(monkeypatch):
     def fake_post(url, **kw):
         calls["post_url"] = url
         calls["author"] = kw["json"]["author"]
-        return _Resp(201, {}, {"X-RestLi-Id": "urn:li:share:987"})
+        return _Resp(201, {}, {"x-restli-id": "urn:li:share:987"})
 
     monkeypatch.setattr(requests, "get", fake_get)
     monkeypatch.setattr(requests, "post", fake_post)
@@ -152,6 +152,7 @@ def test_linkedin_person_publish_uses_oidc_userinfo(monkeypatch):
     result = LinkedInPublisher(access_token="tok", account_ref=None).publish("hello")
     assert result.success, result.error
     assert calls["get_url"].endswith("/userinfo")  # not /me
+    assert calls["post_url"] == "https://api.linkedin.com/rest/posts"  # not ugcPosts
     assert calls["author"] == "urn:li:person:MEMBER-123"
 
 
@@ -454,3 +455,7 @@ def test_ensure_fresh_token_noop_when_not_expiring(db_session, monkeypatch):
 
     monkeypatch.setattr(oauth, "refresh_access_token", boom)
     assert oauth.ensure_fresh_token(db_session, cred) == "STILL-GOOD"
+
+
+def test_x_oauth_requests_media_write_scope():
+    assert "media.write" in oauth.PROVIDERS["twitter"].scopes

@@ -88,15 +88,135 @@ def test_bluesky_session_missing_fields(monkeypatch):
     assert not r.success and "accessJwt" in r.error
 
 
-def test_bluesky_fails_closed_on_media(monkeypatch):
-    """A post with media must fail closed (embeds unimplemented), not silently drop it."""
-    posted = []
-    monkeypatch.setattr(requests, "post", lambda *a, **k: posted.append(a) or _Resp(200, {}))
-    r = BlueskyPublisher(access_token="app-pw", account_ref="me.bsky.social").publish(
-        "with pic", media_url="https://cdn/x.png"
+def _stub_image(monkeypatch, **overrides):
+    """Stub fetch_image; returns the list of (url, platform) calls."""
+    from backend.services.distribution import publishers
+    from backend.services.distribution.image_payload import ImagePayload
+
+    fetched = []
+
+    def fake_fetch(url, *, platform):
+        fetched.append((url, platform))
+        return ImagePayload(data=b"IMGBYTES", mime="image/jpeg", width=800, height=600)
+
+    monkeypatch.setattr(publishers, "fetch_image", overrides.get("fetch", fake_fetch))
+    return fetched
+
+
+_BLOB = {"$type": "blob", "ref": {"$link": "bafkrei"}, "mimeType": "image/jpeg", "size": 8}
+
+
+def test_image_post_uploads_blob_then_embeds_with_alt_and_aspect(monkeypatch):
+    _stub_image(monkeypatch)
+    calls = _seq_post(
+        monkeypatch,
+        [
+            _Resp(200, {"accessJwt": "jwt-1", "did": "did:plc:abc"}),
+            _Resp(200, {"blob": _BLOB}),
+            _Resp(200, {"uri": "at://did:plc:abc/app.bsky.feed.post/rkey9"}),
+        ],
     )
-    assert not r.success and "media" in r.error.lower()
-    assert posted == []  # no network call attempted
+    r = BlueskyPublisher(access_token="app-pw", account_ref="me.bsky.social").publish(
+        "with pic", media_url="https://cdn/x.png", alt_text="A red bicycle"
+    )
+    assert r.success, r.error
+    assert calls[1][0].endswith("com.atproto.repo.uploadBlob")
+    assert calls[1][1]["data"] == b"IMGBYTES"
+    assert calls[1][1]["headers"]["Authorization"] == "Bearer jwt-1"
+    assert calls[1][1]["headers"]["Content-Type"] == "image/jpeg"
+    assert calls[2][0].endswith("com.atproto.repo.createRecord")
+    record = calls[2][1]["json"]["record"]
+    assert record["text"] == "with pic"
+    assert record["embed"] == {
+        "$type": "app.bsky.embed.images",
+        "images": [
+            {
+                "image": _BLOB,
+                "alt": "A red bicycle",
+                "aspectRatio": {"width": 800, "height": 600},
+            }
+        ],
+    }
+
+
+def test_image_post_empty_alt_is_empty_string(monkeypatch):
+    _stub_image(monkeypatch)
+    calls = _seq_post(
+        monkeypatch,
+        [
+            _Resp(200, {"accessJwt": "j", "did": "did:plc:abc"}),
+            _Resp(200, {"blob": _BLOB}),
+            _Resp(200, {"uri": "at://did:plc:abc/app.bsky.feed.post/rk"}),
+        ],
+    )
+    r = BlueskyPublisher(access_token="pw", account_ref="me.bsky.social").publish(
+        "pic", media_url="https://cdn/x.png"
+    )
+    assert r.success, r.error
+    assert calls[2][1]["json"]["record"]["embed"]["images"][0]["alt"] == ""
+
+
+def test_blob_upload_failure_returns_error_no_record(monkeypatch):
+    _stub_image(monkeypatch)
+    calls = _seq_post(
+        monkeypatch,
+        [
+            _Resp(200, {"accessJwt": "j", "did": "did:plc:abc"}),
+            _Resp(413, text="blob too large"),
+        ],
+    )
+    r = BlueskyPublisher(access_token="pw", account_ref="me.bsky.social").publish(
+        "pic", media_url="https://cdn/x.png"
+    )
+    assert not r.success
+    assert "413" in r.error and "blob too large" in r.error
+    assert r.error.endswith(".") and not r.error.endswith("..")
+    assert len(calls) == 2  # no createRecord attempted
+    assert not any(u.endswith("createRecord") for u, _ in calls)
+
+
+def test_oversized_image_is_shrunk_before_upload(monkeypatch):
+    fetched = _stub_image(monkeypatch)
+    _seq_post(
+        monkeypatch,
+        [
+            _Resp(200, {"accessJwt": "j", "did": "did:plc:abc"}),
+            _Resp(200, {"blob": _BLOB}),
+            _Resp(200, {"uri": "at://did:plc:abc/app.bsky.feed.post/rk"}),
+        ],
+    )
+    BlueskyPublisher(access_token="pw", account_ref="me.bsky.social").publish(
+        "pic", media_url="https://cdn/big.png"
+    )
+    assert fetched == [("https://cdn/big.png", "bluesky")]
+
+
+def test_image_payload_error_fails_without_network(monkeypatch):
+    from backend.services.distribution.image_payload import ImagePayloadError
+
+    def boom(url, *, platform):
+        raise ImagePayloadError("Unsupported image type.")
+
+    _stub_image(monkeypatch, fetch=boom)
+    calls = _seq_post(monkeypatch, [])
+    r = BlueskyPublisher(access_token="pw", account_ref="me.bsky.social").publish(
+        "pic", media_url="https://cdn/x.gif"
+    )
+    assert not r.success and r.error == "Unsupported image type."
+    assert calls == []
+
+
+def test_blob_response_without_blob_is_an_error(monkeypatch):
+    _stub_image(monkeypatch)
+    calls = _seq_post(
+        monkeypatch,
+        [_Resp(200, {"accessJwt": "j", "did": "did:plc:abc"}), _Resp(200, {})],
+    )
+    r = BlueskyPublisher(access_token="pw", account_ref="me.bsky.social").publish(
+        "pic", media_url="https://cdn/x.png"
+    )
+    assert not r.success and r.error.endswith(".")
+    assert len(calls) == 2
 
 
 def test_bluesky_uses_configured_pds_host(monkeypatch):

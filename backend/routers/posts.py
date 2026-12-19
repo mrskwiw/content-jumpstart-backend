@@ -1,5 +1,6 @@
 """Posts router"""
 
+import json
 from typing import Any, Dict, Optional, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -11,9 +12,15 @@ from backend.middleware.authorization import (
     filter_user_posts,
 )  # TR-021: Authorization
 from backend.schemas.atomize import AtomizeRequest, AtomizeResponse
-from backend.schemas.post import PostListItem, PostResponse, PostUpdate, PostVisualUpdate
+from backend.schemas.post import (
+    PostListItem,
+    PostResponse,
+    PostUpdate,
+    PostVisualUpdate,
+)
 from backend.services import crud
 from backend.services.atomize import pull_quotes, to_thread
+from backend.services.media.alt_text import alt_text_from_prompt
 from sqlalchemy.orm import Session
 from fastapi.responses import JSONResponse
 from backend.utils.pagination import paginate_hybrid, get_pagination_params
@@ -257,6 +264,18 @@ def _with_visual_url(db: Session, post: Post) -> PostResponse:
     return out
 
 
+def _visual_prompt(post: Post, job: Any) -> str:
+    """The image prompt behind a post's visual: the post's own, else the render job's."""
+    own = cast(Optional[str], post.image_prompt)
+    if own:
+        return own
+    try:
+        spec = json.loads(cast(str, job.input_json) or "{}") or {}
+    except ValueError:
+        return ""
+    return str(spec.get("prompt", "")) if isinstance(spec, dict) else ""
+
+
 @router.put("/{post_id}/visual")
 @lenient_limiter.limit("1000/hour")
 async def set_post_visual(
@@ -295,6 +314,10 @@ async def set_post_visual(
                 status_code=400, detail="That image was made for a different project"
             )
         post.media_asset_id = asset.id
+        if not cast(str, post.image_alt_text or "").strip():
+            default_alt = alt_text_from_prompt(_visual_prompt(post, job))
+            if default_alt:
+                post.image_alt_text = default_alt  # type: ignore[assignment]
     db.commit()
     db.refresh(post)
     return JSONResponse(content=_with_visual_url(db, post).model_dump(mode="json"))
@@ -325,64 +348,70 @@ async def update_post(
     """
     # TR-021: post already verified by dependency
 
-    # Update content
-    # TR-005: Sanitize post content to prevent prompt injection
+    if post_update.image_alt_text is not None:
+        post.image_alt_text = post_update.image_alt_text  # type: ignore[assignment]
 
-    # Update content
-    try:
+    # Content edits recalculate the quality metrics; an alt-text-only PATCH
+    # leaves content, scores and flags exactly as they were.
+    if post_update.content is not None:
         # Update content
-        post.content = sanitize_prompt_input(post_update.content, strict=False)
-
-    # Update content
-    except ValueError as e:
-        # Update content
-        logger.warning(f"Prompt injection detected in post update: {e}")
+        # TR-005: Sanitize post content to prevent prompt injection
 
         # Update content
-        raise HTTPException(
+        try:
             # Update content
-            status_code=status.HTTP_400_BAD_REQUEST,
+            post.content = sanitize_prompt_input(post_update.content, strict=False)
+
+        # Update content
+        except ValueError as e:
             # Update content
-            detail="Post content contains potentially unsafe patterns. Please rephrase.",
+            logger.warning(f"Prompt injection detected in post update: {e}")
+
             # Update content
-        )
+            raise HTTPException(
+                # Update content
+                status_code=status.HTTP_400_BAD_REQUEST,
+                # Update content
+                detail="Post content contains potentially unsafe patterns. Please rephrase.",
+                # Update content
+            )
 
-    # Recalculate word count
-    post.word_count = len(post_update.content.split())
+        # Recalculate word count
+        post.word_count = len(post_update.content.split())
 
-    # Recalculate readability score (Flesch Reading Ease)
-    words = post.word_count
-    sentences = len([s for s in post_update.content.split(".") if s.strip()])
-    if sentences == 0:
-        sentences = 1
+        # Recalculate readability score (Flesch Reading Ease)
+        words = post.word_count
+        sentences = len([s for s in post_update.content.split(".") if s.strip()])
+        if sentences == 0:
+            sentences = 1
 
-    # Simple syllable estimation
-    syllables = sum(max(1, len(word) // 3) for word in post_update.content.split())
+        # Simple syllable estimation
+        syllables = sum(max(1, len(word) // 3) for word in post_update.content.split())
 
-    if words > 0:
-        avg_words_per_sentence = words / sentences
-        avg_syllables_per_word = syllables / words
-        readability = 206.835 - 1.015 * avg_words_per_sentence - 84.6 * avg_syllables_per_word
-        post.readability_score = max(0, min(100, round(readability, 1)))
-    else:
-        post.readability_score = 0
+        if words > 0:
+            avg_words_per_sentence = words / sentences
+            avg_syllables_per_word = syllables / words
+            readability = 206.835 - 1.015 * avg_words_per_sentence - 84.6 * avg_syllables_per_word
+            post.readability_score = max(0, min(100, round(readability, 1)))
+        else:
+            post.readability_score = 0
 
-    # Recalculate CTA presence — delegate to Post._detect_cta so that backend
-    # and validator share the same last-2-lines detection logic.
-    from src.models.post import Post as _CLIPost
+        # Recalculate CTA presence — delegate to Post._detect_cta so that backend
+        # and validator share the same last-2-lines detection logic.
+        from src.models.post import Post as _CLIPost
 
-    post.has_cta = _CLIPost._detect_cta(post_update.content)
+        post.has_cta = _CLIPost._detect_cta(post_update.content)
 
-    # Bug #248: keep the `no_cta` Quality Gate flag in sync with the edited
-    # content. Previously only `has_cta` was recomputed here — `flags` (what the
-    # Quality Gate actually displays) was left stale until a full "Regenerate all
-    # flagged" re-ran QA, so editing a post to add a CTA never cleared its badge.
-    current_flags = list(post.flags) if post.flags else []
-    if post.has_cta:
-        current_flags = [f for f in current_flags if f != "no_cta"]
-    elif "no_cta" not in current_flags:
-        current_flags.append("no_cta")
-    post.flags = current_flags or None
+        # Bug #248: keep the `no_cta` Quality Gate flag in sync with the edited
+        # content. Previously only `has_cta` was recomputed here — `flags` (what the
+        # Quality Gate actually displays) was left stale until a full "Regenerate all
+        # flagged" re-ran QA, so editing a post to add a CTA never cleared its badge.
+        current_flags = list(post.flags) if post.flags else []
+        if post.has_cta:
+            current_flags = [f for f in current_flags if f != "no_cta"]
+        elif "no_cta" not in current_flags:
+            current_flags.append("no_cta")
+        post.flags = current_flags or None
 
     # Operator override: clear flags and force approved status so a human
     # judgment call can bypass automatic validation results.

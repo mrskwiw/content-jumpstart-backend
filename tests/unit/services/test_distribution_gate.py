@@ -47,3 +47,61 @@ def test_empty_content_is_rejected():
     for text in ("", "   ", "\n\t"):
         with pytest.raises(ValueError, match="empty"):
             _gate_compliance("twitter", text)
+
+
+# ── MEDIA-FOLLOWUPS Task 7: image guard ──────────────────────────────────────
+
+
+def _image_post():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(post_format="image")
+
+
+@pytest.mark.parametrize("platform", ["linkedin", "twitter", "bluesky"])
+def test_image_post_allowed_on_linkedin_twitter_bluesky(platform):
+    from backend.services.distribution.orchestrator import IMAGE_PLATFORMS, _check_image_post
+
+    assert platform in IMAGE_PLATFORMS
+    _check_image_post(_image_post(), platform, "https://example.com/a.png")  # no raise
+
+
+@pytest.mark.parametrize("platform", ["tiktok", "youtube"])
+def test_image_post_still_refused_on_tiktok_youtube(platform):
+    from backend.services.distribution.orchestrator import _check_image_post
+
+    with pytest.raises(ValueError) as e:
+        _check_image_post(_image_post(), platform, "https://example.com/a.png")
+    assert str(e.value) == (
+        f"{platform.capitalize()} can't publish an image post here yet; "
+        "use Facebook, Instagram, Threads, Pinterest, LinkedIn, X or Bluesky"
+    )
+
+
+def test_text_post_with_visual_carries_media_to_linkedin(db_session):
+    from datetime import datetime, timedelta, timezone
+
+    from backend.models import Client, Project, User
+    from backend.models.media import MediaAsset
+    from backend.models.post import Post
+    from backend.services.distribution import orchestrator as dist
+
+    db_session.add(User(id="u7", email="u7@example.com", hashed_password="x", is_active=True))
+    db_session.add(Client(id="cl7", user_id="u7", name="Acme"))
+    db_session.add(
+        Project(id="pr7", user_id="u7", client_id="cl7", name="P", templates=[], status="draft")
+    )
+    db_session.add(MediaAsset(id="ma7", user_id="u7", job_id="j7", kind="image", url="k/a.png"))
+    db_session.add(
+        Post(id="p7", project_id="pr7", run_id="r7", content="hello", media_asset_id="ma7")
+    )
+    db_session.commit()
+    sp = dist.schedule_post(
+        db_session,
+        "u7",
+        "linkedin",
+        "hello",
+        datetime.now(timezone.utc) + timedelta(days=1),
+        post_id="p7",
+    )
+    assert sp.media_url == "media-asset://ma7"

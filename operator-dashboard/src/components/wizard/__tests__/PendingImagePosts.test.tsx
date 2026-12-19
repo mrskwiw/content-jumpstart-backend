@@ -28,9 +28,29 @@ describe('PendingImagePosts (Codex review of cbf2fe8)', () => {
     expect(screen.getByText(/2 image posts may not have been created/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(create).toHaveBeenCalledWith(input, key);
+    expect(create).toHaveBeenCalledWith(input, key, false);
     expect(pendingImagePostsRequests('p1')).toEqual([]);
     expect(screen.queryByRole('button', { name: /finish image posts/i })).not.toBeInTheDocument();
+  });
+
+  it('sends allow_duplicate for a stored create-again request (reload mid-flow)', async () => {
+    const { key } = imagePostsRequest(input, true);
+    create.mockResolvedValue({ run: { id: 'r' }, post_ids: ['a', 'b'], replayed: false });
+    const onDone = jest.fn();
+    render(<PendingImagePosts projectId="p1" onDone={onDone} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(input, key, true);
+  });
+
+  it('treats an old stored record without the field as not create-again', async () => {
+    localStorage.setItem('wizard_image_posts_v2:p1:oldkey12345', JSON.stringify({ input, key: 'oldkey12345' }));
+    create.mockResolvedValue({ run: { id: 'r' }, post_ids: ['a', 'b'], replayed: true });
+    const onDone = jest.fn();
+    render(<PendingImagePosts projectId="p1" onDone={onDone} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(input, 'oldkey12345', false);
   });
 
   it('shows the error and keeps the request on failure', async () => {
@@ -40,6 +60,19 @@ describe('PendingImagePosts (Codex review of cbf2fe8)', () => {
     fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
     expect(await screen.findByText(/insufficient credits/i)).toBeInTheDocument();
     expect(pendingImagePostsRequests('p1')).toHaveLength(1);
+  });
+
+  it('treats a duplicate 409 as already made: clears the request and says so (final review)', async () => {
+    imagePostsRequest(input);
+    create.mockRejectedValue({
+      response: { status: 409, data: { detail: 'An identical batch was just created', duplicate_of: 'run-9' } },
+    });
+    render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    expect(await screen.findByText('Another request already made these image posts, or is making them now.')).toBeInTheDocument();
+    expect(pendingImagePostsRequests('p1')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /finish image posts/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/identical batch/i)).not.toBeInTheDocument();
   });
 
   it('can be dismissed, forgetting the request', () => {

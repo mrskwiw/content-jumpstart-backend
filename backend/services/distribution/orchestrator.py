@@ -27,7 +27,11 @@ from backend.models.distribution import (
 )
 from backend.services.distribution import disclosure
 from backend.services.distribution.oauth import ensure_fresh_token
-from backend.services.distribution.publishers import dry_run_enabled, get_publisher
+from backend.services.distribution.publishers import (
+    PublishResult,
+    dry_run_enabled,
+    get_publisher,
+)
 from backend.services.platform_compliance import check_compliance
 from backend.services.settings_service import encrypt_value
 from backend.services.tracking import tag_urls_in_text
@@ -307,11 +311,13 @@ def schedule_post(
 
 _MEDIA_REF_PREFIX = "media-asset://"
 
-# Platforms whose publisher attaches an image (MEDIA-WIZARD-02). Everything else
-# would drop it and publish the caption alone (LinkedIn and Twitter ignore
-# media_url), want a video (TikTok, YouTube) or refuse media (Bluesky). "stub"
-# is the dry-run publisher. Codex review of cbf2fe8.
-IMAGE_PLATFORMS = frozenset({"facebook", "instagram", "threads", "pinterest", "stub"})
+# Platforms whose publisher attaches an image (MEDIA-WIZARD-02, MEDIA-FOLLOWUPS).
+# Everything else would drop it and publish the caption alone, or wants a video
+# (TikTok, YouTube). LinkedIn, X (twitter) and Bluesky attach images as of
+# MEDIA-FOLLOWUPS Tasks 4-6. "stub" is the dry-run publisher.
+IMAGE_PLATFORMS = frozenset(
+    {"facebook", "instagram", "threads", "pinterest", "linkedin", "twitter", "bluesky", "stub"}
+)
 
 
 def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> None:
@@ -327,8 +333,95 @@ def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> Non
     if platform not in IMAGE_PLATFORMS:
         raise ValueError(
             f"{platform.capitalize()} can't publish an image post here yet; "
-            "use Facebook, Instagram, Threads or Pinterest"
+            "use Facebook, Instagram, Threads, Pinterest, LinkedIn, X or Bluesky"
         )
+
+
+#: A pending post this close to (or past) its publish time can no longer change its image:
+#: the scheduler may claim it at any moment. The Calendar mirrors this as ADD_VISUAL_CUTOFF_MS.
+ADD_VISUAL_CUTOFF = timedelta(minutes=30)
+
+#: Platforms whose publisher fails a post that has no media, so the image can't be removed.
+MEDIA_REQUIRED_PLATFORMS = frozenset({"instagram", "pinterest", "tiktok", "youtube"})
+
+
+def _asset_job_kind(db: Session, asset: object) -> Optional[str]:
+    """The ``MediaJob.kind`` that produced ``asset`` (None when it has no job)."""
+    from backend.models.media import MediaJob
+
+    job_id = getattr(asset, "job_id", None)
+    job = db.get(MediaJob, job_id) if job_id else None
+    kind = getattr(job, "kind", None)
+    return getattr(kind, "value", kind)
+
+
+def attach_media(
+    db: Session, user_id: str, scheduled_post_id: str, media_asset_id: Optional[str]
+) -> ScheduledPost:
+    """Attach (or, with ``None``, remove) the image on one of the caller's pending posts.
+
+    Rules run in order: ownership (LookupError), still pending (PermissionError), outside the
+    30-minute cutoff (PermissionError), image-capable platform (ValueError), owned asset
+    (LookupError) that is an image (ValueError), and removal is refused where the platform or an
+    image-format linked post needs the media (ValueError). The write is a
+    conditional UPDATE on ``status='pending'`` so it loses cleanly to a scheduler claim: zero
+    rows updated raises PermissionError and leaves ``media_url`` untouched.
+    """
+    sp = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == scheduled_post_id, ScheduledPost.user_id == user_id)
+        .first()
+    )
+    if sp is None:
+        raise LookupError("Scheduled post not found")
+    not_waiting = "This post is no longer waiting to publish"
+    if sp.status != "pending":
+        raise PermissionError(not_waiting)
+    when = sp.scheduled_for
+    if when.tzinfo is None:  # naive (SQLite) timestamps are UTC
+        when = when.replace(tzinfo=timezone.utc)
+    if when - _now() <= ADD_VISUAL_CUTOFF:
+        raise PermissionError("Too close to publish time to change the image")
+    media_url: Optional[str] = None
+    if media_asset_id is not None:
+        if sp.platform not in IMAGE_PLATFORMS:
+            raise ValueError(
+                f"{sp.platform.capitalize()} can't publish an image here yet; "
+                "use Facebook, Instagram, Threads, Pinterest, LinkedIn, X or Bluesky"
+            )
+        media_url = f"{_MEDIA_REF_PREFIX}{media_asset_id}"
+        try:
+            asset = _owned_media_asset(db, user_id, media_url)
+        except ValueError:
+            raise LookupError("Image not found") from None
+        mime = (getattr(asset, "mime", None) or "").lower()
+        # Fail closed. MIME is nullable and the pipeline stores outputs as kind "final"/"clip",
+        # so a MIME-less asset counts as an image only when its job is an image generation.
+        if mime:
+            is_image = mime.startswith("image/")
+        else:
+            from backend.services.media.providers import MediaKind
+
+            is_image = _asset_job_kind(db, asset) == MediaKind.GEN_IMAGE.value
+        if not is_image:
+            raise ValueError("That file is not an image")
+    elif sp.platform in MEDIA_REQUIRED_PLATFORMS:
+        raise ValueError(f"{sp.platform.capitalize()} posts need their media")
+    elif sp.post_id:
+        linked = _accessible_post(db, user_id, sp.post_id)
+        if linked is not None and getattr(linked, "post_format", None) == "image":
+            raise ValueError("An image post needs its image")
+    updated = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == "pending")
+        .update({ScheduledPost.media_url: media_url}, synchronize_session=False)
+    )
+    if updated == 0:
+        db.rollback()
+        raise PermissionError(not_waiting)
+    db.commit()
+    db.refresh(sp)
+    return sp
 
 
 def _default_media_from_post(db: Session, user_id: str, post_id: str) -> Optional[str]:
@@ -369,7 +462,7 @@ def _owned_media_asset(db: Session, user_id: str, media_url: Optional[str]):
         .first()
     )
     if asset is None:
-        raise ValueError(f"Media asset {asset_id} not found or not owned by you")
+        raise ValueError("The post's image is no longer available; choose another or remove it")
     return asset
 
 
@@ -388,8 +481,27 @@ def _resolve_media_ref(db: Session, sp: ScheduledPost) -> Optional[str]:
         raise ValueError(f"Storage unavailable to sign media asset: {e}")
 
 
-def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
-    """Publish one scheduled post and record the outcome."""
+def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
+    """Return the linked post's image alt text, or None when the scheduled post is
+    unlinked, has no media, or the post has no (non-blank) alt text."""
+    if not sp.post_id or not sp.media_url:
+        return None
+    from backend.models.post import Post
+
+    post = db.get(Post, sp.post_id)
+    alt = getattr(post, "image_alt_text", None) if post is not None else None
+    return alt if alt and alt.strip() else None
+
+
+#: Statuses a publish may claim from: waiting to publish, or a failed post being retried.
+_CLAIMABLE_STATUSES = frozenset({"pending", "failed"})
+
+
+def _prepare_and_send(db: Session, sp: ScheduledPost) -> Optional[tuple[str, PublishResult]]:
+    """Run every pre-send step for a claimed post, then send it.
+
+    Returns the content sent and the publisher's result, or None when a pre-send check
+    failed the post (already recorded and committed)."""
     # Resolve the exact payload first (UTM tagging adds characters), then gate THAT —
     # a tweet near 280 chars could tip over once links are tagged, so the gate must
     # see what is actually sent, not the authored text.
@@ -407,10 +519,7 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
         sp.error_message = str(e)
         sp.retry_count += 1
         db.commit()
-        return sp
-
-    sp.status = "posting"
-    db.commit()
+        return None
 
     cred = _load_credential(db, sp.user_id, sp.platform, sp.client_id)
     can_dry_run = sp.platform == "stub" or dry_run_enabled()
@@ -419,7 +528,7 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
         sp.error_message = f"No active credential connected for '{sp.platform}'"
         sp.retry_count += 1
         db.commit()
-        return sp
+        return None
 
     # Refresh the token first if it's expiring and a refresh path exists; falls
     # back to the current token otherwise (the live call surfaces any auth error).
@@ -437,9 +546,54 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
         sp.error_message = str(e)
         sp.retry_count += 1
         db.commit()
+        return None
+
+    return content_to_publish, publisher.publish(
+        content_to_publish,
+        media_url,
+        ai_generated=disclose,
+        alt_text=_linked_alt_text(db, sp),
+    )
+
+
+def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
+    """Publish one scheduled post and record the outcome."""
+    # Claim first, conditionally on the status this caller loaded: ``pending`` (publish-now and
+    # the cron tick) or ``failed`` (a retry). If another writer moved the row (a scheduler claim,
+    # a concurrent publish) the UPDATE matches nothing and we publish nothing. The refresh then
+    # re-reads media_url/content, so an attach_media that committed after this row was loaded
+    # is what gets published (the session keeps expire_on_commit=False).
+    expected_status = sp.status
+    if expected_status not in _CLAIMABLE_STATUSES:  # already posting/posted: never re-claim
+        return sp
+    claimed = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected_status)
+        .update({ScheduledPost.status: "posting"}, synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(sp)
+    if claimed == 0:
         return sp
 
-    result = publisher.publish(content_to_publish, media_url, ai_generated=disclose)
+    # Everything from here through the send runs with the row already committed as 'posting':
+    # an unexpected error must fail it (retryable), never strand it there (final review).
+    # Bookkeeping after a send stays outside — failing a post that went out would invite
+    # a retry that posts it twice.
+    try:
+        sent = _prepare_and_send(db, sp)
+    except Exception:
+        logger.exception("Publishing scheduled post %s failed unexpectedly", sp.id)
+        db.rollback()
+        sp.status = "failed"
+        sp.error_message = "Publishing failed unexpectedly. Try again."
+        sp.retry_count += 1
+        db.commit()
+        db.refresh(sp)
+        return sp
+    if sent is None:
+        return sp
+    content_to_publish, result = sent
 
     if result.success:
         sp.status = "posted"

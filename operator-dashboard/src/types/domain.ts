@@ -170,6 +170,8 @@ export const PostDraftSchema = z.object({
   // MEDIA-WIZARD-02: 'image' for an image post (the image is the content); otherwise text.
   postFormat: z.string().nullish(),
   imagePrompt: z.string().nullish(),
+  // MEDIA-FOLLOWUPS: alt text sent with the visual to publishers (defaults from the prompt).
+  imageAltText: z.string().nullish(),
 });
 export type PostDraft = z.infer<typeof PostDraftSchema>;
 

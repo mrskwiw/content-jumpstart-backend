@@ -154,3 +154,30 @@ describe('clearing another key keeps ours (Codex review of 299c5d3)', () => {
     expect(imagePostsRequest(input).key).toBe(mine.key);
   });
 });
+
+describe('imagePostsRequest: create-again choice persists with its request (fix round 1)', () => {
+  it('stores allowDuplicate in the request record and keeps it on reuse', () => {
+    const again = imagePostsRequest(input, true);
+    expect(again.allowDuplicate).toBe(true);
+    const stored = records().map((k) => JSON.parse(localStorage.getItem(k) ?? '{}'));
+    expect(stored).toEqual([{ input, key: again.key, allowDuplicate: true }]);
+    expect(imagePostsRequest(input).allowDuplicate).toBe(true);
+    expect(pendingImagePostsRequests('p1')[0].allowDuplicate).toBe(true);
+  });
+
+  it('a fresh request after a resolved create-again carries no flag', () => {
+    const again = imagePostsRequest(input, true);
+    clearImagePostsRequest(input, again.key);
+    const later = imagePostsRequest(other);
+    expect(later.allowDuplicate).toBeUndefined();
+    const sameInput = imagePostsRequest(input);
+    expect(sameInput.allowDuplicate).toBeUndefined();
+    expect(sameInput.key).not.toBe(again.key);
+  });
+
+  it('an old stored record without the field is not a create-again', () => {
+    storeElsewhere('oldkey12345', { input, key: 'oldkey12345' });
+    const [r] = pendingImagePostsRequests('p1');
+    expect(r.allowDuplicate).not.toBe(true);
+  });
+});

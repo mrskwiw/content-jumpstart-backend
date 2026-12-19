@@ -336,6 +336,22 @@ class TestFullWipe:
         assert sorted(storage.deleted) == ["media/u-admin/j1/a1.mp4", "media/u-admin/j1/a2.png"]
         assert not (tmp_path / "acme" / "plan.docx").exists()
 
+    def test_request_records_go_before_their_users(self, db_session, tmp_path):
+        """MEDIA-FOLLOWUPS C: request claims reference users, so they must be wiped too."""
+        from backend.services import request_records
+
+        _seed(db_session)
+        request_records.claim(
+            db_session, user_id="u-admin", scope="image_posts", key="wipe-key-1", req_hash="h"
+        )
+        _fresh_export(db_session)
+
+        result = _wipe(db_session, tmp_path)
+
+        assert result["tables"]["request_records"] == 1
+        assert db_session.execute(text("SELECT COUNT(*) FROM request_records")).scalar() == 0
+        assert db_session.query(User).count() == 0
+
     def test_only_non_personal_instance_rows_remain(self, db_session, tmp_path):
         _seed(db_session)
         _fresh_export(db_session)

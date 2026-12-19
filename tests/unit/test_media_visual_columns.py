@@ -64,3 +64,14 @@ def test_image_post_columns_reach_models_and_old_databases():
         ensure_media_visual_columns(conn, inspect(eng))
     cols = {c["name"] for c in inspect(eng).get_columns("posts")}
     assert {"post_format", "image_prompt"} <= cols
+
+
+def test_image_alt_text_column_reaches_model_and_old_databases():
+    """MEDIA-FOLLOWUPS A: posts.image_alt_text, idempotent on re-run."""
+    assert Post.__table__.columns["image_alt_text"].nullable
+    eng = _old_db()
+    for _ in range(2):
+        with eng.connect() as conn:
+            ensure_media_visual_columns(conn, inspect(eng))
+    cols = {c["name"] for c in inspect(eng).get_columns("posts")}
+    assert "image_alt_text" in cols

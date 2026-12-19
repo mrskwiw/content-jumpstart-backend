@@ -48,6 +48,7 @@ interface PostWithContext {
   isEditing?: boolean;
   // MEDIA-WIZARD-01: the chosen visual (a media asset id), or null.
   mediaAssetId?: string | null;
+  imageAltText?: string | null;
 }
 
 export default function ContentReview() {
@@ -116,6 +117,7 @@ export default function ContentReview() {
         // Snake_case in the batched list payload; surface it as the team-review badge.
         approvalStatus: (post as { approval_status?: string | null }).approval_status ?? null,
         mediaAssetId: post.mediaAssetId ?? null,
+        imageAltText: post.imageAltText ?? null,
       };
     });
   }, [posts, projects, clients]);
@@ -551,7 +553,7 @@ export default function ContentReview() {
                       View Full
                     </button>
                     <PostVisualButton
-                      post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId }}
+                      post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId, imageAltText: post.imageAltText }}
                     />
                   </div>
                   <div className="flex items-center gap-2">
@@ -810,7 +812,7 @@ export default function ContentReview() {
                       Edit Post
                     </button>
                     <PostVisualButton
-                      post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId }}
+                      post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId, imageAltText: post.imageAltText }}
                     />
                     {post.status === 'flagged' && (
                       <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">

@@ -19,6 +19,12 @@ const PREFIX = 'wizard_image_posts_v2:';
 export interface StoredImagePostsRequest {
   input: ImagePostsInput;
   key: string;
+  /**
+   * The user chose "Create it again" for this exact request: every send of it carries
+   * `allow_duplicate`. Absent on a fresh request and on records stored before this
+   * field existed, both of which mean false.
+   */
+  allowDuplicate?: boolean;
 }
 
 /** Requests this tab sent and hasn't resolved: project → signature → request. */
@@ -99,15 +105,21 @@ export function pendingImagePostsRequests(projectId: string): StoredImagePostsRe
  * already sent for this exact request, else one stored for it, else a new one.
  *
  * @param input - What will be sent
+ * @param allowDuplicate - Mark a newly recorded request as a deliberate repeat, so the
+ *   choice is stored with it and survives a reload. Ignored when the request already
+ *   exists: an existing record keeps whatever it was stored with.
  * @returns The request and the key to send with it
  */
-export function imagePostsRequest(input: ImagePostsInput): StoredImagePostsRequest {
+export function imagePostsRequest(
+  input: ImagePostsInput,
+  allowDuplicate = false,
+): StoredImagePostsRequest {
   const sig = signatureOf(input);
   const mine = sentHere.get(input.projectId) ?? new Map<string, StoredImagePostsRequest>();
   const entry =
     mine.get(sig) ??
     storedRecords(input.projectId).find(([, r]) => signatureOf(r.input) === sig)?.[1] ??
-    { input, key: newKey() };
+    { input, key: newKey(), ...(allowDuplicate ? { allowDuplicate: true } : {}) };
   mine.set(sig, entry);
   sentHere.set(input.projectId, mine);
   try {

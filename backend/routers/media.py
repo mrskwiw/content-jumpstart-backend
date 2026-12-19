@@ -14,13 +14,14 @@ import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models.media import MediaAsset, MediaJob
+from backend.services import request_records
 from backend.services.media import availability, cost, image_posts, orchestrator, visuals
 from backend.services.media.storage import StorageError, signed_url_for
 
@@ -262,6 +263,8 @@ class ImagePostsRequest(BaseModel):
     idempotency_key: Optional[str] = Field(
         None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
     )
+    # "Create it again": skip the 10-minute duplicate window (MEDIA-FOLLOWUPS C).
+    allow_duplicate: bool = False
 
     @field_validator("topics")
     @classmethod
@@ -281,7 +284,9 @@ def create_image_posts(
 
     Captions, when asked for, are charged at the microblog rate; the images are
     made (and charged) later in the Visuals step. 402 when credits fall short;
-    nothing is created then.
+    nothing is created then. 409 while the same request is being processed, and
+    409 with ``duplicate_of`` (the earlier run id) when an identical batch was
+    just made under another key, unless ``allow_duplicate``.
     """
     try:
         if not body.confirm:
@@ -295,6 +300,13 @@ def create_image_posts(
             body.captions,
             body.topics,
             idempotency_key=body.idempotency_key,
+            allow_duplicate=body.allow_duplicate,
+        )
+    except request_records.InProgress as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except request_records.Duplicate as e:
+        return JSONResponse(
+            status_code=409, content={"detail": str(e), "duplicate_of": e.result_ref}
         )
     except visuals.VisualsError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
