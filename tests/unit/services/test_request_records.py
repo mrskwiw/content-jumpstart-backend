@@ -261,3 +261,114 @@ def test_schema_sql_creates_the_table():
     assert "UNIQUE (user_id, scope, idempotency_key)" in sql
     assert "ON request_records(user_id, scope, request_hash, created_at)" in sql
     assert "ALTER TABLE request_records" in sql
+
+
+# ── review round 1: fail/complete only touch their own in-progress claim ──────
+
+
+def _attempt(db, user_id, key, h="h1", result_ref=None):
+    existing, attempt = rr.claim_attempt(
+        db, user_id=user_id, scope=SCOPE, key=key, req_hash=h, result_ref=result_ref
+    )
+    assert existing is None
+    return attempt
+
+
+def test_claim_attempt_returns_the_claim_time_as_its_token(db_session, sample_user):
+    attempt = _attempt(db_session, sample_user.id, "key-a")
+    rec = _record(db_session, sample_user.id, "key-a")
+    stored = rec.created_at.replace(tzinfo=rec.created_at.tzinfo or timezone.utc)
+    assert stored == attempt
+
+
+def test_claim_attempt_replay_has_no_token(db_session, sample_user):
+    attempt = _attempt(db_session, sample_user.id, "key-a")
+    rr.complete(db_session, rr.record_id(sample_user.id, SCOPE, "key-a"), "run-a", attempt=attempt)
+    db_session.commit()
+    existing, token = rr.claim_attempt(
+        db_session, user_id=sample_user.id, scope=SCOPE, key="key-a", req_hash="h1"
+    )
+    assert existing is not None and existing.status == "completed"
+    assert token is None
+
+
+def test_fail_leaves_a_completed_record_completed(db_session, sample_user):
+    attempt = _attempt(db_session, sample_user.id, "key-a")
+    rid = rr.record_id(sample_user.id, SCOPE, "key-a")
+    rr.complete(db_session, rid, "run-a", attempt=attempt)
+    db_session.commit()
+    rr.fail(db_session, rid, attempt=attempt)  # e.g. an error after the batch commit
+    rr.fail(db_session, rid)  # and without a token
+    rec = _record(db_session, sample_user.id, "key-a")
+    assert rec.status == "completed"
+    assert rec.result_ref == "run-a"
+
+
+def _superseded(db, user_id, key):
+    """A claims, goes stale, B reclaims: returns (A's token, B's token)."""
+    old = _attempt(db, user_id, key, result_ref="run-x")
+    _age(db, user_id, key, minutes=16)
+    new = _attempt(db, user_id, key, result_ref="run-x")
+    assert new != old
+    return old, new
+
+
+def test_fail_from_a_superseded_claim_leaves_the_newer_claim_alone(db_session, sample_user):
+    old, _new = _superseded(db_session, sample_user.id, "key-a")
+    rr.fail(db_session, rr.record_id(sample_user.id, SCOPE, "key-a"), attempt=old)
+    assert _record(db_session, sample_user.id, "key-a").status == "in_progress"
+
+
+def test_fail_from_a_superseded_claim_leaves_its_completed_batch_alone(db_session, sample_user):
+    """The review's stale-takeover case: B completed, then A's work raises."""
+    old, new = _superseded(db_session, sample_user.id, "key-a")
+    rid = rr.record_id(sample_user.id, SCOPE, "key-a")
+    rr.complete(db_session, rid, "run-x", attempt=new)
+    db_session.commit()
+    rr.fail(db_session, rid, attempt=old)
+    assert _record(db_session, sample_user.id, "key-a").status == "completed"
+    _claim(db_session, sample_user.id, "key-b")
+    with pytest.raises(rr.Duplicate):  # the window still holds
+        _check(db_session, sample_user.id, "key-b")
+
+
+def test_fail_with_the_current_token_still_fails(db_session, sample_user):
+    _old, new = _superseded(db_session, sample_user.id, "key-a")
+    rr.fail(db_session, rr.record_id(sample_user.id, SCOPE, "key-a"), attempt=new)
+    assert _record(db_session, sample_user.id, "key-a").status == "failed"
+
+
+def test_complete_from_a_superseded_claim_raises_and_changes_nothing(db_session, sample_user):
+    old, _new = _superseded(db_session, sample_user.id, "key-a")
+    with pytest.raises(rr.ClaimLost):
+        rr.complete(db_session, rr.record_id(sample_user.id, SCOPE, "key-a"), "run-z", attempt=old)
+    db_session.rollback()
+    rec = _record(db_session, sample_user.id, "key-a")
+    assert rec.status == "in_progress"
+    assert rec.result_ref == "run-x"
+
+
+def test_complete_on_a_record_no_longer_in_progress_raises(db_session, sample_user):
+    _claim(db_session, sample_user.id, "key-a")
+    rid = rr.record_id(sample_user.id, SCOPE, "key-a")
+    rr.fail(db_session, rid)
+    with pytest.raises(rr.ClaimLost):
+        rr.complete(db_session, rid, "run-a")
+    db_session.rollback()
+    assert _record(db_session, sample_user.id, "key-a").status == "failed"
+
+
+def test_claim_lost_maps_to_in_progress():
+    """The router turns InProgress into 409; a lost claim is answered the same way."""
+    assert issubclass(rr.ClaimLost, rr.InProgress)
+
+
+def test_release_completed_frees_only_a_completed_record(db_session, sample_user):
+    attempt = _attempt(db_session, sample_user.id, "key-a")
+    rid = rr.record_id(sample_user.id, SCOPE, "key-a")
+    rr.release_completed(db_session, rid)  # in progress: untouched
+    assert _record(db_session, sample_user.id, "key-a").status == "in_progress"
+    rr.complete(db_session, rid, "run-a", attempt=attempt)
+    db_session.commit()
+    rr.release_completed(db_session, rid)
+    assert _record(db_session, sample_user.id, "key-a").status == "failed"

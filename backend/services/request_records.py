@@ -21,6 +21,13 @@ refused, never both.
 Transactions: ``claim`` and ``fail`` commit on their own; ``complete`` is added to
 the caller's transaction so the record turns ``completed`` in the same commit as
 the work it records.
+
+Attempt token: a claim's ``created_at`` (set under the user lock) identifies that
+attempt. ``claim_attempt`` returns it, and ``complete`` / ``fail`` only change a
+record that is still ``in_progress`` *and* still carries that token. So a worker
+whose stale claim was taken over can't complete or fail the newer claim, and a
+late ``fail`` can never turn a completed (charged) record back into ``failed``,
+which would drop it out of the duplicate window.
 """
 
 from __future__ import annotations
@@ -29,7 +36,7 @@ import hashlib
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, cast
+from typing import Any, Dict, Optional, Tuple, cast
 
 from sqlalchemy import and_, or_, update
 from sqlalchemy.exc import IntegrityError
@@ -50,6 +57,15 @@ class InProgress(Exception):
 
     def __init__(self) -> None:
         super().__init__("This request is already being processed")
+
+
+class ClaimLost(InProgress):
+    """Our claim is no longer ours (taken over after going stale, or already ended).
+
+    Raised by ``complete`` so the caller's transaction rolls back instead of
+    committing work its record doesn't account for. A subclass of ``InProgress``,
+    so it is answered like one (409): another request now owns the key.
+    """
 
 
 class Duplicate(Exception):
@@ -98,7 +114,27 @@ def claim(
     req_hash: str,
     result_ref: Optional[str] = None,
 ) -> Optional[RequestRecord]:
+    """Claim (user, scope, key); ``claim_attempt`` without the attempt token."""
+    existing, _attempt = claim_attempt(
+        db, user_id=user_id, scope=scope, key=key, req_hash=req_hash, result_ref=result_ref
+    )
+    return existing
+
+
+def claim_attempt(
+    db: Session,
+    *,
+    user_id: str,
+    scope: str,
+    key: Optional[str],
+    req_hash: str,
+    result_ref: Optional[str] = None,
+) -> Tuple[Optional[RequestRecord], Optional[datetime]]:
     """Claim (user, scope, key) before any work, committing at once.
+
+    Returns ``(completed_record, None)`` for a replay, or ``(None, attempt)`` when
+    the key is newly claimed; ``attempt`` is the claim's ``created_at``, to pass to
+    ``complete`` / ``fail`` so they only touch this attempt's claim.
 
     Returns the existing ``completed`` record for a replay, or ``None`` when the
     key is newly claimed (a ``failed`` record, or an ``in_progress`` one older than
@@ -152,7 +188,9 @@ def claim(
         raise
     if busy:
         raise InProgress()
-    return outcome
+    if outcome is not None:
+        return outcome, None
+    return None, now
 
 
 def check_duplicate(
@@ -213,26 +251,59 @@ def check_duplicate(
             raise InProgress()
 
 
-def complete(db: Session, record_id: str, result_ref: str) -> None:
-    """Mark the record completed in the caller's transaction (no commit)."""
-    db.execute(
+def _own_claim(record_id: str, attempt: Optional[datetime]) -> Any:
+    """WHERE clause: this record, still in progress, and (given a token) this attempt."""
+    cond = and_(RequestRecord.id == record_id, RequestRecord.status == IN_PROGRESS)
+    if attempt is not None:
+        cond = and_(cond, RequestRecord.created_at == attempt)
+    return cond
+
+
+def complete(
+    db: Session, record_id: str, result_ref: str, *, attempt: Optional[datetime] = None
+) -> None:
+    """Mark our claim completed in the caller's transaction (no commit).
+
+    Raises ``ClaimLost`` when the record is no longer our in-progress claim, so the
+    caller rolls back rather than committing a batch its record doesn't cover.
+    """
+    res = db.execute(
         update(RequestRecord)
-        .where(RequestRecord.id == record_id)
+        .where(_own_claim(record_id, attempt))
         .values(status=COMPLETED, result_ref=result_ref, updated_at=_now())
         .execution_options(synchronize_session=False)
     )
+    if cast(Any, res).rowcount != 1:
+        raise ClaimLost()
 
 
-def fail(db: Session, record_id: str) -> None:
-    """Mark the record failed and commit, discarding the caller's pending work.
+def fail(db: Session, record_id: str, *, attempt: Optional[datetime] = None) -> None:
+    """Mark our claim failed and commit, discarding the caller's pending work.
 
-    A failed record is reclaimed by the next request with its key.
+    A failed record is reclaimed by the next request with its key. A record that
+    is no longer our in-progress claim (completed, or taken over) is left alone.
     """
     db.rollback()
     try:
         db.execute(
             update(RequestRecord)
-            .where(RequestRecord.id == record_id)
+            .where(_own_claim(record_id, attempt))
+            .values(status=FAILED, updated_at=_now())
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def release_completed(db: Session, record_id: str) -> None:
+    """Free a completed record whose result is gone, so its key can be reclaimed."""
+    db.rollback()
+    try:
+        db.execute(
+            update(RequestRecord)
+            .where(RequestRecord.id == record_id, RequestRecord.status == COMPLETED)
             .values(status=FAILED, updated_at=_now())
             .execution_options(synchronize_session=False)
         )

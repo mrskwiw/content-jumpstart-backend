@@ -22,7 +22,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, cast
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Union, cast
 
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
@@ -252,10 +252,26 @@ def _hash(project_id: str, count: int, captions: bool, topics: Sequence[str]) ->
     )
 
 
-def _mark_replayed(db: Session, record_id: str, run_id: str) -> None:
-    """Our claim ended in another request's batch: record that batch and commit."""
-    request_records.complete(db, record_id, run_id)
+def _mark_replayed(db: Session, record_id: str, run_id: str, attempt: datetime) -> None:
+    """Our claim ended in another request's batch: record that batch and commit.
+
+    If the claim is no longer ours (taken over after going stale), its new owner's
+    record stands; the replay is still the right answer, so nothing is raised.
+    """
+    try:
+        request_records.complete(db, record_id, run_id, attempt=attempt)
+    except request_records.ClaimLost:
+        db.rollback()
+        logger.info("Image-posts claim %s was taken over; replaying without it", record_id)
+        return
     db.commit()
+
+
+class _Committed(NamedTuple):
+    """A new batch, committed with its record: only the answer is left to build."""
+
+    run: Run
+    posts: List[Post]
 
 
 def create_image_posts(
@@ -291,23 +307,26 @@ def create_image_posts(
     req_hash = _hash(project_id, count, captions, clean_topics)
     record_id = request_records.record_id(user_id, SCOPE, key)
 
-    def _claim() -> Optional[Any]:
-        return request_records.claim(
+    def _claim() -> Any:
+        return request_records.claim_attempt(
             db, user_id=user_id, scope=SCOPE, key=key, req_hash=req_hash, result_ref=run_id
         )
 
-    if _claim() is not None:  # this key already completed
+    existing, attempt = _claim()
+    if existing is not None:  # this key already completed
         replay = _existing_batch(db, user_id, run_id, project_id, signature)
         if replay is not None:
             return replay
         # Completed, but its batch is gone (deleted since): release it, start afresh.
-        request_records.fail(db, record_id)
-        if _claim() is not None:
+        request_records.release_completed(db, record_id)
+        existing, attempt = _claim()
+        if existing is not None:
             raise VisualsError(409, "This request is already being processed")
 
-    # From here the claim is ours: any failure releases it, so a retry can reclaim it.
+    # From here the claim is ours: any failure before the batch commit releases it
+    # (only this attempt's in-progress claim), so a retry can reclaim it.
     try:
-        return _create_claimed(
+        outcome = _create_claimed(
             db,
             project,
             user_id,
@@ -320,16 +339,23 @@ def create_image_posts(
             req_hash,
             record_id,
             key,
+            attempt,
             allow_duplicate,
         )
     except Exception:
         try:
-            request_records.fail(db, record_id)
+            request_records.fail(db, record_id, attempt=attempt)
         except Exception:
             # Not swallowed: the original error is re-raised below, and the claim
             # turns stale (reclaimable) after STALE_CLAIM.
             logger.exception("Could not release image-posts claim %s", record_id)
         raise
+    if not isinstance(outcome, _Committed):
+        return outcome  # a replay
+    # After the commit: the batch and its completed record are in. An error here
+    # must not reach ``fail`` (the record stays completed, inside the window).
+    posts = sorted(outcome.posts, key=lambda p: cast(str, p.id))
+    return _result(outcome.run, posts, replayed=False)
 
 
 def _create_claimed(
@@ -345,13 +371,18 @@ def _create_claimed(
     req_hash: str,
     record_id: str,
     key: str,
+    attempt: datetime,
     allow_duplicate: bool,
-) -> Dict[str, Any]:
-    """The work behind a held claim: checks, Claude, then one commit for everything."""
+) -> Union[Dict[str, Any], _Committed]:
+    """The work behind a held claim: checks, Claude, then one commit for everything.
+
+    Returns a replay's answer, or ``_Committed`` once the new batch is committed;
+    the caller builds that answer outside its fail-on-error block.
+    """
     # Second line of defence: a batch made before request_records existed.
     replay = _existing_batch(db, user_id, run_id, project_id, signature)
     if replay is not None:
-        _mark_replayed(db, record_id, run_id)
+        _mark_replayed(db, record_id, run_id, attempt)
         return replay
 
     if not allow_duplicate:
@@ -372,7 +403,7 @@ def _create_claimed(
         raise
     if replay is not None:
         db.rollback()
-        _mark_replayed(db, record_id, run_id)
+        _mark_replayed(db, record_id, run_id, attempt)
         return replay
 
     written = sum(1 for it in items if it["caption"])
@@ -415,7 +446,9 @@ def _create_claimed(
     if cast(Optional[str], project.status) in (None, "draft"):
         setattr(project, "status", "qa")
 
-    request_records.complete(db, record_id, run_id)  # lands in the same commit
+    # Lands in the same commit. ClaimLost (our claim was taken over) propagates
+    # before anything is committed: the batch rolls back, nothing is charged.
+    request_records.complete(db, record_id, run_id, attempt=attempt)
 
     try:
         if charge:
@@ -438,10 +471,9 @@ def _create_claimed(
         replay = _existing_batch(db, user_id, run_id, project_id, signature)
         if replay is None:
             raise
-        _mark_replayed(db, record_id, run_id)
+        _mark_replayed(db, record_id, run_id, attempt)
         return replay
     except Exception:
         db.rollback()
         raise
-    posts.sort(key=lambda p: cast(str, p.id))
-    return _result(run, posts, replayed=False)
+    return _Committed(run, posts)

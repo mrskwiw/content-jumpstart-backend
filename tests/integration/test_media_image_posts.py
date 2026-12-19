@@ -13,6 +13,7 @@ import os
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -762,6 +763,64 @@ def test_a_completed_record_whose_run_is_gone_is_reclaimed(db_session, dry, clau
     )
     assert again["replayed"] is False
     assert _claim_of(db_session, u.id, "gone-key-1").status == "completed"
+
+
+def test_an_error_after_the_commit_keeps_the_record_completed(
+    client, db_session, dry, claude, monkeypatch
+):
+    """Review round 1: a committed, charged batch must stay in the duplicate window."""
+    u = _user(db_session, "ip-d11", credits=100)
+    pid = _project(db_session, u.id, "d11")
+    real = image_posts._result
+    state = {"armed": True}
+
+    def flaky(run, posts, replayed):
+        if state["armed"] and not replayed:
+            state["armed"] = False
+            raise RuntimeError("attribute reload failed after the commit")
+        return real(run, posts, replayed)
+
+    monkeypatch.setattr(image_posts, "_result", flaky)
+    with pytest.raises(RuntimeError):
+        image_posts.create_image_posts(db_session, u, pid, 2, True, None, "post-commit-1")
+    rec = _claim_of(db_session, u.id, "post-commit-1")
+    assert rec.status == "completed"
+    run_id = rec.result_ref
+    assert db_session.get(Run, run_id) is not None
+    assert _balance(db_session, u.id) == 100 - 2 * CAPTION
+    r = _confirm(client, u, pid, count=2, key="post-commit-2")
+    assert r.status_code == 409
+    assert r.json()["duplicate_of"] == run_id
+    assert len(claude.calls) == 1
+    assert _balance(db_session, u.id) == 100 - 2 * CAPTION
+
+
+def test_a_superseded_claim_does_not_commit_its_batch(db_session, dry, monkeypatch):
+    """A worker whose stale claim was taken over can't commit (or fail) the new claim."""
+    u = _user(db_session, "ip-d12", credits=100)
+    pid = _project(db_session, u.id, "d12")
+    rid = request_records.record_id(u.id, "image_posts", "taken-key-1")
+
+    class _TakenOver(_FakeClaude):
+        def create_message(self, messages, **kwargs):
+            # While A writes, its claim goes stale and B reclaims the key.
+            db_session.query(RequestRecord).filter(RequestRecord.id == rid).update(
+                {"created_at": datetime.now(timezone.utc) - timedelta(minutes=16)},
+                synchronize_session=False,
+            )
+            db_session.commit()
+            request_records.claim(
+                db_session, user_id=u.id, scope="image_posts", key="taken-key-1", req_hash="h"
+            )
+            return super().create_message(messages, **kwargs)
+
+    fake = _TakenOver()
+    monkeypatch.setattr(image_posts, "_writer_client", lambda: fake)
+    with pytest.raises(request_records.ClaimLost):
+        image_posts.create_image_posts(db_session, u, pid, 2, True, None, "taken-key-1")
+    assert _claim_of(db_session, u.id, "taken-key-1").status == "in_progress"  # B's, untouched
+    assert db_session.query(Run).filter(Run.project_id == pid).count() == 0
+    assert _balance(db_session, u.id) == 100
 
 
 # ── concurrency: needs real row locking (Postgres) ────────────────────────────
