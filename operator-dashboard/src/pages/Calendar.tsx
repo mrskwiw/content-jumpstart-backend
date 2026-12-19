@@ -484,6 +484,7 @@ export default function Calendar() {
                   return (
                     <div
                       key={index}
+                      data-testid={`day-${format(day, 'yyyy-MM-dd')}`}
                       onClick={() => setSelectedDate(day)}
                       className={`min-h-[100px] rounded-lg border p-2 cursor-pointer transition-colors ${
                         isTodayDate
