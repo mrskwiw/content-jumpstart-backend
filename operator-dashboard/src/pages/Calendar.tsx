@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, type ComponentType } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Calendar as CalendarIcon,
@@ -120,6 +120,99 @@ function scheduledPostToEvent(sp: ScheduledPost): CalendarEvent {
     isActive: sp.is_active,
     scheduledPost: sp,
   };
+}
+
+/**
+ * One calendar event row (icon, title, status badge, client/description, the "Image" badge and
+ * the "Add visual" button, date/time). Shared by the List view and the Month view's
+ * selected-day panel so the Add visual behaviour (disabled-with-reason) lives in one place.
+ */
+function EventRow({
+  event,
+  Icon,
+  onAddVisual,
+}: {
+  event: CalendarEvent;
+  Icon: ComponentType<{ className?: string }>;
+  onAddVisual: (sp: ScheduledPost) => void;
+}) {
+  return (
+      <div key={event.id} className="p-4 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+        <div className="flex items-start justify-between">
+          <div className="flex items-start gap-3">
+            <div className={`rounded-lg p-2 ${
+              event.type === 'post' ? 'bg-primary-100 dark:bg-primary-900/20' :
+              event.type === 'deadline' ? 'bg-red-100 dark:bg-red-900/20' :
+              'bg-emerald-100 dark:bg-emerald-900/20'
+            }`}>
+              <Icon className={`h-4 w-4 ${
+                event.type === 'post' ? 'text-primary-600 dark:text-primary-400' :
+                event.type === 'deadline' ? 'text-red-600 dark:text-red-400' :
+                'text-emerald-600 dark:text-emerald-400'
+              }`} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h4 className="font-medium text-neutral-900 dark:text-neutral-100">{event.title}</h4>
+                {(() => {
+                  const b = statusBadge(event.status, event.isActive);
+                  return b ? (
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${b.cls}`}>
+                      {b.label}
+                    </span>
+                  ) : null;
+                })()}
+              </div>
+              {event.client && (
+                <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
+                  Client: {event.client} • Project: {event.project}
+                </p>
+              )}
+              {event.description && (
+                <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.description}</p>
+              )}
+              {event.scheduledPost && (() => {
+                const sp = event.scheduledPost;
+                const el = addVisualEligibility(sp, new Date());
+                return (
+                  <div className="mt-2 flex items-center gap-2">
+                    {sp.has_media && (
+                      <span
+                        aria-label="Has image"
+                        className="inline-flex items-center gap-1 rounded bg-primary-100 px-1.5 py-0.5 text-xs text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+                      >
+                        <ImageIcon className="h-3 w-3" />
+                        Image
+                      </span>
+                    )}
+                    {el.show && (
+                      <button
+                        type="button"
+                        disabled={!el.enabled}
+                        title={el.reason}
+                        onClick={() => onAddVisual(sp)}
+                        className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 disabled:cursor-not-allowed disabled:text-neutral-400 dark:text-primary-400 dark:hover:text-primary-300 dark:disabled:text-neutral-600"
+                      >
+                        <ImageIcon className="h-3 w-3" />
+                        Add visual
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+          <div className="text-right">
+            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+              {format(parseISO(event.date), 'MMM d, yyyy')}
+            </p>
+            {event.time && (
+              <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.time}</p>
+            )}
+          </div>
+        </div>
+      </div>
+  );
 }
 
 export default function Calendar() {
@@ -452,6 +545,34 @@ export default function Calendar() {
                   );
                 })}
               </div>
+
+              {/* Selected-day detail (Add visual lives here for the month view) */}
+              {selectedDate && (
+                <div
+                  data-testid="selected-day-events"
+                  className="mt-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900"
+                >
+                  <h3 className="border-b border-neutral-200 dark:border-neutral-700 px-4 py-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    {format(selectedDate, 'EEEE, MMM d, yyyy')}
+                  </h3>
+                  {getEventsForDate(selectedDate).length > 0 ? (
+                    <div className="divide-y divide-neutral-200 dark:divide-neutral-700">
+                      {getEventsForDate(selectedDate).map(event => (
+                        <EventRow
+                          key={event.id}
+                          event={event}
+                          Icon={getEventTypeIcon(event.type)}
+                          onAddVisual={setVisualFor}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="px-4 py-3 text-sm text-neutral-500 dark:text-neutral-400">
+                      No events on this day.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -479,83 +600,13 @@ export default function Calendar() {
                 {filteredEvents
                   .sort((a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime())
                   .map(event => {
-                    const Icon = getEventTypeIcon(event.type);
                     return (
-                      <div key={event.id} className="p-4 hover:bg-neutral-50 dark:hover:bg-neutral-800">
-                        <div className="flex items-start justify-between">
-                          <div className="flex items-start gap-3">
-                            <div className={`rounded-lg p-2 ${
-                              event.type === 'post' ? 'bg-primary-100 dark:bg-primary-900/20' :
-                              event.type === 'deadline' ? 'bg-red-100 dark:bg-red-900/20' :
-                              'bg-emerald-100 dark:bg-emerald-900/20'
-                            }`}>
-                              <Icon className={`h-4 w-4 ${
-                                event.type === 'post' ? 'text-primary-600 dark:text-primary-400' :
-                                event.type === 'deadline' ? 'text-red-600 dark:text-red-400' :
-                                'text-emerald-600 dark:text-emerald-400'
-                              }`} />
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="font-medium text-neutral-900 dark:text-neutral-100">{event.title}</h4>
-                                {(() => {
-                                  const b = statusBadge(event.status, event.isActive);
-                                  return b ? (
-                                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${b.cls}`}>
-                                      {b.label}
-                                    </span>
-                                  ) : null;
-                                })()}
-                              </div>
-                              {event.client && (
-                                <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                                  Client: {event.client} • Project: {event.project}
-                                </p>
-                              )}
-                              {event.description && (
-                                <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.description}</p>
-                              )}
-                              {event.scheduledPost && (() => {
-                                const sp = event.scheduledPost;
-                                const el = addVisualEligibility(sp, new Date());
-                                return (
-                                  <div className="mt-2 flex items-center gap-2">
-                                    {sp.has_media && (
-                                      <span
-                                        aria-label="Has image"
-                                        className="inline-flex items-center gap-1 rounded bg-primary-100 px-1.5 py-0.5 text-xs text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
-                                      >
-                                        <ImageIcon className="h-3 w-3" />
-                                        Image
-                                      </span>
-                                    )}
-                                    {el.show && (
-                                      <button
-                                        type="button"
-                                        disabled={!el.enabled}
-                                        title={el.reason}
-                                        onClick={() => setVisualFor(sp)}
-                                        className="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 disabled:cursor-not-allowed disabled:text-neutral-400 dark:text-primary-400 dark:hover:text-primary-300 dark:disabled:text-neutral-600"
-                                      >
-                                        <ImageIcon className="h-3 w-3" />
-                                        Add visual
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                              {format(parseISO(event.date), 'MMM d, yyyy')}
-                            </p>
-                            {event.time && (
-                              <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.time}</p>
-                            )}
-                          </div>
-                        </div>
-                      </div>
+                      <EventRow
+                        key={event.id}
+                        event={event}
+                        Icon={getEventTypeIcon(event.type)}
+                        onAddVisual={setVisualFor}
+                      />
                     );
                   })}
               </div>

@@ -203,6 +203,31 @@ describe('Calendar Page', () => {
       );
     });
 
+    it('month view: selecting a day lists its posts with an enabled Add visual that opens the dialog', async () => {
+      mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(180) }]);
+      renderWithProviders(<Calendar />);
+      // Month view is the default; no day selected yet, so no button.
+      // The first match is the month-grid chip (the sidebar "Upcoming" card repeats the title).
+      const chip = (await screen.findAllByText('Linkedin post'))[0];
+      expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
+      fireEvent.click(chip);
+      const panel = await screen.findByTestId('selected-day-events');
+      const btn = within(panel).getByRole('button', { name: /add visual/i });
+      expect(btn).toBeEnabled();
+      fireEvent.click(btn);
+      expect(await screen.findByText('composer')).toBeInTheDocument();
+    });
+
+    it('month view: a disabled post in the selected day shows its reason', async () => {
+      mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(10) }]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click((await screen.findAllByText('Linkedin post'))[0]);
+      const panel = await screen.findByTestId('selected-day-events');
+      const btn = within(panel).getByRole('button', { name: /add visual/i });
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute('title', 'Too close to publish time (30 minutes)');
+    });
+
     it('shows no Add visual for an unlinked post', async () => {
       mockedQueue.mockResolvedValue([
         { ...base, id: 'sp1', post_id: null, scheduled_for: inMinutes(180) },
