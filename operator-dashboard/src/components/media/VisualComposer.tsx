@@ -371,7 +371,11 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
                   key={s.post_id}
                   postId={s.post_id}
                   saved={altServer[s.post_id] ?? postById.get(s.post_id)?.imageAltText ?? ''}
-                  onSaved={(text) => setAltServer((prev) => ({ ...prev, [s.post_id]: text }))}
+                  onSaved={(text) => {
+                    setAltServer((prev) => ({ ...prev, [s.post_id]: text }));
+                    // Keep the callers' post lists current so a reopened editor is not stale.
+                    qc.invalidateQueries({ queryKey: ['posts'] });
+                  }}
                 />
               )}
             </div>
