@@ -35,10 +35,12 @@ def _hdr(user):
     return {"Authorization": f"Bearer {create_access_token(data={'sub': user.id})}"}
 
 
-def _asset(db, uid, aid):
+def _asset(db, uid, aid, mime="image/png"):
     db.add(MediaJob(id=f"job-{aid}", user_id=uid, kind="image", provider="stub", status="done"))
     db.add(
-        MediaAsset(id=aid, user_id=uid, job_id=f"job-{aid}", kind="image", url="https://x/a.png")
+        MediaAsset(
+            id=aid, user_id=uid, job_id=f"job-{aid}", kind="image", url="https://x/a.png", mime=mime
+        )
     )
     db.commit()
     return aid
@@ -205,3 +207,23 @@ def test_attach_loses_race_to_scheduler_claim(client, db_session, monkeypatch):
     assert r.json()["detail"] == "This post is no longer waiting to publish"
     db_session.expire_all()
     assert db_session.get(ScheduledPost, "sp-am10").media_url is None
+
+
+def test_non_image_asset_is_400(client, db_session):
+    u = _user(db_session, "am-u11")
+    aid = _asset(db_session, u.id, "as-am11", mime="video/mp4")
+    _sp(db_session, u.id, "sp-am11")
+    r = _put(client, u, "sp-am11", aid)
+    assert r.status_code == 400
+    assert r.json()["detail"] == "That file is not an image"
+    assert db_session.get(ScheduledPost, "sp-am11").media_url is None
+
+
+def test_removing_media_where_the_platform_requires_it_is_400(client, db_session):
+    u = _user(db_session, "am-u12")
+    aid = _asset(db_session, u.id, "as-am12")
+    for i, platform in enumerate(["instagram", "pinterest", "tiktok", "youtube"]):
+        _sp(db_session, u.id, f"sp-am12-{i}", platform=platform, media=f"media-asset://{aid}")
+        r = _put(client, u, f"sp-am12-{i}", None)
+        assert r.status_code == 400, platform
+        assert r.json()["detail"].endswith("posts need their media")

@@ -337,6 +337,9 @@ def _check_image_post(post: Any, platform: str, media_url: Optional[str]) -> Non
 #: the scheduler may claim it at any moment. The Calendar mirrors this as ADD_VISUAL_CUTOFF_MS.
 ADD_VISUAL_CUTOFF = timedelta(minutes=30)
 
+#: Platforms whose publisher fails a post that has no media, so the image can't be removed.
+MEDIA_REQUIRED_PLATFORMS = frozenset({"instagram", "pinterest", "tiktok", "youtube"})
+
 
 def attach_media(
     db: Session, user_id: str, scheduled_post_id: str, media_asset_id: Optional[str]
@@ -345,7 +348,8 @@ def attach_media(
 
     Rules run in order: ownership (LookupError), still pending (PermissionError), outside the
     30-minute cutoff (PermissionError), image-capable platform (ValueError), owned asset
-    (LookupError), and an image-format linked post keeps its image (ValueError). The write is a
+    (LookupError) that is an image (ValueError), and removal is refused where the platform or an
+    image-format linked post needs the media (ValueError). The write is a
     conditional UPDATE on ``status='pending'`` so it loses cleanly to a scheduler claim: zero
     rows updated raises PermissionError and leaves ``media_url`` untouched.
     """
@@ -373,9 +377,13 @@ def attach_media(
             )
         media_url = f"{_MEDIA_REF_PREFIX}{media_asset_id}"
         try:
-            _owned_media_asset(db, user_id, media_url)
+            asset = _owned_media_asset(db, user_id, media_url)
         except ValueError:
             raise LookupError("Image not found") from None
+        if not (getattr(asset, "mime", None) or "").lower().startswith("image/"):
+            raise ValueError("That file is not an image")
+    elif sp.platform in MEDIA_REQUIRED_PLATFORMS:
+        raise ValueError(f"{sp.platform.capitalize()} posts need their media")
     elif sp.post_id:
         linked = _accessible_post(db, user_id, sp.post_id)
         if linked is not None and getattr(linked, "post_format", None) == "image":
