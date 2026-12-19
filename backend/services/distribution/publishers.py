@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -137,17 +138,36 @@ class NotImplementedPublisher(BasePublisher):
 
 _LITTLE_TEXT_RESERVED = "|{}@[]()<>#*_~"
 
+#: A word-initial hashtag: ``#`` not preceded by a word character, followed by one or more
+#: word characters (Unicode letters, digits, underscore).
+_HASHTAG = re.compile(r"(?<!\w)#(\w+)")
 
-def escape_little_text(text: str) -> str:
-    """Escape LinkedIn "little text" reserved characters so commentary publishes verbatim.
 
-    Reserved: ``\\ | { } @ [ ] ( ) < > # * _ ~``. The backslash is escaped first so the
-    escapes added for the other characters are not themselves doubled. Newlines are kept.
-    """
+def _escape_reserved(text: str) -> str:
+    """Backslash-escape every little-text reserved character, the backslash first so the
+    escapes added for the other characters are not themselves doubled."""
     out = text.replace("\\", "\\\\")
     for ch in _LITTLE_TEXT_RESERVED:
         out = out.replace(ch, "\\" + ch)
     return out
+
+
+def escape_little_text(text: str) -> str:
+    """Build LinkedIn "little text" commentary that publishes verbatim.
+
+    Reserved: ``\\ | { } @ [ ] ( ) < > # * _ ~`` each get a backslash, except that a
+    word-initial ``#tag`` becomes the hashtag template ``{hashtag|\\#|tag}`` (tag itself
+    escaped) so it stays clickable — a plain ``\\#tag`` renders as text (spec v1.3). Any
+    other ``#`` (``C#``, ``issue#4``, a lone ``#``) is escaped. Newlines and emoji are kept.
+    """
+    parts: list[str] = []
+    pos = 0
+    for m in _HASHTAG.finditer(text):
+        parts.append(_escape_reserved(text[pos : m.start()]))
+        parts.append("{hashtag|\\#|" + _escape_reserved(m.group(1)) + "}")
+        pos = m.end()
+    parts.append(_escape_reserved(text[pos:]))
+    return "".join(parts)
 
 
 _MEDIA_NOT_READY_MARKERS = ("processing", "not ready", "not available")

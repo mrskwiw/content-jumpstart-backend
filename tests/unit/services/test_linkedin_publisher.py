@@ -125,13 +125,34 @@ def test_image_post_without_alt_text_omits_altText(net):
 
 
 def test_commentary_escapes_every_reserved_char_and_keeps_newlines():
+    # The '#' here is followed by '*', so it is not a hashtag and is escaped like the rest.
     out = pub.escape_little_text("a\\b|{}@[]()<>#*_~\nnext")
     assert out == "a\\\\b\\|\\{\\}\\@\\[\\]\\(\\)\\<\\>\\#\\*\\_\\~\nnext"
 
 
+# Final review (spec v1.3): a word-initial #tag becomes the hashtag template so it stays
+# clickable; any other '#' is escaped as before.
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("#hashtag", r"{hashtag|\#|hashtag}"),
+        ("#snake_case", r"{hashtag|\#|snake\_case}"),
+        ("C# and #", r"C\# and \#"),
+        ("issue#4", r"issue\#4"),
+        ("#one #two", r"{hashtag|\#|one} {hashtag|\#|two}"),
+        ("line\n#next", "line\n" + r"{hashtag|\#|next}"),
+        ("(#paren)", r"\({hashtag|\#|paren}\)"),
+        ("#café 🚀", r"{hashtag|\#|café} 🚀"),
+        ("#2026", r"{hashtag|\#|2026}"),
+    ],
+)
+def test_commentary_word_initial_hashtags_use_the_template(text, expected):
+    assert pub.escape_little_text(text) == expected
+
+
 def test_commentary_is_escaped_in_post_body(net):
-    _pub().publish("#tag (x)")
-    assert net.posts()[0][2]["json"]["commentary"] == "\\#tag \\(x\\)"
+    _pub().publish("#tag (x) C#")
+    assert net.posts()[0][2]["json"]["commentary"] == r"{hashtag|\#|tag} \(x\) C\#"
 
 
 def test_org_author_when_account_ref(net):
