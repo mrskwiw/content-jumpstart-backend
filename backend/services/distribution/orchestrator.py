@@ -489,6 +489,10 @@ def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
     return alt if alt and alt.strip() else None
 
 
+#: Statuses a publish may claim from: waiting to publish, or a failed post being retried.
+_CLAIMABLE_STATUSES = frozenset({"pending", "failed"})
+
+
 def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     """Publish one scheduled post and record the outcome."""
     # Claim first, conditionally on the status this caller loaded: ``pending`` (publish-now and
@@ -497,6 +501,8 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     # re-reads media_url/content, so an attach_media that committed after this row was loaded
     # is what gets published (the session keeps expire_on_commit=False).
     expected_status = sp.status
+    if expected_status not in _CLAIMABLE_STATUSES:  # already posting/posted: never re-claim
+        return sp
     claimed = (
         db.query(ScheduledPost)
         .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected_status)

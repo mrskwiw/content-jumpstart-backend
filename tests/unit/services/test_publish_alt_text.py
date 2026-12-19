@@ -149,3 +149,14 @@ def test_failed_post_is_still_claimed_and_retried(db_session, stub):
     db_session.commit()
     orchestrator._publish(db_session, sp)
     assert sp.status == "posted"
+
+
+@pytest.mark.parametrize("status", ["posting", "posted"])
+def test_post_loaded_already_claimed_is_not_republished(db_session, stub, status):
+    _user(db_session)
+    sp = _sp(db_session, media_url="https://cdn.example/a.png")
+    sp.status = status
+    db_session.commit()
+    orchestrator._publish(db_session, sp)
+    assert sp.status == status
+    assert not hasattr(stub, "last_media_url")
