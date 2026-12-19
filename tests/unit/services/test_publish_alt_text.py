@@ -4,6 +4,7 @@ import inspect
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import text
 
 from backend.models.distribution import ScheduledPost
 from backend.models.post import Post
@@ -109,3 +110,42 @@ def test_publish_fails_when_media_asset_missing(db_session, monkeypatch):
     assert sp.status == "failed"
     assert "image" in (sp.error_message or "").lower()
     assert calls == []
+
+
+def test_publish_uses_media_committed_after_the_post_was_loaded(db_session, stub):
+    """attach_media returned 200 with image B after this row was loaded holding image A:
+    the claim must refresh so B (not the stale A) is what gets published."""
+    db_session.expire_on_commit = False  # as in production (backend/database.py)
+    _user(db_session)
+    sp = _sp(db_session, media_url="https://cdn.example/a.png")
+    db_session.execute(
+        text("UPDATE scheduled_posts SET media_url='https://cdn.example/b.png' WHERE id='sp-alt'")
+    )
+    db_session.commit()
+    assert sp.media_url == "https://cdn.example/a.png"  # stale in memory (expire_on_commit=False)
+    orchestrator._publish(db_session, sp)
+    assert sp.status == "posted"
+    assert stub.last_media_url == "https://cdn.example/b.png"
+
+
+def test_claim_lost_to_a_concurrent_status_change_publishes_nothing(db_session, stub):
+    db_session.expire_on_commit = False  # as in production (backend/database.py)
+    _user(db_session)
+    sp = _sp(db_session, media_url="https://cdn.example/a.png")
+    db_session.execute(text("UPDATE scheduled_posts SET status='posting' WHERE id='sp-alt'"))
+    db_session.commit()
+    result = orchestrator._publish(db_session, sp)
+    assert result is sp
+    assert sp.status == "posting"  # the winner's state, re-read
+    assert not hasattr(stub, "last_media_url")  # publisher never called
+    assert db_session.query(orchestrator.PostedContent).count() == 0
+
+
+def test_failed_post_is_still_claimed_and_retried(db_session, stub):
+    _user(db_session)
+    sp = _sp(db_session, media_url=None)
+    sp.status = "failed"
+    sp.retry_count = 1
+    db_session.commit()
+    orchestrator._publish(db_session, sp)
+    assert sp.status == "posted"

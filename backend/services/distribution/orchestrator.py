@@ -341,6 +341,16 @@ ADD_VISUAL_CUTOFF = timedelta(minutes=30)
 MEDIA_REQUIRED_PLATFORMS = frozenset({"instagram", "pinterest", "tiktok", "youtube"})
 
 
+def _asset_job_kind(db: Session, asset: object) -> Optional[str]:
+    """The ``MediaJob.kind`` that produced ``asset`` (None when it has no job)."""
+    from backend.models.media import MediaJob
+
+    job_id = getattr(asset, "job_id", None)
+    job = db.get(MediaJob, job_id) if job_id else None
+    kind = getattr(job, "kind", None)
+    return getattr(kind, "value", kind)
+
+
 def attach_media(
     db: Session, user_id: str, scheduled_post_id: str, media_asset_id: Optional[str]
 ) -> ScheduledPost:
@@ -381,10 +391,15 @@ def attach_media(
         except ValueError:
             raise LookupError("Image not found") from None
         mime = (getattr(asset, "mime", None) or "").lower()
-        # MIME is nullable (generated images are stored as kind "final"/"clip"): refuse only
-        # what is provably not an image.
-        kind = getattr(asset, "kind", None)
-        if (mime and not mime.startswith("image/")) or (not mime and kind in ("audio", "video")):
+        # Fail closed. MIME is nullable and the pipeline stores outputs as kind "final"/"clip",
+        # so a MIME-less asset counts as an image only when its job is an image generation.
+        if mime:
+            is_image = mime.startswith("image/")
+        else:
+            from backend.services.media.providers import MediaKind
+
+            is_image = _asset_job_kind(db, asset) == MediaKind.GEN_IMAGE.value
+        if not is_image:
             raise ValueError("That file is not an image")
     elif sp.platform in MEDIA_REQUIRED_PLATFORMS:
         raise ValueError(f"{sp.platform.capitalize()} posts need their media")
@@ -476,6 +491,22 @@ def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
 
 def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     """Publish one scheduled post and record the outcome."""
+    # Claim first, conditionally on the status this caller loaded: ``pending`` (publish-now and
+    # the cron tick) or ``failed`` (a retry). If another writer moved the row (a scheduler claim,
+    # a concurrent publish) the UPDATE matches nothing and we publish nothing. The refresh then
+    # re-reads media_url/content, so an attach_media that committed after this row was loaded
+    # is what gets published (the session keeps expire_on_commit=False).
+    expected_status = sp.status
+    claimed = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected_status)
+        .update({ScheduledPost.status: "posting"}, synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(sp)
+    if claimed == 0:
+        return sp
+
     # Resolve the exact payload first (UTM tagging adds characters), then gate THAT —
     # a tweet near 280 chars could tip over once links are tagged, so the gate must
     # see what is actually sent, not the authored text.
@@ -494,9 +525,6 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
         sp.retry_count += 1
         db.commit()
         return sp
-
-    sp.status = "posting"
-    db.commit()
 
     cred = _load_credential(db, sp.user_id, sp.platform, sp.client_id)
     can_dry_run = sp.platform == "stub" or dry_run_enabled()

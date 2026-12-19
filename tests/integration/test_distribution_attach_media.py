@@ -35,11 +35,12 @@ def _hdr(user):
     return {"Authorization": f"Bearer {create_access_token(data={'sub': user.id})}"}
 
 
-def _asset(db, uid, aid, mime="image/png"):
-    db.add(MediaJob(id=f"job-{aid}", user_id=uid, kind="image", provider="stub", status="done"))
+def _asset(db, uid, aid, mime="image/png", job_kind="gen_image", kind="final"):
+    """Production shape: outputs are kind final/clip; the job kind says what produced them."""
+    db.add(MediaJob(id=f"job-{aid}", user_id=uid, kind=job_kind, provider="stub", status="done"))
     db.add(
         MediaAsset(
-            id=aid, user_id=uid, job_id=f"job-{aid}", kind="image", url="https://x/a.png", mime=mime
+            id=aid, user_id=uid, job_id=f"job-{aid}", kind=kind, url="https://x/a.png", mime=mime
         )
     )
     db.commit()
@@ -234,3 +235,14 @@ def test_image_asset_with_no_mime_still_attaches(client, db_session):
     aid = _asset(db_session, u.id, "as-am13", mime=None)
     _sp(db_session, u.id, "sp-am13")
     assert _put(client, u, "sp-am13", aid).status_code == 200
+
+
+def test_mimeless_audio_and_video_jobs_are_refused(client, db_session):
+    u = _user(db_session, "am-u14")
+    for i, (job_kind, kind) in enumerate([("tts", "final"), ("avatar_video", "clip")]):
+        aid = _asset(db_session, u.id, f"as-am14-{i}", mime=None, job_kind=job_kind, kind=kind)
+        _sp(db_session, u.id, f"sp-am14-{i}")
+        r = _put(client, u, f"sp-am14-{i}", aid)
+        assert r.status_code == 400, job_kind
+        assert r.json()["detail"] == "That file is not an image"
+        assert db_session.get(ScheduledPost, f"sp-am14-{i}").media_url is None
