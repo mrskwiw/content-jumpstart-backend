@@ -134,7 +134,9 @@ def claim_attempt(
 
     Returns ``(completed_record, None)`` for a replay, or ``(None, attempt)`` when
     the key is newly claimed; ``attempt`` is the claim's ``created_at``, to pass to
-    ``complete`` / ``fail`` so they only touch this attempt's claim.
+    ``complete`` / ``fail`` so they only touch this attempt's claim. The completed
+    record is a detached snapshot taken under the lock; pass its ``created_at`` to
+    ``release_completed``.
 
     Returns the existing ``completed`` record for a replay, or ``None`` when the
     key is newly claimed (a ``failed`` record, or an ``in_progress`` one older than
@@ -167,6 +169,10 @@ def claim_attempt(
                 )
             )
         elif rec.status == COMPLETED:
+            # Detach it so the commit doesn't expire it: its created_at stays the
+            # token observed under the lock (``release_completed``), never a later
+            # reclaim's value reloaded on access.
+            db.expunge(rec)
             outcome = rec
         elif rec.status == IN_PROGRESS and now - _aware(cast(datetime, rec.created_at)) < (
             STALE_CLAIM
@@ -297,13 +303,22 @@ def fail(db: Session, record_id: str, *, attempt: Optional[datetime] = None) -> 
         raise
 
 
-def release_completed(db: Session, record_id: str) -> None:
-    """Free a completed record whose result is gone, so its key can be reclaimed."""
+def release_completed(db: Session, record_id: str, *, observed: datetime) -> None:
+    """Free a completed record whose result is gone, so its key can be reclaimed.
+
+    ``observed`` is the ``created_at`` of the completion the caller saw. Only that
+    completion is released: if a twin already released, reclaimed and completed
+    the key again, its newer (charged) record is left alone.
+    """
     db.rollback()
     try:
         db.execute(
             update(RequestRecord)
-            .where(RequestRecord.id == record_id, RequestRecord.status == COMPLETED)
+            .where(
+                RequestRecord.id == record_id,
+                RequestRecord.status == COMPLETED,
+                RequestRecord.created_at == observed,
+            )
             .values(status=FAILED, updated_at=_now())
             .execution_options(synchronize_session=False)
         )

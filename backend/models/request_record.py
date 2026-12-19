@@ -33,5 +33,8 @@ class RequestRecord(Base):
     result_ref = Column(String, nullable=True)  # the run id
     # Set explicitly in UTC by the service (claim time / last change), never by
     # the server, so the stale and window comparisons share one clock.
+    # created_at is also the attempt token: complete / fail / release_completed
+    # match it by equality, so its precision and timezone must round-trip exactly
+    # (microseconds, UTC); never truncate it or let the database default it.
     created_at = Column(DateTime(timezone=True), nullable=False)
     updated_at = Column(DateTime(timezone=True), nullable=False)

@@ -363,12 +363,63 @@ def test_claim_lost_maps_to_in_progress():
     assert issubclass(rr.ClaimLost, rr.InProgress)
 
 
+def _observed(db, user_id, key):
+    """The completed record a replaying claim sees, and its token (``created_at``)."""
+    existing, token = rr.claim_attempt(db, user_id=user_id, scope=SCOPE, key=key, req_hash="h1")
+    assert existing is not None and token is None
+    return existing.created_at
+
+
 def test_release_completed_frees_only_a_completed_record(db_session, sample_user):
     attempt = _attempt(db_session, sample_user.id, "key-a")
     rid = rr.record_id(sample_user.id, SCOPE, "key-a")
-    rr.release_completed(db_session, rid)  # in progress: untouched
+    rr.release_completed(db_session, rid, observed=attempt)  # in progress: untouched
     assert _record(db_session, sample_user.id, "key-a").status == "in_progress"
     rr.complete(db_session, rid, "run-a", attempt=attempt)
     db_session.commit()
-    rr.release_completed(db_session, rid)
+    rr.release_completed(db_session, rid, observed=_observed(db_session, sample_user.id, "key-a"))
     assert _record(db_session, sample_user.id, "key-a").status == "failed"
+
+
+def test_a_stale_release_leaves_the_newer_completion_alone(db_session, sample_user):
+    """A and B both see the old completion; A releases, redoes and completes it; B's
+    late release (holding the old token) must not flip A's new completed record."""
+    rid = rr.record_id(sample_user.id, SCOPE, "key-a")
+    first = _attempt(db_session, sample_user.id, "key-a")
+    rr.complete(db_session, rid, "run-a", attempt=first)
+    db_session.commit()
+    seen_by_a = _observed(db_session, sample_user.id, "key-a")
+    seen_by_b = _observed(db_session, sample_user.id, "key-a")
+    rr.release_completed(db_session, rid, observed=seen_by_a)
+    second = _attempt(db_session, sample_user.id, "key-a")
+    assert second != first
+    rr.complete(db_session, rid, "run-a", attempt=second)
+    db_session.commit()
+
+    rr.release_completed(db_session, rid, observed=seen_by_b)
+
+    rec = _record(db_session, sample_user.id, "key-a")
+    assert rec.status == "completed"
+    with pytest.raises(rr.Duplicate):  # A's batch is still in the window
+        rr.check_duplicate(
+            db_session, user_id=sample_user.id, scope=SCOPE, req_hash="h1", exclude_key="key-b"
+        )
+
+
+def test_the_replayed_record_keeps_the_token_it_was_seen_with(db_session, sample_user):
+    """The token is read under the lock: a later change to the row (another request
+    reclaiming it) must not leak into the replay's ``created_at`` on access."""
+    rid = rr.record_id(sample_user.id, SCOPE, "key-a")
+    first = _attempt(db_session, sample_user.id, "key-a")
+    rr.complete(db_session, rid, "run-a", attempt=first)
+    db_session.commit()
+    existing, _ = rr.claim_attempt(
+        db_session, user_id=sample_user.id, scope=SCOPE, key="key-a", req_hash="h1"
+    )
+    later = datetime.now(timezone.utc) + timedelta(minutes=1)
+    db_session.execute(
+        text("UPDATE request_records SET created_at = :t WHERE id = :id"), {"t": later, "id": rid}
+    )
+    db_session.commit()
+    seen = existing.created_at.replace(tzinfo=existing.created_at.tzinfo or timezone.utc)
+    assert seen == first

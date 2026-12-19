@@ -318,7 +318,8 @@ def create_image_posts(
         if replay is not None:
             return replay
         # Completed, but its batch is gone (deleted since): release it, start afresh.
-        request_records.release_completed(db, record_id)
+        observed = cast(datetime, existing.created_at)
+        request_records.release_completed(db, record_id, observed=observed)
         existing, attempt = _claim()
         if existing is not None:
             raise VisualsError(409, "This request is already being processed")
