@@ -12,10 +12,11 @@ down a fixed quality / size ladder.
 from __future__ import annotations
 
 import io
+import time
 import warnings
 from dataclasses import dataclass
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.services.distribution.net_guard import safe_stream_get
 
@@ -24,6 +25,7 @@ Image.MAX_IMAGE_PIXELS = 40_000_000
 
 DOWNLOAD_CAP = 20_000_000
 FETCH_TIMEOUT = 30
+FETCH_DEADLINE = 60  # total seconds allowed for the streamed body
 MIN_LONG_SIDE = 1024
 JPEG_QUALITIES = (85, 75, 65)
 
@@ -112,7 +114,8 @@ def fit_to_cap(data: bytes, *, cap: int, platform_label: str) -> ImagePayload:
     if len(data) <= cap:
         return ImagePayload(data, _MIME_BY_FORMAT[fmt], img.width, img.height)
 
-    rgb = _flatten_to_rgb(img)
+    # Bake EXIF orientation into the pixels: re-encoding drops the tag.
+    rgb = _flatten_to_rgb(ImageOps.exif_transpose(img))
     while True:
         for quality in JPEG_QUALITIES:
             out = _encode_jpeg(rgb, quality)
@@ -142,10 +145,13 @@ def fetch_image(media_url: str, *, platform: str) -> ImagePayload:
         raise ValueError(f"Unknown platform for image upload: {platform!r}")
     chunks: list[bytes] = []
     total = 0
+    deadline = time.monotonic() + FETCH_DEADLINE
     try:
         with safe_stream_get(media_url, timeout=FETCH_TIMEOUT) as resp:
             resp.raise_for_status()
             for chunk in resp.iter_content(chunk_size=65536):
+                if time.monotonic() > deadline:
+                    raise ImagePayloadError("The image took too long to download")
                 total += len(chunk)
                 if total > DOWNLOAD_CAP:
                     raise ImagePayloadError("Image too large to fetch")

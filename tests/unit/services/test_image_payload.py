@@ -160,3 +160,26 @@ def test_uses_ssrf_guard():
 def test_unknown_platform_rejected():
     with pytest.raises(ValueError):
         fetch_image("https://example.com/a.png", platform="myspace")
+
+
+def test_exif_orientation_applied_on_reencode():
+    img = _blotchy(1200)
+    img = img.crop((0, 0, 1200, 600))  # 1200x600 landscape
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90 CW to display
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95, exif=exif)
+    data = buf.getvalue()
+    payload = fit_to_cap(data, cap=len(data) - 1, platform_label="X")
+    assert (payload.width, payload.height) == (600, 1200)
+
+
+def test_slow_download_hits_deadline():
+    resp = _FakeResp(b"\0" * 5_000_000, chunk=1_000)
+    ticks = iter(range(0, 10_000, 30))
+    with (
+        patch.object(image_payload, "safe_stream_get", return_value=resp),
+        patch.object(image_payload.time, "monotonic", side_effect=lambda: next(ticks)),
+    ):
+        with pytest.raises(ImagePayloadError, match="too long to download"):
+            fetch_image("https://example.com/a.png", platform="linkedin")
