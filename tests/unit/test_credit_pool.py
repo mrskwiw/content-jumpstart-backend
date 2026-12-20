@@ -94,3 +94,15 @@ def test_get_balance_endpoint_helpers_report_pool(db):
     credit_lots.grant(db, "b", 100, "topup")
     db.commit()
     assert credit_service.get_credit_summary(db, "a")["balance"] == 100
+
+
+def test_inactive_accounts_do_not_inflate_the_pool(db):
+    _user(db, "a")
+    _user(db, "b")
+    credit_lots.grant(db, "b", 10, "topup")
+    pending = _user(db, "pending", cached=1000)  # self-registered, not approved
+    pending.is_active = False
+    db.commit()
+    assert credit_service.pool_balance(db) == 10
+    with pytest.raises(InsufficientCreditsError):
+        credit_service.deduct_credits(db, "a", 11, "gen")

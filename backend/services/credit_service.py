@@ -71,21 +71,30 @@ def live_balance(db: Session, user_id: str) -> int:
     return credit_lots.available_balance(db, user_id)
 
 
+def _legacy_user_ids(db: Session) -> List[str]:
+    """Active users with a flat balance but no lots yet (not migrated)."""
+    return [
+        uid
+        for (uid,) in db.query(User.id)
+        .filter(User.is_active.is_(True), User.credit_balance > 0)
+        .filter(~db.query(CreditLot.id).filter(CreditLot.user_id == User.id).exists())
+        .all()
+    ]
+
+
 def pool_balance(db: Session) -> int:
     """Spendable credits for the WHOLE instance (Bug #316: one shared pool).
 
-    Live lot sum across every user, plus the flat ``credit_balance`` of users that
-    have not been migrated to lots yet. This is the figure the header, Settings →
-    Credits and /subscribe all show, and the one every spend is checked against.
+    Live lot sum across every ACTIVE user, plus the flat ``credit_balance`` of
+    active users not migrated to lots yet. Inactive accounts (e.g. self-registered
+    but not yet approved, which start with welcome credits) are excluded so
+    registering accounts cannot inflate what the instance can spend. This is the
+    figure the header, Settings -> Credits and /subscribe show, and the one every
+    spend is checked against.
     """
     total = credit_lots.pool_available(db)
-    legacy = (
-        db.query(User.id, User.credit_balance)
-        .filter(User.credit_balance > 0)
-        .filter(~db.query(CreditLot.id).filter(CreditLot.user_id == User.id).exists())
-        .all()
-    )
-    return total + sum(int(balance or 0) for _uid, balance in legacy)
+    legacy = db.query(User.credit_balance).filter(User.id.in_(_legacy_user_ids(db))).all()
+    return total + sum(int(balance or 0) for (balance,) in legacy)
 
 
 def pool_totals(db: Session) -> Dict[str, int]:
@@ -97,27 +106,22 @@ def pool_totals(db: Session) -> Dict[str, int]:
     return {"purchased": int(purchased or 0), "used": int(used or 0)}
 
 
-def _backfill_legacy_lots(db: Session, acting_user_id: str) -> None:
-    """Give every un-migrated user (flat balance, no lots) a lot, so the pool is lots only.
+def _lock_for_spend(db: Session, acting_user_id: str) -> Optional[User]:
+    """Lock the acting user AND every un-migrated user in one deterministic order.
 
-    Candidates are locked ``FOR UPDATE`` together with the acting user in one
-    ordered query (consistent lock order across concurrent spends) and re-checked
-    under the lock so two spenders cannot both backfill the same user.
+    A single ``ORDER BY id ... FOR UPDATE`` query gives every concurrent spend the
+    same lock order (no deadlock), and the legacy users are re-checked under the
+    lock by the caller so two spenders cannot both backfill the same user.
     """
-    candidates = [
-        uid
-        for (uid,) in db.query(User.id)
-        .filter(User.credit_balance > 0)
-        .filter(~db.query(CreditLot.id).filter(CreditLot.user_id == User.id).exists())
-        .all()
-        if uid != acting_user_id
-    ]
-    if not candidates:
-        return
-    for other in (
-        db.query(User).filter(User.id.in_(candidates)).order_by(User.id).with_for_update().all()
-    ):
-        _ensure_lots_backfilled(db, other)
+    ids = set(_legacy_user_ids(db)) | {acting_user_id}
+    locked = db.query(User).filter(User.id.in_(ids)).order_by(User.id).with_for_update().all()
+    acting = None
+    for u in locked:
+        if u.id == acting_user_id:
+            acting = u
+        else:
+            _ensure_lots_backfilled(db, u)
+    return acting
 
 
 def get_balance(db: Session, user_id: str) -> int:
@@ -174,7 +178,7 @@ def deduct_credits(
 
     # Get user with row-level lock — serializes all credit ops for this user, so
     # consume_fefo runs safely without its own lot lock (Decision #201).
-    user = db.query(User).filter(User.id == user_id).with_for_update().first()
+    user = _lock_for_spend(db, user_id)
     if not user:
         raise ValueError(f"User not found: {user_id}")
 
@@ -190,7 +194,6 @@ def deduct_credits(
     require_spendable(db)
 
     _ensure_lots_backfilled(db, user)
-    _backfill_legacy_lots(db, user_id)
 
     # Bug #316: credits are ONE shared pool per instance. Spend FEFO across every
     # user's lots (guarded atomic UPDATEs, never negative); the transaction below

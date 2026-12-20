@@ -33,6 +33,7 @@ from sqlalchemy import case, update
 from sqlalchemy.orm import Session
 
 from ..models.credit_lot import CreditLot
+from ..models.user import User
 
 
 class InsufficientCreditsError(Exception):
@@ -128,7 +129,12 @@ def consume_fefo(db: Session, user_id: str, amount: int, now: datetime | None = 
 def pool_available(db: Session, now: datetime | None = None) -> int:
     """Sum of ``remaining`` across every user's live lots (the instance pool)."""
     at = _now(now)
-    lots = db.query(CreditLot).filter(CreditLot.remaining > 0).all()
+    lots = (
+        db.query(CreditLot)
+        .join(User, User.id == CreditLot.user_id)
+        .filter(CreditLot.remaining > 0, User.is_active.is_(True))
+        .all()
+    )
     return sum(lot.remaining for lot in lots if _is_live(lot, at))
 
 
@@ -152,9 +158,10 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
         lots = [
             lot
             for lot in db.query(CreditLot)
-            .filter(CreditLot.remaining > 0)
+            .join(User, User.id == CreditLot.user_id)
+            .filter(CreditLot.remaining > 0, User.is_active.is_(True))
             .order_by(null_last, CreditLot.expires_at, CreditLot.created_at, CreditLot.id)
-            .with_for_update()
+            .with_for_update(of=CreditLot)
             .all()
             if _is_live(lot, at)
         ]
