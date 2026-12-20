@@ -31,6 +31,7 @@ import { StatusProgressBar } from '@/components/ui/StatusProgressBar';
 import { ProjectCostSummary, RunCostBreakdown } from '@/components/costs';
 import type { PostDraft, Project, Run, ProjectStatus } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
+import { PostViewDialog } from '@/components/projects/PostViewDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { downloadHint } from '@/utils/deliverableDownload';
 import {
@@ -54,6 +55,7 @@ export default function ProjectDetail() {
   const [contentView, setContentView] = useState<ContentView>('grid');
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
+  const [viewingPostId, setViewingPostId] = useState<string | null>(null);
 
   // Fetch project data
   const { data: project, isLoading: projectLoading, isError: projectError } = useQuery({
@@ -601,7 +603,10 @@ export default function ProjectDetail() {
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <button className="text-xs text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">
+                          <button
+                            onClick={() => setViewingPostId(post.id)}
+                            className="text-xs text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300"
+                          >
                             <Eye className="inline h-3 w-3" /> View
                           </button>
                           <button className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
@@ -676,7 +681,12 @@ export default function ProjectDetail() {
                             </span>
                           </td>
                           <td className="whitespace-nowrap px-6 py-4 text-right text-sm">
-                            <button className="text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">View</button>
+                            <button
+                              onClick={() => setViewingPostId(post.id)}
+                              className="text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300"
+                            >
+                              View
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -913,6 +923,15 @@ export default function ProjectDetail() {
           </div>
         )}
       </div>
+
+      {viewingPostId && (
+        <PostViewDialog
+          postId={viewingPostId}
+          index={Math.max(0, filteredPosts.findIndex((p) => p.id === viewingPostId))}
+          total={filteredPosts.length}
+          onClose={() => setViewingPostId(null)}
+        />
+      )}
     </div>
   );
 }
