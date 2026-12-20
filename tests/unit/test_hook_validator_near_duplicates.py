@@ -58,9 +58,30 @@ def test_shared_everyone_says_opener_is_flagged(optimized: bool) -> None:
     assert _pairs(hooks, **kw) == [(0, 2)]
 
 
-def test_three_word_shared_prefix_is_flagged() -> None:
-    hooks = ["Most teams never measure learning.", "Most teams never celebrate wins."]
-    assert _pairs(hooks, use_optimized=False) == [(0, 1)]
+@pytest.mark.parametrize("optimized", [False, True])
+@pytest.mark.parametrize(
+    "hooks",
+    [
+        ["Here's what I learned from 40 teams.", "Here's what most onboarding gets wrong."],
+        ["5 ways to run better meetings.", "7 ways to onboard faster."],
+        ["How to run a quiz night that sticks.", "How to measure learning without surveys."],
+        ["Most teams never measure learning.", "Most teams never celebrate wins."],
+        ["If you're a manager, quizzes save time.", "If you're a founder, hire slowly."],
+    ],
+)
+def test_generic_shared_openers_are_not_flagged(hooks: List[str], optimized: bool) -> None:
+    kw = {"minhash_threshold": 1} if optimized else {"use_optimized": False}
+    assert _pairs(hooks, **kw) == []
+
+
+def test_opener_match_reports_documented_score_not_flat_one() -> None:
+    hooks = [
+        "Everyone says\u2026 quizzes are for school.",
+        "Everyone says\u2026 culture can't be measured at all by anyone.",
+    ]
+    result = HookValidator(use_optimized=False).validate(_posts(hooks))
+    sim = result["duplicates"][0]["similarity"]
+    assert 0.0 < sim < 1.0
 
 
 @pytest.mark.parametrize("optimized", [False, True])
