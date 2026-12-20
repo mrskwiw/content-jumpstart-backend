@@ -141,3 +141,24 @@ def test_pdf_survives_markup_and_emoji_in_content():
         assert path.read_bytes().startswith(b"%PDF")
     finally:
         path.unlink(missing_ok=True)
+
+
+def test_pdf_survives_misnested_emphasis():
+    """`**a *b** c*` yields misnested <b>/<i>; the export must degrade, not 500."""
+    path, _ = asyncio.run(
+        generate_export_file(
+            posts=[_post(content="Start **a *b** c* end")],
+            client=_client(),
+            project=_project(),
+            format="pdf",
+            relative_path="Pdf Test Co/misnest_298.pdf",
+        )
+    )
+    try:
+        data = path.read_bytes()
+        assert data.startswith(b"%PDF")
+        text = _pdf_text(data)
+        assert "Start" in text and "end" in text
+        assert "<b>" not in text and "<i>" not in text
+    finally:
+        path.unlink(missing_ok=True)

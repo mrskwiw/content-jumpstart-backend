@@ -875,6 +875,30 @@ def _pdf_inline(text: str) -> str:
     return out
 
 
+def _pdf_plain(text: str) -> str:
+    """Escape text for a Paragraph with all Markdown emphasis markers removed."""
+    from html import escape
+
+    plain = _PDF_LINK_RE.sub(r"\1 (\2)", _pdf_safe_text(text))
+    plain = plain.replace("**", "").replace("`", "").replace("*", "")
+    return escape(plain, quote=False)
+
+
+def _pdf_paragraph(text: str, style: Any, **kwargs: Any) -> Any:
+    """Build a Paragraph, falling back to plain text if the inline markup is malformed.
+
+    Overlapping emphasis (e.g. ``**a *b** c*``) produces misnested ``<b>/<i>`` tags that
+    reportlab refuses to parse; post content is user/LLM generated, so degrade rather
+    than fail the whole export.
+    """
+    from reportlab.platypus import Paragraph  # type: ignore[import-untyped]
+
+    try:
+        return Paragraph(_pdf_inline(text), style, **kwargs)
+    except ValueError:
+        return Paragraph(_pdf_plain(text) or "&nbsp;", style, **kwargs)
+
+
 def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
     """Render Markdown deliverable text to PDF bytes with reportlab.
 
@@ -890,7 +914,6 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
     from reportlab.lib.units import inch  # type: ignore[import-untyped]
     from reportlab.platypus import (  # type: ignore[import-untyped]
         HRFlowable,
-        Paragraph,
         Preformatted,
         SimpleDocTemplate,
         Spacer,
@@ -990,7 +1013,7 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
                 width = max(len(r) for r in rows)
                 cell_style = ParagraphStyle("DelivCell", parent=body, fontSize=9, leading=11)
                 data = [
-                    [Paragraph(_pdf_inline(c), cell_style) for c in r + [""] * (width - len(r))]
+                    [_pdf_paragraph(c, cell_style) for c in r + [""] * (width - len(r))]
                     for r in rows
                 ]
                 table = Table(data, hAlign="LEFT", repeatRows=1)
@@ -1017,34 +1040,32 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
         heading = _PDF_HEADING_RE.match(raw)
         if heading:
             level = min(len(heading.group(1)), 4)
-            flow.append(Paragraph(_pdf_inline(heading.group(2)), heading_styles[level]))
+            flow.append(_pdf_paragraph(heading.group(2), heading_styles[level]))
             i += 1
             continue
 
         if stripped.startswith(">"):
-            flow.append(Paragraph(_pdf_inline(stripped.lstrip(">").strip()) or "&nbsp;", quote))
+            flow.append(_pdf_paragraph(stripped.lstrip(">").strip(), quote))
             i += 1
             continue
 
         bullet_m = _PDF_BULLET_RE.match(raw)
         if bullet_m:
-            flow.append(Paragraph(_pdf_inline(bullet_m.group(1)), bullet, bulletText="\u2022"))
+            flow.append(_pdf_paragraph(bullet_m.group(1), bullet, bulletText="\u2022"))
             i += 1
             continue
 
         num_m = _PDF_NUMBERED_RE.match(raw)
         if num_m:
-            flow.append(
-                Paragraph(_pdf_inline(num_m.group(2)), bullet, bulletText=f"{num_m.group(1)}.")
-            )
+            flow.append(_pdf_paragraph(num_m.group(2), bullet, bulletText=f"{num_m.group(1)}."))
             i += 1
             continue
 
-        flow.append(Paragraph(_pdf_inline(stripped), body))
+        flow.append(_pdf_paragraph(stripped, body))
         i += 1
 
     if not flow:
-        flow.append(Paragraph(_pdf_inline(title), heading_styles[1]))
+        flow.append(_pdf_paragraph(title, heading_styles[1]))
 
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
