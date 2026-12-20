@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { researchApi } from '@/api/research';
 import { StructuredData } from './StructuredData';
 import { formatDuration } from '@/utils/researchFormat';
+import { getErrorStatus } from '@/utils/apiError';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 
 interface ResultDetailModalProps {
@@ -26,7 +27,9 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
   const [previewLoading, setPreviewLoading] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  const payload = result.data ?? result.outputs;
+  // An empty `data` object (no structured fields saved) falls back to the raw outputs.
+  const dataHasKeys = result.data !== null && result.data !== undefined && Object.keys(result.data).length > 0;
+  const payload = dataHasKeys ? result.data : result.outputs;
   const hasData = payload !== null && payload !== undefined && Object.keys(payload).length > 0;
   const previewFormat = pickPreviewFormat(result.outputs ?? {});
 
@@ -50,10 +53,15 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
           setPreviewLoading(false);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
-          // Never surface the raw transport error (e.g. an axios 404 for an expired file).
-          setPreviewError('The formatted report is no longer available');
+          // Never surface the raw transport error. A 404 means the file expired; anything
+          // else (network, 5xx) is transient, so the user is told to retry.
+          setPreviewError(
+            getErrorStatus(err) === 404
+              ? 'The formatted report is no longer available'
+              : "Couldn't load the formatted report — try again"
+          );
           setPreviewLoading(false);
         }
       });
@@ -166,7 +174,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
                     )}
                     <div className="rounded-lg bg-gray-50 p-4 dark:bg-neutral-800">
                       {hasData ? (
-                        <StructuredData value={result.data ?? result.outputs} />
+                        <StructuredData value={payload} />
                       ) : (
                         <p className="text-sm text-gray-500 dark:text-gray-400">
                           No data was returned for this run.
@@ -180,7 +188,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
             {activeTab === 'data' && (
               <div className="bg-gray-50 dark:bg-neutral-800 rounded-lg p-4">
                 <pre className="text-sm text-gray-900 dark:text-gray-100 overflow-auto">
-                  {JSON.stringify(result.data || result.outputs || {}, null, 2)}
+                  {JSON.stringify(payload ?? {}, null, 2)}
                 </pre>
               </div>
             )}

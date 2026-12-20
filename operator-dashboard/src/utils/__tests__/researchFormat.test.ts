@@ -32,4 +32,12 @@ describe('humanizeEnum', () => {
     expect(humanizeEnum('')).toBe('');
     expect(humanizeEnum(undefined)).toBe('');
   });
+  it('leaves labels that already contain spaces unchanged', () => {
+    expect(humanizeEnum('SEO Keyword Research')).toBe('SEO Keyword Research');
+    expect(humanizeEnum('Competitive Analysis')).toBe('Competitive Analysis');
+  });
+  it('splits camelCase keys into words (sentence case)', () => {
+    expect(humanizeEnum('marketShare')).toBe('Market share');
+    expect(humanizeEnum('seoScore')).toBe('SEO score');
+  });
 });

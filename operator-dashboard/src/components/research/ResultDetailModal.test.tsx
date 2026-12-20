@@ -109,7 +109,7 @@ describe('ResultDetailModal', () => {
 
   it('falls back to readable structured data, not a raw error, when the report file is missing', async () => {
     (researchApi.getResearchOutputContent as jest.Mock).mockRejectedValue(
-      new Error('Request failed with status code 404')
+      Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } })
     );
     const result: ResearchResult = {
       ...mockResult,
@@ -124,5 +124,32 @@ describe('ResultDetailModal', () => {
     expect(screen.getByText('Short summary')).toBeInTheDocument();
     expect(screen.getByText('Acme')).toBeInTheDocument();
     expect(screen.queryByText(/"summary":/)).not.toBeInTheDocument();
+  });
+
+  it('says the report is gone only for a 404; a network failure says to try again', async () => {
+    (researchApi.getResearchOutputContent as jest.Mock).mockRejectedValue(
+      new Error('Network Error')
+    );
+    const result: ResearchResult = { ...mockResult, outputs: { markdown: 'data/research/x.md' } };
+    render(<ResultDetailModal result={result} onClose={jest.fn()} />);
+
+    expect(await screen.findByText(/couldn't load the formatted report/i)).toBeInTheDocument();
+    expect(screen.getByText(/try again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no longer available/i)).not.toBeInTheDocument();
+  });
+
+  it('falls back to the outputs when data is an empty object', async () => {
+    (researchApi.getResearchOutputContent as jest.Mock).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } })
+    );
+    const result: ResearchResult = {
+      ...mockResult,
+      outputs: { markdown: 'data/research/x.md', summary: 'From outputs' },
+      data: {},
+    };
+    render(<ResultDetailModal result={result} onClose={jest.fn()} />);
+
+    expect(await screen.findByText('From outputs')).toBeInTheDocument();
+    expect(screen.queryByText('No data was returned for this run.')).not.toBeInTheDocument();
   });
 });

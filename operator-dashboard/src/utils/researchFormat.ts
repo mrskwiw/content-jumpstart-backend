@@ -22,18 +22,30 @@ export function formatDuration(seconds: number | null | undefined): string {
 const ACRONYMS = new Set(['seo', 'icp', 'api', 'url', 'ai', 'cta']);
 
 /**
- * Turns a raw enum value (`competitive_analysis`, `Competitive_analysis`) into Title Case words.
+ * Turns a raw enum or key into readable words.
+ *
+ * - Strings that already contain whitespace are returned unchanged (labels such as
+ *   "SEO Keyword Research" keep their capitalisation).
+ * - snake_case (`competitive_analysis`) becomes Title Case ("Competitive Analysis").
+ * - camelCase (`marketShare`) is split at its word boundaries and becomes sentence
+ *   case ("Market share"); known acronyms stay upper-case in both forms.
  *
  * @param value - Raw enum string; empty/undefined gives an empty string.
  */
 export function humanizeEnum(value: string | null | undefined): string {
   if (!value) return '';
-  return value
+  if (/\s/.test(value)) return value;
+  const isSnake = value.includes('_');
+  const words = value
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .split('_')
     .filter((w) => w.length > 0)
-    .map((w) => {
-      const lower = w.toLowerCase();
-      return ACRONYMS.has(lower) ? lower.toUpperCase() : lower.charAt(0).toUpperCase() + lower.slice(1);
+    .map((w) => w.toLowerCase());
+  return words
+    .map((w, i) => {
+      if (ACRONYMS.has(w)) return w.toUpperCase();
+      if (!isSnake && i > 0) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
     })
     .join(' ');
 }

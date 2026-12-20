@@ -360,7 +360,9 @@ export default function MediaGenerate() {
                 </li>
               ))}
             </ul>
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Credit cost: 0 credits</p>
+            {dryRun && (
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Credit cost: 0 credits</p>
+            )}
             <p className="text-xs text-slate-500">
               {dryRun
                 ? 'Dry run: no provider is called, so nothing is billed.'

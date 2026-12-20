@@ -212,5 +212,7 @@ describe('MediaGenerate — dry-run instance (Bug #307)', () => {
     expect(screen.queryByText(/dry-run mode/i)).not.toBeInTheDocument();
     expect(panel).toHaveTextContent(/\$2\.50/);
     expect(panel).toHaveTextContent(/billed per provider/i);
+    // A live instance has no dry-run credit line; it must not claim "0 credits".
+    expect(panel).not.toHaveTextContent(/credit cost/i);
   });
 });
