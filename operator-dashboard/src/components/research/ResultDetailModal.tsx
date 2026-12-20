@@ -2,6 +2,8 @@ import { ResearchResult } from '@/types/domain';
 import { X, Download, FileText, Code2, Info, Loader2 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { researchApi } from '@/api/research';
+import { StructuredData } from './StructuredData';
+import { formatDuration } from '@/utils/researchFormat';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 
 interface ResultDetailModalProps {
@@ -24,6 +26,8 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
   const [previewLoading, setPreviewLoading] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
+  const payload = result.data ?? result.outputs;
+  const hasData = payload !== null && payload !== undefined && Object.keys(payload).length > 0;
   const previewFormat = pickPreviewFormat(result.outputs ?? {});
 
   // Data-fetch effect: loads preview content from the research API and
@@ -46,9 +50,10 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
           setPreviewLoading(false);
         }
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (!cancelled) {
-          setPreviewError(err instanceof Error ? err.message : 'Failed to load preview');
+          // Never surface the raw transport error (e.g. an axios 404 for an expired file).
+          setPreviewError('The formatted report is no longer available');
           setPreviewLoading(false);
         }
       });
@@ -156,12 +161,18 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
                   <div className="space-y-2">
                     {previewError && (
                       <p className="text-xs text-amber-600 dark:text-amber-400">
-                        {previewError} — showing structured data instead.
+                        {previewError} — showing the saved data instead.
                       </p>
                     )}
-                    <pre className="whitespace-pre-wrap rounded-lg bg-gray-50 p-4 text-sm text-gray-800 dark:bg-neutral-800 dark:text-gray-100">
-                      {JSON.stringify(result.data ?? result.outputs ?? {}, null, 2)}
-                    </pre>
+                    <div className="rounded-lg bg-gray-50 p-4 dark:bg-neutral-800">
+                      {hasData ? (
+                        <StructuredData value={result.data ?? result.outputs} />
+                      ) : (
+                        <p className="text-sm text-gray-500 dark:text-gray-400">
+                          No data was returned for this run.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -178,7 +189,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
                 <MetadataRow label="Status" value={result.status || '—'} />
                 <MetadataRow
                   label="Duration"
-                  value={result.durationSeconds ? `${result.durationSeconds}s` : '—'}
+                  value={formatDuration(result.durationSeconds)}
                 />
                 <MetadataRow
                   label="Business Price"

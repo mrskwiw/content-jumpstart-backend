@@ -5,6 +5,7 @@ import { ResultCard } from '../../components/research/ResultCard';
 import { ResultDetailModal } from '../../components/research/ResultDetailModal';
 import { Filter, FileSearch } from 'lucide-react';
 import { ResearchResult } from '../../types/domain';
+import { humanizeEnum } from '@/utils/researchFormat';
 
 export default function ResearchResults() {
   const [filters, setFilters] = useState({
@@ -22,6 +23,11 @@ export default function ResearchResults() {
         clientId: filters.clientId,
         days: parseInt(filters.dateRange, 10),
       }),
+  });
+
+  const { data: tools = [] } = useQuery({
+    queryKey: ['research-tools'],
+    queryFn: () => researchApi.listTools(),
   });
 
   if (isLoading) {
@@ -56,10 +62,11 @@ export default function ResearchResults() {
             className="px-3 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">All Tools</option>
-            <option value="voice_analysis">Voice Analysis</option>
-            <option value="brand_archetype">Brand Archetype</option>
-            <option value="seo_keyword_research">SEO Keywords</option>
-            <option value="competitive_analysis">Competitive Analysis</option>
+            {tools.map((t) => (
+              <option key={t.name} value={t.name}>
+                {t.label || humanizeEnum(t.name)}
+              </option>
+            ))}
           </select>
 
           <select

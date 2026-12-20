@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { CheckCircle2, Clock, Download, Eye, DollarSign } from 'lucide-react';
 import { ResearchResult } from '../../types/domain';
+import { formatDuration, humanizeEnum } from '@/utils/researchFormat';
 
 interface ResultCardProps {
   result: ResearchResult;
@@ -9,14 +10,6 @@ interface ResultCardProps {
 }
 
 export const ResultCard = memo(function ResultCard({ result, onView, onDownload }: ResultCardProps) {
-  const formatDuration = (seconds?: number) => {
-    if (!seconds) return '—';
-    if (seconds < 60) return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    return `${minutes}m ${remainingSeconds}s`;
-  };
-
   const formatCost = (cost?: number) => {
     if (cost === undefined || cost === null) return '—';
     return `$${cost.toFixed(2)}`;
@@ -29,7 +22,7 @@ export const ResultCard = memo(function ResultCard({ result, onView, onDownload 
           {/* Tool Name and Status */}
           <div className="flex items-center gap-2 mb-2">
             <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-              {result.toolLabel || result.toolName}
+              {humanizeEnum(result.toolLabel || result.toolName)}
             </h2>
             <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 rounded">
               <CheckCircle2 className="h-3 w-3" />
@@ -41,7 +34,7 @@ export const ResultCard = memo(function ResultCard({ result, onView, onDownload 
           <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-400">
             <div className="flex items-center gap-1">
               <Clock className="h-3 w-3" />
-              <span>{new Date(result.createdAt).toLocaleDateString()} • {formatDuration(result.durationSeconds ?? undefined)}</span>
+              <span>{new Date(result.createdAt).toLocaleDateString()} • {formatDuration(result.durationSeconds)}</span>
             </div>
             {result.toolPrice !== undefined && result.toolPrice !== null && (
               <div className="flex items-center gap-1">
