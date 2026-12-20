@@ -268,6 +268,12 @@ class PlatformStrategist(ResearchTool, CommonValidationMixin):
             industry=industry,
         )
 
+        if not platform_recommendations:
+            raise ValueError(
+                "Platform Strategy produced no platform recommendations "
+                "(no platform with an active target audience was identified)"
+            )
+
         # Step 3: Determine optimal platform mix
         print("[Step 3/5] Determining optimal platform mix...")
         platform_mix = self._determine_platform_mix(
@@ -408,9 +414,17 @@ Only include platforms from this list: linkedin, twitter, facebook, youtube, tik
 Use lowercase platform names. Be specific — avoid generic statements that could apply to any business."""
 
         # Call Claude API with automatic JSON extraction (Phase 3 deduplication)
-        data = self._call_claude_api(
-            prompt, max_tokens=4000, temperature=0.3, extract_json=True, fallback_on_error=[]
-        )
+        # No fallback: an API/parse failure here used to be swallowed as `[]`, so every
+        # later step ran on nothing and the run "completed" with an empty analysis
+        # (Bug #307). Let it raise so execute() reports a failed run with the real reason.
+        data = self._call_claude_api(prompt, max_tokens=4000, temperature=0.3, extract_json=True)
+        if isinstance(data, dict):
+            # Some responses wrap the array in a key ({"platforms": [...]}).
+            data = next((v for v in data.values() if isinstance(v, list)), data)
+        if not isinstance(data, list):
+            raise ValueError(
+                f"Audience analysis returned {type(data).__name__}, expected a list of platforms"
+            )
 
         behaviors = []
         for b in data:
