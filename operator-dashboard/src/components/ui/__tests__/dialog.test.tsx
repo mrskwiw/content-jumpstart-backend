@@ -251,7 +251,6 @@ describe('Dialog Integration', () => {
     render(
       <Dialog open={true} onOpenChange={handleOpenChange}>
         <DialogContent>
-          <DialogTitle>Title</DialogTitle>
           <DialogHeader>
             <DialogTitle>Confirm Action</DialogTitle>
             <DialogDescription>
@@ -281,7 +280,6 @@ describe('Dialog Integration', () => {
     render(
       <Dialog open={true} onOpenChange={handleOpenChange}>
         <DialogContent>
-          <DialogTitle>Title</DialogTitle>
           <DialogHeader>
             <DialogTitle>Confirm Action</DialogTitle>
           </DialogHeader>

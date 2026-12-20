@@ -96,7 +96,7 @@ function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => vo
             <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Create API Key</OverlayTitle>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">Generate a new API key for integrations</p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
+          <button aria-label="Close" onClick={onClose} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -324,7 +324,7 @@ export function IntegrationsTab() {
                 <div className="flex items-start gap-4">
                   <div className="rounded-lg bg-neutral-100 dark:bg-neutral-800 p-3"><Icon className="h-6 w-6 text-neutral-600 dark:text-neutral-400" /></div>
                   <div>
-                    <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{integration.name}</h3>
+                    <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{integration.name}</h2>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
                       {integration.isMock ? 'Management UI not built yet' : integration.configured ? (integration.lastSync ? `Last synced ${formatTimeAgo(integration.lastSync)}` : 'Ready') : 'Not configured'}
                     </p>
