@@ -1,5 +1,5 @@
+import { useAutoRefreshInterval } from '@/hooks/usePreferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { autoRefreshInterval } from '@/utils/preferences';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
@@ -59,6 +59,7 @@ function imagePostsError(e: unknown): string {
 
 
 export function GenerationPanel({ projectId, clientId, templateQuantities, customTopics, targetPlatform, imagePosts, onStarted }: Props) {
+  const pollMs = useAutoRefreshInterval(30000);
   const [runId, setRunId] = useState<string | null>(null);
   const [pollingEnabled, setPollingEnabled] = useState(false);
   // timedOut feeds into isTerminal so the safety timeout also releases the button
@@ -77,7 +78,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
-    refetchInterval: autoRefreshInterval(30000),
+    refetchInterval: pollMs,
     retry: (failureCount, error) => {
       const status = (error as { response?: { status?: number } })?.response?.status;
       if (status === 401 || status === 403) return false;

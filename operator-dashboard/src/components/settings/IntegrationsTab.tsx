@@ -1,5 +1,5 @@
+import { useAutoRefreshInterval } from '@/hooks/usePreferences';
 import apiClient from '@/api/client';
-import { autoRefreshInterval } from '@/utils/preferences';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
@@ -247,6 +247,7 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
 }
 
 export function IntegrationsTab() {
+  const pollMs = useAutoRefreshInterval(30000);
   const queryClient = useQueryClient();
   const [showNewApiKeyModal, setShowNewApiKeyModal] = useState(false);
   const [showKeyValue, setShowKeyValue] = useState<string | null>(null);
@@ -262,7 +263,7 @@ export function IntegrationsTab() {
     queryKey: ['health', 'pytrends'],
     // apiClient sends the auth header; a bare fetch() could never pass the auth check.
     queryFn: async () => (await apiClient.get<{ status: 'available' | 'unavailable' }>('/api/health/pytrends')).data,
-    refetchInterval: autoRefreshInterval(30000),
+    refetchInterval: pollMs,
   });
 
   const { data: webSearchConfig } = useQuery({

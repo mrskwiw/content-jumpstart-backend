@@ -7,8 +7,7 @@ import AIAssistantSidebar from '@/components/ui/AIAssistantSidebar';
 import { creditsApi } from '@/api/credits';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { usePreferences } from '@/hooks/usePreferences';
-import { autoRefreshInterval } from '@/utils/preferences';
+import { usePreferences, useAutoRefreshInterval } from '@/hooks/usePreferences';
 
 const navItems = [
   { to: '/dashboard', label: 'Overview', icon: PanelsTopLeft, end: true },
@@ -38,13 +37,14 @@ export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { compactView } = usePreferences();
+  const pollMs = useAutoRefreshInterval(30000);
 
   // Fetch credit balance — only when authenticated; don't retry on 401 (token expired)
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
     enabled: !!user,
-    refetchInterval: autoRefreshInterval(30000),
+    refetchInterval: pollMs,
     retry: (failureCount, error) => {
       const status = (error as { response?: { status?: number } })?.response?.status;
       if (status === 401 || status === 403) return false;

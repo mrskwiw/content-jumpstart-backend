@@ -22,3 +22,13 @@ export function usePreferences(): Preferences {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `raw` is the invalidation key for the localStorage read
   return useMemo(() => getPreferences(), [raw]);
 }
+
+/**
+ * React Query `refetchInterval` for passive polling: `ms` while the saved
+ * Auto-refresh preference is on, `false` when off. Being a hook value (not a
+ * callback), a preference change re-renders the consumer and updates the
+ * query options, so polling restarts when re-enabled.
+ */
+export function useAutoRefreshInterval(ms: number): number | false {
+  return usePreferences().autoRefresh ? ms : false;
+}

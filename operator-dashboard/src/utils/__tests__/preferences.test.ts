@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from '@jest/globals';
-import { autoRefreshInterval, formatDate, formatDateTime, getPreferences } from '../preferences';
+import { formatDate, formatDateTime, getPreferences } from '../preferences';
 
 const save = (prefs: Record<string, unknown>) =>
   localStorage.setItem('cj:settings:preferences', JSON.stringify(prefs));
@@ -9,17 +9,6 @@ describe('preferences consumers (#299)', () => {
 
   it('defaults: auto-refresh on, compact off, browser timezone', () => {
     expect(getPreferences()).toEqual({ timezone: '', compactView: false, autoRefresh: true });
-  });
-
-  describe('autoRefreshInterval', () => {
-    it('keeps the interval while auto-refresh is on', () => {
-      expect(autoRefreshInterval(30000)()).toBe(30000);
-    });
-    it('disables polling when saved auto-refresh is off, without remounting', () => {
-      const interval = autoRefreshInterval(30000);
-      save({ timezone: '', compactView: false, autoRefresh: false });
-      expect(interval()).toBe(false);
-    });
   });
 
   describe('date formatting', () => {

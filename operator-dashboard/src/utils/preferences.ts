@@ -19,18 +19,6 @@ export function getPreferences(): Preferences {
   return loadSettings(PREFERENCES_SECTION, PREFERENCE_DEFAULTS);
 }
 
-/**
- * Returns a React Query `refetchInterval` that polls every `ms` while the
- * saved Auto-refresh preference is on and stops (false) when it is off.
- * The preference is read on every evaluation, so saving takes effect without
- * remounting the query.
- *
- * @param ms Polling interval in milliseconds.
- */
-export function autoRefreshInterval(ms: number): () => number | false {
-  return () => (getPreferences().autoRefresh ? ms : false);
-}
-
 /** Intl formatter wrapper: uses the saved timezone, falling back to the browser zone if unset/invalid. */
 function formatWithPreferredZone(value: string | number | Date, options: Intl.DateTimeFormatOptions): string {
   const date = value instanceof Date ? value : new Date(value);
