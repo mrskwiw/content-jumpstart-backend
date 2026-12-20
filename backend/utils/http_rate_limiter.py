@@ -257,40 +257,35 @@ lenient_limiter = Limiter(
 
 
 LOGIN_MFA_FAILURE_LIMIT: RateLimitItem = parse("10/hour")
-"""Failed second-factor codes at login, per account across all client IPs."""
+"""Second-factor codes tried at login, per account across all client IPs."""
 
 
-def login_mfa_retry_after(user_id: str) -> int | None:
+def reserve_login_mfa_attempt(user_id: str) -> int | None:
     """
-    Check the per-account budget for failed second-factor codes at login.
+    Atomically reserve one second-factor attempt at login against the account's budget.
 
     The login route's 50/hour per-email cap is loose on purpose (one IP must not lock
     the owner out), but an attacker holding the password could spend it guessing TOTP
-    codes from several IPs. Failed second-factor attempts therefore get their own
-    10/hour budget keyed by account, in the shared limiter storage. Only a caller who
-    already passed the password check reaches it, so it is no enumeration oracle.
+    codes from several IPs. Second-factor attempts therefore get their own 10/hour
+    budget keyed by account, in the shared limiter storage. Only a caller who already
+    passed the password check reaches it, so it is no enumeration oracle.
+
+    The attempt is counted with one atomic storage increment BEFORE the code is
+    verified, so concurrent requests cannot all pass a check before any failure is
+    recorded. Every attempt counts, including a successful one: ``limits`` has no
+    decrement, and refunding a success would reopen that race.
 
     Args:
-        user_id: The account whose second factor is being checked.
+        user_id: The account whose second factor is about to be checked.
 
     Returns:
-        ``None`` while codes may still be tried, else seconds until the window resets.
+        ``None`` if the attempt may proceed, else seconds until the window resets.
     """
     backend = strict_limiter.limiter
-    if backend.test(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id):
+    if backend.hit(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id):
         return None
     stats = backend.get_window_stats(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id)
     return max(int(math.ceil(stats.reset_time - time.time())), 1)
-
-
-def record_login_mfa_failure(user_id: str) -> None:
-    """
-    Count one failed second-factor code at login against the account's budget.
-
-    Args:
-        user_id: The account whose code was rejected.
-    """
-    strict_limiter.limiter.hit(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id)
 
 
 def _window_reset(request: Request, item: RateLimitItem) -> int:

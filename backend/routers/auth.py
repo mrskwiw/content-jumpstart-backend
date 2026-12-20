@@ -48,8 +48,7 @@ from backend.utils.http_rate_limiter import (
     get_login_email_ip_key,
     get_login_email_key,
     login_email_fingerprint,
-    login_mfa_retry_after,
-    record_login_mfa_failure,
+    reserve_login_mfa_attempt,
     strict_limiter,
     standard_limiter,
 )
@@ -153,8 +152,8 @@ async def login(
     Returns access and refresh tokens.
 
     Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
-    across all IPs, and 30/hour per client IP across all emails. Failed second-factor
-    codes are capped separately at 10/hour per account across all IPs.
+    across all IPs, and 30/hour per client IP across all emails. Second-factor code
+    attempts are capped separately at 10/hour per account across all IPs.
     """
     # Get user by email
     user = crud.get_user_by_email(db, login_data.email)
@@ -197,20 +196,19 @@ async def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="MFA code required",
             )
-        # Bug #301: failed codes are capped per ACCOUNT across IPs (the per-email login
-        # cap is looser). Checked before verifying, so an exhausted budget refuses even
-        # a right code - otherwise the guessing would simply carry on.
-        account_id = str(user.id)
-        retry_after = login_mfa_retry_after(account_id)
+        # Bug #301: code attempts are capped per ACCOUNT across IPs (the per-email login
+        # cap is looser). Reserved atomically before verifying, so concurrent guesses
+        # cannot slip past, and an exhausted budget refuses even a right code -
+        # otherwise the guessing would simply carry on.
+        retry_after = reserve_login_mfa_attempt(str(user.id))
         if retry_after is not None:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many invalid MFA codes. Please try again later.",
+                detail="Too many MFA code attempts. Please try again later.",
                 headers={"Retry-After": str(retry_after)},
             )
         if not mfa_service.verify_credential(user, login_data.totp_code):
             logger.warning(f"AUTH: invalid MFA code for {user.email}")
-            record_login_mfa_failure(account_id)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid MFA code",

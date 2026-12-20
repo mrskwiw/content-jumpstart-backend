@@ -84,8 +84,8 @@ export interface paths {
          *     Returns access and refresh tokens.
          *
          *     Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
-         *     across all IPs, and 30/hour per client IP across all emails. Failed second-factor
-         *     codes are capped separately at 10/hour per account across all IPs.
+         *     across all IPs, and 30/hour per client IP across all emails. Second-factor code
+         *     attempts are capped separately at 10/hour per account across all IPs.
          */
         post: operations["login_api_auth_login_post"];
         delete?: never;

@@ -398,7 +398,7 @@ class TestHandlerSurvivesStorageErrors:
 class TestLoginSecondFactorBudget:
     """Codex review of a86a775: the 50/hour per-email cap must not widen TOTP guessing.
 
-    With a stolen password, login also checks the second factor. Failed second-factor
+    With a stolen password, login also checks the second factor. Second-factor code
     attempts get their own per-account budget (10/hour), shared across client IPs.
     """
 
@@ -447,3 +447,50 @@ class TestLoginSecondFactorBudget:
             refused = attempt(pyotp.TOTP(secret).now(), 50)
         assert refused.status_code == 429
         assert int(refused.headers["Retry-After"]) > 0
+
+    def test_attempt_is_reserved_before_the_code_is_verified(self, client, db_session):
+        """Codex review of 120313c: test-then-hit let concurrent guesses slip past the cap.
+
+        The attempt must be counted atomically BEFORE verification, so parallel requests
+        cannot all pass the check before any failure is recorded.
+        """
+        from backend.models import User
+        from backend.services.mfa_service import MFAService
+        from backend.utils.http_rate_limiter import LOGIN_MFA_FAILURE_LIMIT, strict_limiter
+
+        _, hashed = MFAService.generate_backup_codes()
+        db_session.add(
+            User(
+                id="mfa-reserve-301",
+                email="mfa-reserve-301@example.com",
+                hashed_password=get_password_hash(MFA_PASSWORD),
+                full_name="MFA reserve",
+                is_active=True,
+                is_superuser=False,
+                email_verified=True,
+                mfa_secret=MFAService.generate_secret(),
+                mfa_backup_codes=hashed,
+                mfa_enabled=True,
+            )
+        )
+        db_session.commit()
+        seen = []
+
+        def spy(user, code):
+            stats = strict_limiter.limiter.get_window_stats(
+                LOGIN_MFA_FAILURE_LIMIT, "login-mfa", "mfa-reserve-301"
+            )
+            seen.append(stats.remaining)
+            return False
+
+        with patch("backend.routers.auth.mfa_service.verify_credential", side_effect=spy):
+            response = client.post(
+                "/api/auth/login",
+                json={
+                    "email": "mfa-reserve-301@example.com",
+                    "password": MFA_PASSWORD,
+                    "totp_code": "000000",
+                },
+            )
+        assert response.status_code == 401
+        assert seen == [LOGIN_MFA_FAILURE_LIMIT.amount - 1]
