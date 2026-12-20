@@ -106,3 +106,14 @@ def test_inactive_accounts_do_not_inflate_the_pool(db):
     assert credit_service.pool_balance(db) == 10
     with pytest.raises(InsufficientCreditsError):
         credit_service.deduct_credits(db, "a", 11, "gen")
+
+
+def test_deactivating_an_owner_does_not_strand_their_lots(db):
+    _user(db, "a")
+    b = _user(db, "b")
+    credit_lots.grant(db, "b", 50, "topup")
+    b.is_active = False
+    db.commit()
+    assert credit_service.pool_balance(db) == 50
+    credit_service.deduct_credits(db, "a", 20, "gen")
+    assert credit_service.pool_balance(db) == 30

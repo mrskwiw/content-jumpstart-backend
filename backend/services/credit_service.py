@@ -85,10 +85,11 @@ def _legacy_user_ids(db: Session) -> List[str]:
 def pool_balance(db: Session) -> int:
     """Spendable credits for the WHOLE instance (Bug #316: one shared pool).
 
-    Live lot sum across every ACTIVE user, plus the flat ``credit_balance`` of
-    active users not migrated to lots yet. Inactive accounts (e.g. self-registered
-    but not yet approved, which start with welcome credits) are excluded so
-    registering accounts cannot inflate what the instance can spend. This is the
+    Live lot sum across every user (purchased/refunded/granted credits stay in the
+    pool even if their owner is later deactivated), plus the flat
+    ``credit_balance`` of ACTIVE users not migrated to lots yet. Inactive accounts
+    that never transacted (self-registered, not yet approved, holding only welcome
+    credits) are excluded so registering accounts cannot inflate the pool. This is the
     figure the header, Settings -> Credits and /subscribe show, and the one every
     spend is checked against.
     """
