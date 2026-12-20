@@ -10,6 +10,9 @@ export type SettingsRecord = Record<string, SettingValue>;
 /** Prefix for every persisted settings section in localStorage. */
 export const SETTINGS_STORAGE_PREFIX = 'cj:settings:';
 
+/** Window event fired after any section is saved; `detail` is the section name. */
+export const SETTINGS_CHANGED_EVENT = 'cj:settings-changed';
+
 /** Returns the localStorage key for a settings section. */
 export function settingsStorageKey(section: string): string {
   return `${SETTINGS_STORAGE_PREFIX}${section}`;
@@ -20,7 +23,7 @@ export function settingsStorageKey(section: string): string {
  * Unknown keys, wrongly-typed values and corrupt JSON are ignored so a bad
  * stored blob can never break the page.
  */
-function loadSettings<T extends SettingsRecord>(section: string, defaults: T): T {
+export function loadSettings<T extends SettingsRecord>(section: string, defaults: T): T {
   try {
     const raw = localStorage.getItem(settingsStorageKey(section));
     if (!raw) return { ...defaults };
@@ -75,13 +78,16 @@ export function usePersistedSettings<T extends SettingsRecord>(
     try {
       localStorage.setItem(settingsStorageKey(section), JSON.stringify(values));
       setSaved(values);
+      window.dispatchEvent(new CustomEvent(SETTINGS_CHANGED_EVENT, { detail: section }));
       toast.success('Settings saved');
     } catch {
       toast.error('Could not save settings');
     }
   }, [section, values]);
 
-  const reset = useCallback(() => setValues({ ...defaults }), [defaults]);
+  // Memoize on the section so inline `defaults` literals don't churn the callback.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const reset = useCallback(() => setValues({ ...defaults }), [section]);
 
   const isDirty = Object.keys(values).some(k => values[k] !== saved[k]);
 

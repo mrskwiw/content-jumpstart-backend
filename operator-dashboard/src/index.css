@@ -130,3 +130,20 @@
     display: none !important;
   }
 }
+
+/* Compact view (Settings -> Preferences): tighter table rows and card padding */
+@layer utilities {
+  .compact td,
+  .compact th {
+    padding-top: 0.25rem !important;
+    padding-bottom: 0.25rem !important;
+  }
+
+  .compact .p-6 {
+    padding: 1rem;
+  }
+
+  .compact .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 1rem;
+  }
+}

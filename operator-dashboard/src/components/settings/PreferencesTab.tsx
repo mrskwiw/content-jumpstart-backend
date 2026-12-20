@@ -1,8 +1,8 @@
 import { useTheme } from '@/contexts/ThemeContext';
 import { usePersistedSettings } from '@/hooks/usePersistedSettings';
 import { SettingsActions } from './SettingsActions';
+import { PREFERENCES_SECTION, PREFERENCE_DEFAULTS } from '@/utils/preferences';
 
-const PREFERENCE_DEFAULTS = { timezone: 'UTC', compactView: false, autoRefresh: true };
 
 /**
  * Settings -> Preferences. Theme shares the header toggle's source of truth
@@ -11,7 +11,7 @@ const PREFERENCE_DEFAULTS = { timezone: 'UTC', compactView: false, autoRefresh: 
  */
 export function PreferencesTab() {
   const { theme, setTheme } = useTheme();
-  const { values, setValue, isDirty, save, reset } = usePersistedSettings('preferences', PREFERENCE_DEFAULTS);
+  const { values, setValue, isDirty, save, reset } = usePersistedSettings(PREFERENCES_SECTION, PREFERENCE_DEFAULTS);
 
   return (
     <div className="space-y-4">
@@ -30,6 +30,7 @@ export function PreferencesTab() {
           <div>
             <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Timezone</label>
             <select value={values.timezone} onChange={e => setValue('timezone', e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500">
+              <option value="">Browser default</option>
               <option value="UTC">UTC (Coordinated Universal Time)</option>
               <optgroup label="Americas">
                 <option value="America/New_York">Eastern Time (ET)</option>

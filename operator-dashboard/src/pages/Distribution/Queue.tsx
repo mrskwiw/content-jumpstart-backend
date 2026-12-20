@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatDateTime } from '@/utils/preferences';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -210,7 +211,7 @@ function QueueRow({ post, onPublish }: { post: ScheduledPost; onPublish: () => v
           <Badge variant={STATUS_VARIANT[post.status] ?? 'default'}>{post.status}</Badge>
           <span className="text-xs font-medium uppercase text-slate-500">{post.platform}</span>
           <span className="text-xs text-slate-400">
-            {new Date(post.scheduled_for).toLocaleString()}
+            {formatDateTime(post.scheduled_for)}
           </span>
           {post.will_disclose && <Badge variant="default">AI-labelled</Badge>}
         </div>

@@ -1,4 +1,5 @@
 import apiClient from '@/api/client';
+import { autoRefreshInterval } from '@/utils/preferences';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
@@ -261,7 +262,7 @@ export function IntegrationsTab() {
     queryKey: ['health', 'pytrends'],
     // apiClient sends the auth header; a bare fetch() could never pass the auth check.
     queryFn: async () => (await apiClient.get<{ status: 'available' | 'unavailable' }>('/api/health/pytrends')).data,
-    refetchInterval: 30000,
+    refetchInterval: autoRefreshInterval(30000),
   });
 
   const { data: webSearchConfig } = useQuery({

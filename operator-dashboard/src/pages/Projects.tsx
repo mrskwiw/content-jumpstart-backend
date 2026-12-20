@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
 import { generatorApi } from '@/api/generator';
 import { Project, ProjectStatus } from '@/types/domain';
-import { format } from 'date-fns';
+import { formatDateTime } from '@/utils/preferences';
 import { RefreshCw, Filter, Play, X, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
@@ -343,7 +343,7 @@ export default function Projects() {
                   </TableCell>
                   <TableCell>
                     <div className="text-sm text-neutral-700 dark:text-neutral-300">
-                      {project.updatedAt ? format(new Date(project.updatedAt), 'PP p') : '—'}
+                      {project.updatedAt ? formatDateTime(project.updatedAt) : '—'}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">

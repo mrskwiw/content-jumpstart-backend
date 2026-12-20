@@ -7,6 +7,8 @@ import AIAssistantSidebar from '@/components/ui/AIAssistantSidebar';
 import { creditsApi } from '@/api/credits';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { usePreferences } from '@/hooks/usePreferences';
+import { autoRefreshInterval } from '@/utils/preferences';
 
 const navItems = [
   { to: '/dashboard', label: 'Overview', icon: PanelsTopLeft, end: true },
@@ -35,13 +37,14 @@ const researchToolsItems = [
 export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { compactView } = usePreferences();
 
   // Fetch credit balance — only when authenticated; don't retry on 401 (token expired)
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
     enabled: !!user,
-    refetchInterval: 30000,
+    refetchInterval: autoRefreshInterval(30000),
     retry: (failureCount, error) => {
       const status = (error as { response?: { status?: number } })?.response?.status;
       if (status === 401 || status === 403) return false;
@@ -60,7 +63,7 @@ export default function AppLayout() {
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950">
+    <div data-testid="app-layout-root" className={`min-h-screen bg-neutral-50 dark:bg-neutral-950${compactView ? ' compact' : ''}`}>
       <header className="border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
         <div className="mx-auto flex h-14 items-center justify-between px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2">

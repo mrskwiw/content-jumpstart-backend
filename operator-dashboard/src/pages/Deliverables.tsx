@@ -17,7 +17,7 @@ import {
   Calendar,
   Package,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatDate } from '@/utils/preferences';
 import { DeliverableDrawer } from '@/components/deliverables/DeliverableDrawer';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { formatFileSize } from '@/utils/formatters';
@@ -376,13 +376,13 @@ export default function Deliverables() {
                         <div className="flex items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400">
                           <span className="flex items-center gap-1">
                             <Calendar className="h-3 w-3" />
-                            Created {format(new Date(d.createdAt), 'MMM d, yyyy')}
+                            Created {formatDate(d.createdAt)}
                           </span>
                           {d.runId && <span>Run #{d.runId}</span>}
                           {d.deliveredAt && (
                             <span className="flex items-center gap-1 text-green-600 dark:text-green-400">
                               <CheckCircle className="h-3 w-3" />
-                              Delivered {format(new Date(d.deliveredAt), 'MMM d, yyyy')}
+                              Delivered {formatDate(d.deliveredAt)}
                             </span>
                           )}
                         </div>
@@ -486,9 +486,9 @@ export default function Deliverables() {
                       <Badge variant={d.status === 'draft' ? 'default' : d.status === 'ready' ? 'info' : 'success'}>{d.status}</Badge>
                     </td>
                     <td className="px-4 py-3">
-                      <p className="text-sm text-neutral-900 dark:text-neutral-100">{format(new Date(d.createdAt), 'MMM d, yyyy')}</p>
+                      <p className="text-sm text-neutral-900 dark:text-neutral-100">{formatDate(d.createdAt)}</p>
                       {d.deliveredAt && (
-                        <p className="text-xs text-green-600 dark:text-green-400">Delivered {format(new Date(d.deliveredAt), 'MMM d')}</p>
+                        <p className="text-xs text-green-600 dark:text-green-400">Delivered {formatDate(d.deliveredAt, false)}</p>
                       )}
                     </td>
                     <td className="px-4 py-3">
