@@ -29,6 +29,9 @@ export interface ScheduledPost {
   // The linked Post (when scheduled from one), and whether an image is attached.
   post_id?: string | null;
   has_media?: boolean;
+  // Schedule response only: how the post was scheduled that the caller should know, e.g. a
+  // teammate's visual that couldn't be attached (BUGS #291).
+  warnings?: string[];
 }
 
 /**

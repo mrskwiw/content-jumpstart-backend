@@ -184,3 +184,46 @@ describe('Distribution Queue — AI disclosure (COMPLIANCE-01)', () => {
     expect(screen.getAllByText(/ai-labelled/i)).toHaveLength(1);
   });
 });
+
+describe('Distribution Queue: schedule warnings (BUGS #291)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    dist.queue.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+  });
+
+  const scheduled = (warnings?: string[]) => ({
+    id: 'sp1',
+    platform: 'stub',
+    content: 'hi',
+    status: 'pending',
+    scheduled_for: '2026-02-10T00:00:00Z',
+    retry_count: 0,
+    is_active: true,
+    will_disclose: true,
+    warnings,
+  });
+
+  const submit = async () => {
+    renderWithProviders(<Queue />);
+    fireEvent.change(screen.getByPlaceholderText(/what do you want to post/i), {
+      target: { value: 'Launch post' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(dist.schedule).toHaveBeenCalled());
+  };
+
+  it('shows the warning the server returns, so a text-only publish is not a surprise', async () => {
+    dist.schedule.mockResolvedValue(scheduled(["This post's visual belongs to a teammate."]));
+    await submit();
+    expect(await screen.findByText(/visual belongs to a teammate/i)).toBeInTheDocument();
+  });
+
+  it('shows no warning block when the server returns none', async () => {
+    dist.schedule.mockResolvedValue(scheduled([]));
+    await submit();
+    await waitFor(() => expect(screen.queryByText(/belongs to a teammate/i)).not.toBeInTheDocument());
+    expect(screen.queryByTestId('schedule-warnings')).not.toBeInTheDocument();
+  });
+});

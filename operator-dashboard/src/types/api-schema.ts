@@ -8341,6 +8341,11 @@ export interface components {
              * @default false
              */
             has_media: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /**
          * SearchHistoryResponse

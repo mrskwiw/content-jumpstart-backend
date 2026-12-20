@@ -35,6 +35,9 @@ export default function Queue() {
   // with the platform's AI label (native flag on TikTok/YouTube, a short text label elsewhere).
   const [aiGenerated, setAiGenerated] = useState(true);
 
+  // Server warnings about the post just scheduled (e.g. a visual that couldn't be attached).
+  const [scheduleWarnings, setScheduleWarnings] = useState<string[]>([]);
+
   const schedule = useMutation({
     mutationFn: () =>
       distributionApi.schedule({
@@ -45,7 +48,8 @@ export default function Queue() {
         client_id: clientId || undefined,
         ai_generated: aiGenerated,
       }),
-    onSuccess: () => {
+    onSuccess: (created) => {
+      setScheduleWarnings(created.warnings ?? []);
       setContent('');
       setMediaUrl('');
       // Reset the client too (like content/mediaUrl): a sticky selection would silently
@@ -89,6 +93,7 @@ export default function Queue() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
+              setScheduleWarnings([]);
               schedule.mutate();
             }}
           >
@@ -177,6 +182,17 @@ export default function Queue() {
             <Button type="submit" loading={schedule.isPending} disabled={!content}>
               Add to queue
             </Button>
+            {scheduleWarnings.length > 0 && (
+              <div
+                role="status"
+                data-testid="schedule-warnings"
+                className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
+              >
+                {scheduleWarnings.map((w) => (
+                  <p key={w}>{w}</p>
+                ))}
+              </div>
+            )}
           </form>
         </CardContent>
       </Card>

@@ -19632,6 +19632,14 @@
             "type": "boolean",
             "title": "Has Media",
             "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
           }
         },
         "type": "object",

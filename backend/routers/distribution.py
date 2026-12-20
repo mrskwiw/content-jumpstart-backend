@@ -95,6 +95,9 @@ class ScheduledPostOut(BaseModel):
     # computed from media_url so the Calendar never sees the internal media reference.
     post_id: Optional[str] = None
     has_media: bool = False
+    # Only set on the schedule response: things the caller should know about how the post
+    # was scheduled, e.g. a teammate's visual that could not be attached (BUGS #291).
+    warnings: List[str] = []
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -107,6 +110,7 @@ def _post_out(
     out = ScheduledPostOut.model_validate(sp)
     out.is_active = orchestrator.scheduled_post_is_active(sp)
     out.has_media = bool(sp.media_url)
+    out.warnings = list(getattr(sp, "schedule_warnings", []))
     out.will_disclose = orchestrator._disclose(db, sp) if will_disclose is None else will_disclose
     return out
 

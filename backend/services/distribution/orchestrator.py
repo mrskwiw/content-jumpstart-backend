@@ -269,8 +269,11 @@ def schedule_post(
 ) -> ScheduledPost:
     if platform not in SUPPORTED_PLATFORMS:
         raise ValueError(f"Unsupported platform: {platform}")
+    warnings: list[str] = []
     if media_url is None and post_id:
-        media_url = _default_media_from_post(db, user_id, post_id)
+        media_url, dropped = _default_media_from_post(db, user_id, post_id)
+        if dropped and platform in IMAGE_PLATFORMS:
+            warnings.append(_TEAMMATE_VISUAL_WARNING)
     # Validate a media-asset reference up front so a bad/unowned id fails fast (400)
     # at schedule time, not silently as a delayed worker failure.
     _owned_media_asset(db, user_id, media_url)
@@ -306,6 +309,8 @@ def schedule_post(
     db.add(sp)
     db.commit()
     db.refresh(sp)
+    # Not a column: told to the scheduling caller once, never stored (BUGS #291).
+    sp.schedule_warnings = warnings  # type: ignore[attr-defined]
     return sp
 
 
@@ -427,12 +432,22 @@ def attach_media(
     return sp
 
 
-def _default_media_from_post(db: Session, user_id: str, post_id: str) -> Optional[str]:
+_TEAMMATE_VISUAL_WARNING = (
+    "This post's visual belongs to a teammate and can't be attached, so it will be "
+    "published without an image. Add your own visual to the post to include one."
+)
+
+
+def _default_media_from_post(db: Session, user_id: str, post_id: str) -> tuple[Optional[str], bool]:
     """MEDIA-WIZARD-01: a linked post's chosen visual, as a media reference.
 
     Only when the scheduler owns the asset: publishing signs only the scheduler's
     own assets, so attaching a teammate's would fail later. Access to the post
     itself is still checked by the caller.
+
+    Returns ``(media_ref, dropped)``; ``dropped`` is True when the post has a visual that
+    could not be attached, so the caller can say so rather than publish text-only
+    silently (BUGS #291).
     """
     from backend.models.media import MediaAsset
     from backend.models.post import Post
@@ -440,13 +455,15 @@ def _default_media_from_post(db: Session, user_id: str, post_id: str) -> Optiona
     post = db.get(Post, post_id)
     asset_id = getattr(post, "media_asset_id", None)
     if not asset_id:
-        return None
+        return None, False
     owned = (
         db.query(MediaAsset.id)
         .filter(MediaAsset.id == asset_id, MediaAsset.user_id == user_id)
         .first()
     )
-    return f"{_MEDIA_REF_PREFIX}{asset_id}" if owned else None
+    if owned:
+        return f"{_MEDIA_REF_PREFIX}{asset_id}", False
+    return None, True
 
 
 def _owned_media_asset(db: Session, user_id: str, media_url: Optional[str]):
