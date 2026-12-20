@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { researchApi } from '@/api';
 import { ResultCard } from '../../components/research/ResultCard';
@@ -29,6 +29,17 @@ export default function ResearchResults() {
     queryKey: ['research-tools'],
     queryFn: () => researchApi.listTools(),
   });
+
+  // The catalog is authoritative; if it fails to load, fall back to the tools seen in the
+  // results (plus the current selection) so the filter never disappears.
+  const toolOptions = useMemo(() => {
+    if (tools.length > 0) {
+      return tools.map((t) => ({ name: t.name, label: t.label || humanizeEnum(t.name) }));
+    }
+    const names = new Set<string>((results?.results ?? []).map((r: ResearchResult) => r.toolName));
+    if (filters.toolType !== 'all') names.add(filters.toolType);
+    return [...names].map((name) => ({ name, label: humanizeEnum(name) }));
+  }, [tools, results, filters.toolType]);
 
   if (isLoading) {
     return (
@@ -62,9 +73,9 @@ export default function ResearchResults() {
             className="px-3 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">All Tools</option>
-            {tools.map((t) => (
+            {toolOptions.map((t) => (
               <option key={t.name} value={t.name}>
-                {t.label || humanizeEnum(t.name)}
+                {t.label}
               </option>
             ))}
           </select>

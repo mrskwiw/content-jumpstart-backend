@@ -42,4 +42,19 @@ describe('Research Results tool filter (Bug #307)', () => {
       ])
     );
   });
+
+  it('still offers the tools seen in results when the catalog request fails', async () => {
+    api.listTools.mockRejectedValue(new Error('boom'));
+    api.getAllResults.mockResolvedValue({
+      results: [
+        {
+          id: 'r1', toolName: 'story_mining', toolLabel: 'Story_mining', createdAt: '2026-12-19T00:00:00Z',
+          outputs: {}, data: {}, status: 'succeeded',
+        },
+      ],
+      total: 1,
+    } as never);
+    renderWithProviders(<ResearchResults />);
+    expect(await screen.findByRole('option', { name: 'Story Mining' })).toBeInTheDocument();
+  });
 });
