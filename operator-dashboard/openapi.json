@@ -15618,6 +15618,18 @@
             "type": "integer",
             "title": "Retry Count"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
           "assets": {
             "items": {
               "$ref": "#/components/schemas/AssetOut"
@@ -15734,6 +15746,18 @@
           "retry_count": {
             "type": "integer",
             "title": "Retry Count"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           }
         },
         "type": "object",

@@ -6888,6 +6888,8 @@ export interface components {
             error_message?: string | null;
             /** Retry Count */
             retry_count: number;
+            /** Created At */
+            created_at?: string | null;
             /**
              * Assets
              * @default []
@@ -6922,6 +6924,8 @@ export interface components {
             error_message?: string | null;
             /** Retry Count */
             retry_count: number;
+            /** Created At */
+            created_at?: string | null;
         };
         /** KeywordBulkUpsert */
         KeywordBulkUpsert: {

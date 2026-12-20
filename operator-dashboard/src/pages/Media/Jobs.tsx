@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge, BadgeProps } from '@/components/ui/Badge';
 import { mediaApi, MediaJob } from '@/api/media';
 import { distributionApi } from '@/api/distribution';
+import { friendlyJobError, humanizeEnum } from '@/utils/researchFormat';
 
 const STATUS: Record<string, BadgeProps['variant']> = {
   queued: 'secondary',
@@ -88,7 +89,7 @@ export default function MediaJobs() {
         </p>
       ) : (
         runs.map(({ runId, stages }) => {
-          const pipeline = stages[0]?.pipeline ?? 'pipeline';
+          const pipeline = humanizeEnum(stages[0]?.pipeline ?? 'pipeline');
           const anyActive = stages.some((s) => ACTIVE.has(s.status));
           const totalCents = stages.reduce((sum, s) => sum + (s.cost_cents ?? 0), 0);
           return (
@@ -118,12 +119,17 @@ export default function MediaJobs() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <Badge variant={STATUS[s.status] ?? 'default'}>{s.status}</Badge>
-                          <span className="text-sm text-slate-700 dark:text-slate-300">{s.kind}</span>
+                          <span className="text-sm text-slate-700 dark:text-slate-300">{humanizeEnum(s.kind)}</span>
                           <span className="text-xs text-slate-400">· {s.provider}</span>
+                          {s.created_at && (
+                            <span className="text-xs text-slate-400">
+                              · Created {new Date(s.created_at).toLocaleString()}
+                            </span>
+                          )}
                         </div>
                         {s.error_message && (
                           <p className="mt-1 truncate text-xs text-red-600 dark:text-red-400">
-                            {s.error_message}
+                            {friendlyJobError(s.error_message)}
                           </p>
                         )}
                       </div>

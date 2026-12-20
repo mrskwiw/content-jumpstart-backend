@@ -51,6 +51,7 @@ export default function MediaGenerate() {
   const navigate = useNavigate();
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
   const availability = pipelines.data?.availability ?? {};
+  const dryRun = pipelines.data?.dry_run === true;
   const isAvailable = (id: string) => availability[id]?.available === true;
   // Images are charged per image and made from posts (VisualComposer → POST
   // /api/media/visuals); the server refuses them here, so they're never selectable.
@@ -165,6 +166,22 @@ export default function MediaGenerate() {
           start — renders run in the background on the Jobs page.
         </p>
       </div>
+
+      {dryRun && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-md border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-200"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-medium">Dry-run mode</p>
+            <p className="mt-1 text-sky-800 dark:text-sky-300">
+              Providers are stubbed on this workspace: jobs produce placeholder output, nothing is
+              billed, and no credits are used.
+            </p>
+          </div>
+        </div>
+      )}
 
       {!pipelines.isLoading && !anyAvailable && !imagesFromPosts && (
         <div className="flex items-start gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
@@ -328,7 +345,9 @@ export default function MediaGenerate() {
       {estimate && (
         <Card ref={estimateRef} tabIndex={-1} aria-label="Cost estimate" className="outline-none">
           <CardHeader>
-            <CardTitle>Estimate — {usd(estimate.total_cost_cents)}</CardTitle>
+            <CardTitle>
+              {dryRun ? 'Estimate — dry run, no charge' : `Estimate — ${usd(estimate.total_cost_cents)}`}
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
@@ -337,16 +356,19 @@ export default function MediaGenerate() {
                   <span className="text-slate-700 dark:text-slate-300">
                     {s.kind} <span className="text-slate-400">· {s.provider}</span>
                   </span>
-                  <span className="tabular-nums text-slate-500">{usd(s.cost_cents)}</span>
+                  {!dryRun && <span className="tabular-nums text-slate-500">{usd(s.cost_cents)}</span>}
                 </li>
               ))}
             </ul>
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Credit cost: 0 credits</p>
             <p className="text-xs text-slate-500">
-              Estimated maximum; actual spend is billed per provider and shown on each job.
+              {dryRun
+                ? 'Dry run: no provider is called, so nothing is billed.'
+                : 'Estimated maximum; actual spend is billed per provider and shown on each job.'}
             </p>
             <div className="flex gap-2">
               <Button loading={confirmMut.isPending} onClick={() => confirmMut.mutate()}>
-                Confirm &amp; start ({usd(estimate.total_cost_cents)})
+                {dryRun ? 'Confirm & start (dry run)' : <>Confirm &amp; start ({usd(estimate.total_cost_cents)})</>}
               </Button>
               <Button variant="secondary" onClick={() => setEstimate(null)}>
                 Cancel

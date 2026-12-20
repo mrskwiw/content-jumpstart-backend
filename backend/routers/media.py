@@ -11,6 +11,7 @@ Everything runs in `MEDIA_DRY_RUN` for the backbone: no real provider spend.
 """
 
 import json
+from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -74,6 +75,7 @@ class JobOut(BaseModel):
     cost_cents: int
     error_message: Optional[str] = None
     retry_count: int
+    created_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 
 

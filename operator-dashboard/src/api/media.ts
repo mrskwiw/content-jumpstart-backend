@@ -23,6 +23,7 @@ export interface MediaJob {
   cost_cents: number;
   error_message?: string | null;
   retry_count: number;
+  created_at?: string | null;
 }
 
 export interface MediaJobDetail extends MediaJob {
@@ -71,6 +72,8 @@ export interface PipelinesInfo {
   pipelines: PipelineShape;
   availability: Record<string, PipelineAvailability>;
   image_credits: number;
+  /** True when MEDIA_DRY_RUN is on: providers are stubbed, nothing is rendered or billed. */
+  dry_run?: boolean;
 }
 
 /** One drafted image prompt for a post; size is chosen by the server per platform. */

@@ -16,10 +16,15 @@ const mockedGenerate = mediaApi.generate as jest.Mock;
 const NAMES = ['gen_image', 'talking_head', 'cinematic', 'audio_only', 'audio_clean', 'audio_master', 'dub'];
 
 /** Availability fixture: the named types are available, the rest are not. */
-function info(available: string[], reason = 'Not set up on this workspace'): PipelinesInfo {
+function info(
+  available: string[],
+  reason = 'Not set up on this workspace',
+  dryRun = false,
+): PipelinesInfo {
   return {
     pipelines: {},
     image_credits: 10,
+    dry_run: dryRun,
     availability: Object.fromEntries(
       NAMES.map((n) => [
         n,
@@ -166,5 +171,46 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
     renderPage();
     expect(await screen.findByText(/media generation is coming soon/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /coming soon/i })).toBeDisabled();
+  });
+});
+
+describe('MediaGenerate — dry-run instance (Bug #307)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedGenerate.mockResolvedValue({
+      estimate: {
+        pipeline: 'talking_head',
+        stages: [{ kind: 'talking_head', provider: 'heygen', cost_cents: 250 }],
+        total_cost_cents: 250,
+      },
+      confirmed: false,
+    });
+  });
+
+  async function estimate() {
+    const script = await screen.findByPlaceholderText(/what should it say/i);
+    await waitFor(() => expect(script).not.toBeDisabled());
+    fireEvent.change(script, { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByRole('button', { name: /estimate cost/i }));
+    return screen.findByLabelText('Cost estimate');
+  }
+
+  it('shows a dry-run notice and a zero-credit cost, with no provider dollars or billing claim', async () => {
+    mockedPipelines.mockResolvedValue(info(['talking_head'], undefined, true));
+    renderPage();
+    expect(await screen.findByText(/dry-run mode/i)).toBeInTheDocument();
+    const panel = await estimate();
+    expect(panel).toHaveTextContent(/0 credits/i);
+    expect(panel).not.toHaveTextContent(/\$2\.50/);
+    expect(panel).not.toHaveTextContent(/billed per provider/i);
+  });
+
+  it('on a live instance shows no dry-run notice and keeps the provider estimate', async () => {
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
+    renderPage();
+    const panel = await estimate();
+    expect(screen.queryByText(/dry-run mode/i)).not.toBeInTheDocument();
+    expect(panel).toHaveTextContent(/\$2\.50/);
+    expect(panel).toHaveTextContent(/billed per provider/i);
   });
 });

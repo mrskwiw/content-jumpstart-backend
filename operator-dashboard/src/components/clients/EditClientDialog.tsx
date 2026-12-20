@@ -166,6 +166,9 @@ export function EditClientDialog({
                   <label htmlFor="edit-client-field-8" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Tone Preference</label>
                   <select id="edit-client-field-8" value={tonePreference} onChange={(e) => setTonePreference(e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400">
                     <option value="">Select tone...</option>
+                    {tonePreference && !(TONE_OPTIONS as readonly string[]).includes(tonePreference) && (
+                      <option value={tonePreference}>{toneLabel(tonePreference)} (legacy)</option>
+                    )}
                     {TONE_OPTIONS.map((tone) => (
                       <option key={tone} value={tone}>{toneLabel(tone)}</option>
                     ))}

@@ -104,6 +104,8 @@ def test_generate_and_process_due_completes_pipeline(client, db_session, monkeyp
     jobs = client.get("/api/media/jobs?pipeline=talking_head", headers=_hdr(user)).json()
     assert len(jobs) == 2
     assert all(j["status"] == "done" for j in jobs)
+    # Bug #307: the Jobs page shows when each job was created.
+    assert all(j.get("created_at") for j in jobs)
 
     # The last stage produced a `final` asset; earlier stages produced clips.
     last = next(j for j in jobs if j["stage_index"] == 1)

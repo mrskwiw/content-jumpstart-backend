@@ -37,3 +37,21 @@ export function humanizeEnum(value: string | null | undefined): string {
     })
     .join(' ');
 }
+
+/**
+ * Turns a raw media-job error into something a user can act on. Errors that name an
+ * environment variable or say a provider is unconfigured/unimplemented become a plain
+ * "not set up" message; anything else is returned unchanged.
+ *
+ * @param message - The job's `error_message`.
+ */
+export function friendlyJobError(message: string | null | undefined): string | null {
+  if (!message) return null;
+  if (
+    /\b[A-Z][A-Z0-9]*(_[A-Z0-9]+)+\b.*\bnot set\b/.test(message) ||
+    /isn't configured|not implemented yet|MEDIA_DRY_RUN/i.test(message)
+  ) {
+    return "This media provider isn't set up on this workspace yet. Contact your administrator.";
+  }
+  return message;
+}
