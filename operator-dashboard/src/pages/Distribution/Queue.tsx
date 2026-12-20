@@ -43,6 +43,9 @@ export default function Queue() {
   // BUGS #308: one idempotency key per intended post. A double click or a retry resends the
   // same key, so the server queues it once; any edit to the form is a different post.
   const scheduleKey = useRef<string | null>(null);
+  // The timestamp is frozen with the key: the server hashes scheduled_for, so an "as soon as
+  // possible" retry must resend the first attempt's time to replay instead of conflicting.
+  const scheduleStamp = useRef<string | null>(null);
   // Set synchronously on submit: a mutation's isPending flips a tick later, long enough
   // for a fast double click to send two requests.
   const scheduleInFlight = useRef(false);
@@ -52,6 +55,7 @@ export default function Queue() {
 
   useEffect(() => {
     scheduleKey.current = null;
+    scheduleStamp.current = null;
   }, [platform, content, scheduledFor, mediaUrl, clientId, aiGenerated]);
   useEffect(() => {
     setAskPast(false);
@@ -60,10 +64,11 @@ export default function Queue() {
   const schedule = useMutation({
     mutationFn: (allowPast: boolean) => {
       scheduleKey.current ??= newIdempotencyKey();
+      scheduleStamp.current ??= new Date(scheduledFor || Date.now()).toISOString();
       return distributionApi.schedule({
         platform,
         content,
-        scheduled_for: new Date(scheduledFor || Date.now()).toISOString(),
+        scheduled_for: scheduleStamp.current,
         media_url: mediaUrl.trim() || undefined,
         client_id: clientId || undefined,
         ai_generated: aiGenerated,
@@ -83,6 +88,7 @@ export default function Queue() {
       setAiGenerated(true); // back to the safe default for the next post
       setAskPast(false);
       scheduleKey.current = null;
+      scheduleStamp.current = null;
       toast.success('Added to the publishing queue');
       qc.invalidateQueries({ queryKey: ['queue'] });
     },

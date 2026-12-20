@@ -78,12 +78,12 @@ def _steal_claims(monkeypatch, db):
     """Another worker claims the post just before we try to (the lost-claim race)."""
     real_claim = orchestrator._claim
 
-    def claim(session, sp):
+    def claim(session, sp, **kw):
         db.execute(
             text("UPDATE scheduled_posts SET status = 'posting' WHERE id = :i"), {"i": sp.id}
         )
         db.commit()
-        return real_claim(session, sp)
+        return real_claim(session, sp, **kw)
 
     monkeypatch.setattr(orchestrator, "_claim", claim)
 
@@ -244,3 +244,48 @@ def test_process_due_counts_real_outcomes(db_session, fake):
     assert summary["processed"] == 1
     assert summary["skipped"] == 0
     assert fake.calls == 1
+
+
+# ── a reschedule between the tick's SELECT and the claim (review fix) ──────────
+
+
+def _reschedule_before_claim(monkeypatch, db, sp_id):
+    """The user postpones the post after the tick selected it as due, before its claim."""
+    real_claim = orchestrator._claim
+
+    def claim(session, sp, **kw):
+        db.execute(
+            text("UPDATE scheduled_posts SET scheduled_for = :t WHERE id = :i"),
+            {"t": datetime.now(timezone.utc) + timedelta(days=2), "i": sp_id},
+        )
+        db.commit()
+        return real_claim(session, sp, **kw)
+
+    monkeypatch.setattr(orchestrator, "_claim", claim)
+
+
+def test_cron_does_not_publish_a_post_rescheduled_after_selection(db_session, fake, monkeypatch):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    _sp(db_session, "sp-pd-resched")
+    _reschedule_before_claim(monkeypatch, db_session, "sp-pd-resched")
+
+    summary = orchestrator.process_due(db_session)
+
+    assert summary["skipped"] == 1
+    assert summary["processed"] == 0
+    assert fake.calls == 0
+    assert _status(db_session, "sp-pd-resched") == "pending"
+
+
+def test_publish_now_still_claims_a_future_post(db_session, fake):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-pn-future")
+    sp.scheduled_for = datetime.now(timezone.utc) + timedelta(days=2)
+    db_session.commit()
+
+    orchestrator.publish_now(db_session, sp)
+
+    assert fake.calls == 1
+    assert _status(db_session, "sp-pn-future") == "posted"

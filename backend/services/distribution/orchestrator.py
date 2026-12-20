@@ -364,7 +364,9 @@ def schedule_post(
         {
             "platform": platform,
             "content": content,
-            "scheduled_for": as_utc(scheduled_for).isoformat(),
+            # A draft's time is a placeholder the user replaces; a retry that regenerated it
+            # must still replay, so it is not part of a draft's identity.
+            "scheduled_for": None if draft else as_utc(scheduled_for).isoformat(),
             "project_id": project_id,
             "client_id": client_id,
             "post_id": post_id,
@@ -877,8 +879,12 @@ class PublishConflict(Exception):
     status that can't be published. The message is user-facing (routers answer 409)."""
 
 
-def _claim(db: Session, sp: ScheduledPost) -> bool:
+def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
     """Claim ``sp`` for publishing (status -> ``posting``); return whether we got it.
+
+    ``cron=True`` (the scheduler tick) also requires ``scheduled_for <= now`` at claim time,
+    so a reschedule committed after the tick selected the row wins; publish-now leaves it
+    off and may claim a future post.
 
     Conditional on the status this caller loaded: ``pending`` (publish-now and the cron
     tick) or ``failed`` (a retry). If another writer moved the row (a scheduler claim, a
@@ -894,13 +900,14 @@ def _claim(db: Session, sp: ScheduledPost) -> bool:
     expected_status = sp.status
     if expected_status not in _CLAIMABLE_STATUSES:  # already posting/posted: never re-claim
         return False
-    claimed = (
-        db.query(ScheduledPost)
-        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected_status)
-        .update(
-            {ScheduledPost.status: "posting", ScheduledPost.claimed_at: _now()},
-            synchronize_session=False,
-        )
+    q = db.query(ScheduledPost).filter(
+        ScheduledPost.id == sp.id, ScheduledPost.status == expected_status
+    )
+    if cron:
+        q = q.filter(ScheduledPost.scheduled_for <= _now())
+    claimed = q.update(
+        {ScheduledPost.status: "posting", ScheduledPost.claimed_at: _now()},
+        synchronize_session=False,
     )
     db.commit()
     db.refresh(sp)
@@ -1133,7 +1140,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
         .all()
     )
     for sp in pending:
-        if not _claim(db, sp):
+        if not _claim(db, sp, cron=True):
             summary["skipped"] += 1
             continue
         _send_claimed(db, sp)
@@ -1150,7 +1157,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
         .all()
     )
     for sp in failed:
-        if not _claim(db, sp):
+        if not _claim(db, sp, cron=True):
             summary["skipped"] += 1
             continue
         _send_claimed(db, sp)

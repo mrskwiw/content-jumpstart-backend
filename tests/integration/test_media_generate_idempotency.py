@@ -98,3 +98,26 @@ def test_invalid_key_is_rejected(client, db_session, monkeypatch):
     monkeypatch.setenv("MEDIA_DRY_RUN", "true")
     u = _make_user(db_session, "mg-idem7@example.com", "user-mgidem7")
     assert _generate(client, u, key="short").status_code == 422
+
+
+def test_failure_after_the_job_exists_does_not_release_the_claim(client, db_session, monkeypatch):
+    """If completing the record fails once jobs exist, a same-key retry must not start (and
+    bill) a second run: the claim stays held instead of being marked failed."""
+    from backend.services import request_records
+
+    monkeypatch.setenv("MEDIA_DRY_RUN", "true")
+    u = _make_user(db_session, "mg-idem-fail@example.com", "user-mgidemf")
+
+    def boom(*a, **k):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(request_records, "complete", boom)
+    failed = _generate(client, u, key="run-key-fail1")
+    assert failed.status_code == 500
+    assert len(_jobs(db_session, u.id)) == 2
+
+    monkeypatch.undo()
+    monkeypatch.setenv("MEDIA_DRY_RUN", "true")
+    retry = _generate(client, u, key="run-key-fail1")
+    assert retry.status_code == 409, retry.text
+    assert len(_jobs(db_session, u.id)) == 2

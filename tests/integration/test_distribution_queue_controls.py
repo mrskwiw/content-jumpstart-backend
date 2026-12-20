@@ -84,6 +84,29 @@ def test_idempotency_key_is_per_user(client, db_session):
     assert a.json()["id"] != b.json()["id"]
 
 
+def test_draft_retry_with_a_different_timestamp_replays(client, db_session):
+    """A draft's time is a placeholder: a retry that regenerated it must replay, not 400."""
+    u = _make_user(db_session, "q-idem6@example.com", "user-qidem6")
+    a = _schedule(
+        client,
+        u,
+        draft=True,
+        idempotency_key="key-draft-001",
+        scheduled_for=_iso(timedelta(seconds=0)),
+    )
+    b = _schedule(
+        client,
+        u,
+        draft=True,
+        idempotency_key="key-draft-001",
+        scheduled_for=_iso(timedelta(seconds=7)),
+    )
+    assert a.status_code == 201, a.text
+    assert b.status_code in (200, 201), b.text
+    assert a.json()["id"] == b.json()["id"]
+    assert _count(db_session, u.id) == 1
+
+
 def test_failed_create_releases_the_key(client, db_session):
     """A rejected create (bad platform) must not burn its key: the corrected retry works."""
     u = _make_user(db_session, "q-idem5@example.com", "user-qidem5")

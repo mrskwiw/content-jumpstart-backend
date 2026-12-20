@@ -49,6 +49,8 @@ export default function MediaJobs() {
   // so the queue gets one draft. `queueing` is set synchronously because a mutation's
   // isPending flips a tick after the click.
   const queueKeys = useRef(new Map<string, string>());
+  // Frozen with the key: the server hashes scheduled_for, so a retry must resend the time.
+  const queueStamps = useRef(new Map<string, string>());
   const queueing = useRef(new Set<string>());
 
   const sendToQueue = useMutation({
@@ -58,10 +60,12 @@ export default function MediaJobs() {
     mutationFn: (assetId: string) => {
       const key = queueKeys.current.get(assetId) ?? newIdempotencyKey();
       queueKeys.current.set(assetId, key);
+      const stamp = queueStamps.current.get(assetId) ?? new Date().toISOString();
+      queueStamps.current.set(assetId, stamp);
       return distributionApi.schedule({
         platform: 'stub',
         content: 'Media from generation pipeline',
-        scheduled_for: new Date().toISOString(),
+        scheduled_for: stamp,
         media_url: `media-asset://${assetId}`,
         draft: true,
         idempotency_key: key,
@@ -69,6 +73,7 @@ export default function MediaJobs() {
     },
     onSuccess: (_created, assetId) => {
       queueKeys.current.delete(assetId);
+      queueStamps.current.delete(assetId);
       toast.success(
         'Saved as a draft in the publishing queue. It will not publish until you choose a platform and time there.',
       );

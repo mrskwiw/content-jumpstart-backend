@@ -330,6 +330,22 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     expect(first).toBe(second);
   });
 
+  it('reuses the same scheduled_for when the same post is retried (replay hashes it)', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'setInterval', 'queueMicrotask', 'nextTick'] });
+    jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    dist.schedule.mockRejectedValueOnce({ response: { status: 502, data: { detail: 'down' } } });
+    renderWithProviders(<Queue />);
+    typeContent('ASAP retry');
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await screen.findByText(/down/i);
+    jest.setSystemTime(new Date('2026-12-20T10:05:00Z'));
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(dist.schedule).toHaveBeenCalledTimes(2));
+    const [first, second] = dist.schedule.mock.calls.map(([b]) => b.scheduled_for);
+    expect(first).toBe(second);
+    jest.useRealTimers();
+  });
+
   it('uses a new key for the next post', async () => {
     renderWithProviders(<Queue />);
     typeContent('One');

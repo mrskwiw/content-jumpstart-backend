@@ -83,4 +83,23 @@ describe('MediaJobs: Send to queue saves a real draft (BUGS #308/#309)', () => {
       }),
     );
   });
+
+  it('reuses the same scheduled_for when the same asset is retried', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'setInterval', 'queueMicrotask', 'nextTick'] });
+    jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    (distributionApi.schedule as jest.Mock).mockRejectedValueOnce(new Error('down'));
+    renderPage();
+    const button = await screen.findByRole('button', { name: /send to queue/i });
+    fireEvent.click(button);
+    await waitFor(() => expect(distributionApi.schedule).toHaveBeenCalledTimes(1));
+    jest.setSystemTime(new Date('2026-12-20T10:05:00Z'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /send to queue/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /send to queue/i }));
+    await waitFor(() => expect(distributionApi.schedule).toHaveBeenCalledTimes(2));
+    const [first, second] = (distributionApi.schedule as jest.Mock).mock.calls.map(
+      ([b]) => b.scheduled_for,
+    );
+    expect(first).toBe(second);
+    jest.useRealTimers();
+  });
 });
