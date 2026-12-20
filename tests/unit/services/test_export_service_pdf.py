@@ -1,0 +1,143 @@
+"""PDF deliverable generation (Bug #298).
+
+format="pdf" used to fall through to the TXT generator, so the ".pdf" was UTF-8
+text with raw Markdown. These tests assert a real PDF is produced and that the
+Markdown syntax is rendered, not echoed.
+
+reportlab cannot read PDFs and no extractor (pypdf etc.) is a dependency, so the
+tests disable page compression (``rl_config.pageCompression = 0``): text then sits
+in plain ``(...) Tj`` operators in the file bytes and can be asserted on directly.
+"""
+
+import asyncio
+import re
+from unittest.mock import MagicMock
+
+import pytest
+from reportlab import rl_config
+
+from backend.services import export_service
+from backend.services.export_service import generate_export_file
+
+
+@pytest.fixture(autouse=True)
+def _uncompressed_pdf(monkeypatch):
+    monkeypatch.setattr(rl_config, "pageCompression", 0)
+
+
+def _client():
+    c = MagicMock()
+    c.name = "Pdf Test Co"
+    c.id = "client-pdf"
+    return c
+
+
+def _project():
+    p = MagicMock()
+    p.name = "Pdf Project"
+    p.id = "proj-pdf"
+    return p
+
+
+def _post(content="Hello **bold** world", platform="linkedin"):
+    p = MagicMock()
+    p.content = content
+    p.target_platform = platform
+    p.template_name = "Story"
+    p.word_count = 3
+    p.has_cta = True
+    p.readability_score = None
+    p.twitter_share_copy = None
+    p.ai_draft_content = None
+    p.post_format = "text"
+    return p
+
+
+def _pdf_text(data: bytes) -> str:
+    """Join every literal string drawn by the (uncompressed) page content streams."""
+    return "".join(m.decode("latin-1") for m in re.findall(rb"\(((?:[^()\\]|\\.)*)\)\s*Tj", data))
+
+
+def test_research_report_pdf_is_real_pdf_without_raw_markdown(monkeypatch):
+    monkeypatch.setattr(
+        export_service,
+        "_generate_research_section",
+        lambda *a, **k: {
+            "voice": [
+                "### Voice Analysis",
+                "",
+                "**Tone:** confident and warm",
+                "- Short sentences",
+                "- Concrete examples",
+                "",
+                "| Metric | Value |",
+                "|--------|-------|",
+                "| Clarity | High |",
+            ]
+        },
+    )
+    path, size = asyncio.run(
+        generate_export_file(
+            posts=[],
+            client=_client(),
+            project=_project(),
+            format="pdf",
+            relative_path="Pdf Test Co/report_298.pdf",
+            include_research=True,
+            is_research_only=True,
+            db=MagicMock(),
+        )
+    )
+    try:
+        data = path.read_bytes()
+        assert path.suffix == ".pdf"
+        assert data.startswith(b"%PDF")
+        assert size == len(data)  # reported size is the real generated file
+        text = _pdf_text(data)
+        for expected in ("Research Report", "Pdf Test Co", "Voice Analysis", "confident and warm"):
+            assert expected in text
+        # Markdown syntax rendered, not echoed.
+        assert "**" not in text
+        assert "###" not in text
+        assert "|--" not in text
+        assert "=====" not in text
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_standard_deliverable_pdf_renders_posts():
+    path, size = asyncio.run(
+        generate_export_file(
+            posts=[_post()],
+            client=_client(),
+            project=_project(),
+            format="pdf",
+            relative_path="Pdf Test Co/deliverable_298.pdf",
+        )
+    )
+    try:
+        data = path.read_bytes()
+        assert data.startswith(b"%PDF")
+        assert size == len(data)
+        text = _pdf_text(data)
+        assert "30-Day Content Jumpstart Deliverable" in text
+        assert "bold" in text and "**" not in text
+        assert "&lt;" not in text  # markup escaping must not leak
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_pdf_survives_markup_and_emoji_in_content():
+    path, _ = asyncio.run(
+        generate_export_file(
+            posts=[_post(content="Use <b> & <i> tags \u2705 and \u201csmart quotes\u201d")],
+            client=_client(),
+            project=_project(),
+            format="pdf",
+            relative_path="Pdf Test Co/escape_298.pdf",
+        )
+    )
+    try:
+        assert path.read_bytes().startswith(b"%PDF")
+    finally:
+        path.unlink(missing_ok=True)
