@@ -876,12 +876,10 @@ def _pdf_inline(text: str) -> str:
 
 
 def _pdf_plain(text: str) -> str:
-    """Escape text for a Paragraph with all Markdown emphasis markers removed."""
+    """Escape text for a Paragraph with no inline markup (original characters preserved)."""
     from html import escape
 
-    plain = _PDF_LINK_RE.sub(r"\1 (\2)", _pdf_safe_text(text))
-    plain = plain.replace("**", "").replace("`", "").replace("*", "")
-    return escape(plain, quote=False)
+    return escape(_pdf_safe_text(text), quote=False)
 
 
 def _pdf_paragraph(text: str, style: Any, **kwargs: Any) -> Any:

@@ -147,7 +147,7 @@ def test_pdf_survives_misnested_emphasis():
     """`**a *b** c*` yields misnested <b>/<i>; the export must degrade, not 500."""
     path, _ = asyncio.run(
         generate_export_file(
-            posts=[_post(content="Start **a *b** c* end")],
+            posts=[_post(content="Start **a *b** c* end SKU A*B https://x.test/a*b")],
             client=_client(),
             project=_project(),
             format="pdf",
@@ -160,5 +160,6 @@ def test_pdf_survives_misnested_emphasis():
         text = _pdf_text(data)
         assert "Start" in text and "end" in text
         assert "<b>" not in text and "<i>" not in text
+        assert "SKU A*B" in text and "https://x.test/a*b" in text  # literals preserved
     finally:
         path.unlink(missing_ok=True)
