@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { Settings as SettingsIcon, Server, Zap, Bell, Shield, HardDrive, Users, Coins, Save } from 'lucide-react';
+import { Settings as SettingsIcon, Server, Zap, Bell, Shield, HardDrive, Users, Coins } from 'lucide-react';
 
 import { IntegrationsTab } from '@/components/settings/IntegrationsTab';
 import { WorkflowsTab } from '@/components/settings/WorkflowsTab';
@@ -93,13 +93,6 @@ export default function Settings() {
       {activeTab === 'credits' && <CreditsTab isSuperAdmin={isSuperAdmin} />}
       {activeTab === 'users' && isAdmin && <UsersTab />}
       {activeTab === 'data' && isAdmin && <DataTab />}
-
-      <div className="flex justify-end gap-3">
-        <button className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700">Reset to Defaults</button>
-        <button className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600">
-          <Save className="h-4 w-4" />Save Changes
-        </button>
-      </div>
     </div>
   );
 }

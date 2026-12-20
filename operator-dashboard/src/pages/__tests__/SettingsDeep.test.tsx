@@ -75,11 +75,11 @@ describe('Settings Page', () => {
       expect(screen.getByText(/anthropic claude api/i)).toBeInTheDocument();
     });
 
-    it('should render save actions footer', () => {
+    it('should not render a Save footer on tabs with nothing to save', () => {
       renderWithProviders(<Settings />);
 
-      expect(screen.getByText(/reset to defaults/i)).toBeInTheDocument();
-      expect(screen.getByText(/save changes/i)).toBeInTheDocument();
+      expect(screen.queryByText(/reset to defaults/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/save changes/i)).not.toBeInTheDocument();
     });
   });
 
@@ -599,24 +599,16 @@ describe('Settings Page', () => {
   });
 
   describe('User Interactions', () => {
-    it('should handle save changes button', async () => {
+    it('should show Save / Reset on the Preferences tab and save', async () => {
       const user = userEvent.setup();
+      localStorage.clear();
       renderWithProviders(<Settings />);
+      await user.click(screen.getByRole('button', { name: /preferences/i }));
 
-      const saveButton = screen.getByText(/save changes/i);
-      await user.click(saveButton);
-
-      // In real scenario, this would trigger save mutations
-    });
-
-    it('should handle reset to defaults button', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const resetButton = screen.getByText(/reset to defaults/i);
-      await user.click(resetButton);
-
-      // In real scenario, this would reset all settings
+      await user.click(screen.getByLabelText('Compact view mode'));
+      await user.click(screen.getByRole('button', { name: /save changes/i }));
+      expect(localStorage.getItem('cj:settings:preferences')).toContain('"compactView":true');
+      expect(screen.getByRole('button', { name: /reset to defaults/i })).toBeInTheDocument();
     });
   });
 
