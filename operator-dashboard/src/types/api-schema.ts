@@ -2413,6 +2413,12 @@ export interface paths {
          *     (GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's
          *     sessions. Does not delete the clients/projects they created (those belong to
          *     the instance). Refuses to delete the last active administrator.
+         *
+         *     Requires the current password in the JSON body (re-authentication, BUGS #296):
+         *     a stolen or automated bearer token alone cannot delete the account. A wrong
+         *     password returns 403 (not 401: the dashboard's axios interceptor treats a 401
+         *     as an expired session and would try a token refresh / redirect to login) and
+         *     leaves the account and its sessions untouched.
          */
         delete: operations["delete_my_account_api_privacy_account_delete"];
         options?: never;
@@ -6424,6 +6430,17 @@ export interface components {
         DecisionRequest: {
             /** Note */
             note?: string | null;
+        };
+        /**
+         * DeleteAccountRequest
+         * @description Body for a user deleting their OWN account (BUGS #296).
+         *
+         *     A bearer token alone must not be enough to deactivate an account, so the
+         *     current password is required for re-authentication (as for change-password).
+         */
+        DeleteAccountRequest: {
+            /** Password */
+            password: string;
         };
         /**
          * DeliverableDetailResponse
@@ -12390,7 +12407,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -12399,6 +12420,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

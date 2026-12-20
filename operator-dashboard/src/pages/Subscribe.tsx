@@ -75,6 +75,7 @@ export default function Subscribe() {
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [dataError, setDataError] = useState<string | null>(null);
 
   // Two DISTINCT exports, not one with a flag (they are separate services with
@@ -113,7 +114,8 @@ export default function Subscribe() {
   const deleteAccount = useMutation({
     mutationFn: async () => {
       setDataError(null);
-      await apiClient.delete('/api/privacy/account');
+      // Re-authenticate with the current password (BUGS #296).
+      await apiClient.delete('/api/privacy/account', { data: { password: deletePassword } });
     },
     onSuccess: () => logout(),
     onError: (err: unknown) => {
@@ -398,7 +400,7 @@ export default function Subscribe() {
                   support@content-jumpstart.com
                 </a>
                 . Clients and projects you created stay with the instance. Type{' '}
-                <strong>DELETE</strong> to confirm.
+                <strong>DELETE</strong> and enter your current password to confirm.
               </p>
               <input
                 value={deleteConfirmText}
@@ -406,10 +408,21 @@ export default function Subscribe() {
                 aria-label="Type DELETE to confirm"
                 className="mt-3 w-full rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2"
               />
+              <input
+                type="password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                aria-label="Current password"
+                placeholder="Current password"
+                autoComplete="current-password"
+                className="mt-3 w-full rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2"
+              />
               <div className="mt-3 flex gap-2">
                 <button
                   type="button"
-                  disabled={deleteConfirmText !== 'DELETE' || deleteAccount.isPending}
+                  disabled={
+                    deleteConfirmText !== 'DELETE' || !deletePassword || deleteAccount.isPending
+                  }
                   onClick={() => deleteAccount.mutate()}
                   className="rounded bg-error-600 px-4 py-2 text-sm text-white disabled:opacity-50"
                 >
@@ -420,6 +433,7 @@ export default function Subscribe() {
                   onClick={() => {
                     setConfirmDelete(false);
                     setDeleteConfirmText('');
+                    setDeletePassword('');
                   }}
                   className="rounded border border-neutral-300 dark:border-neutral-700 px-4 py-2 text-sm"
                 >

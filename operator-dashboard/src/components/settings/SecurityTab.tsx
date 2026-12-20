@@ -85,6 +85,7 @@ export function SecurityTab() {
   const [exportingMine, setExportingMine] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteText, setDeleteText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const isSuperuser = !!user?.isSuperuser;
@@ -107,6 +108,7 @@ export function SecurityTab() {
   const closeDeleteConfirm = () => {
     setConfirmDelete(false);
     setDeleteText('');
+    setDeletePassword('');
     setDeleteError(null);
   };
 
@@ -119,7 +121,7 @@ export function SecurityTab() {
     setDeleteError(null);
     setDeleting(true);
     try {
-      await deleteMyAccount();
+      await deleteMyAccount(deletePassword);
     } catch (err) {
       setDeleteError(errorMessage(err, 'Could not delete the account. Please contact support.'));
       setDeleting(false);
@@ -192,14 +194,17 @@ export function SecurityTab() {
                 erased automatically. To have it erased sooner, email{' '}
                 <a className="underline" href="mailto:support@content-jumpstart.com">support@content-jumpstart.com</a>.
                 Clients and projects you created stay with the workspace. Type{' '}
-                <strong>DELETE</strong> to confirm.
+                <strong>DELETE</strong> and enter your current password to confirm.
               </p>
               <input value={deleteText} onChange={(e) => setDeleteText(e.target.value)}
                 aria-label="Type DELETE to confirm" autoComplete="off"
                 className="mt-3 w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100" />
+              <input type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)}
+                aria-label="Current password" placeholder="Current password" autoComplete="current-password"
+                className="mt-3 w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100" />
               {deleteError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{deleteError}</p>}
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={handleDelete} disabled={deleteText !== 'DELETE' || deleting}
+                <button type="button" onClick={handleDelete} disabled={deleteText !== 'DELETE' || !deletePassword || deleting}
                   className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
                   {deleting ? 'Deleting…' : 'Confirm deletion'}
                 </button>

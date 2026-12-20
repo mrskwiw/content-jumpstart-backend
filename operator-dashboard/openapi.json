@@ -5503,14 +5503,34 @@
           "privacy"
         ],
         "summary": "Delete My Account",
-        "description": "Soft-delete and deactivate the authenticated user's own account\n(GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's\nsessions. Does not delete the clients/projects they created (those belong to\nthe instance). Refuses to delete the last active administrator.",
+        "description": "Soft-delete and deactivate the authenticated user's own account\n(GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's\nsessions. Does not delete the clients/projects they created (those belong to\nthe instance). Refuses to delete the last active administrator.\n\nRequires the current password in the JSON body (re-authentication, BUGS #296):\na stolen or automated bearer token alone cannot delete the account. A wrong\npassword returns 403 (not 401: the dashboard's axios interceptor treats a 401\nas an expired session and would try a token refresh / redirect to login) and\nleaves the account and its sessions untouched.",
         "operationId": "delete_my_account_api_privacy_account_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -14540,6 +14560,23 @@
         },
         "type": "object",
         "title": "DecisionRequest"
+      },
+      "DeleteAccountRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "DeleteAccountRequest",
+        "description": "Body for a user deleting their OWN account (BUGS #296).\n\nA bearer token alone must not be enough to deactivate an account, so the\ncurrent password is required for re-authentication (as for change-password)."
       },
       "DeliverableDetailResponse": {
         "properties": {

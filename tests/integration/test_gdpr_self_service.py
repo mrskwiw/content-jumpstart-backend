@@ -378,6 +378,14 @@ def test_export_captures_client_scoped_cost_rows_and_flags_partial(client, db_se
     assert "budget_alerts" in body["export_metadata"]["missing_tables"]
 
 
+def _delete_account(client, headers, password=None, **extra):
+    """DELETE /api/privacy/account with an optional JSON body (re-auth, BUGS #296)."""
+    body = dict(extra)
+    if password is not None:
+        body["password"] = password
+    return client.request("DELETE", "/api/privacy/account", headers=headers, json=body or None)
+
+
 def test_delete_my_account_soft_deletes_and_revokes_session(client, db_session):
     user = _make_user(db_session, "acct-del@example.com", OLD_PASSWORD, uid="user-acctdel")
     # A second admin so the account isn't the last active superuser (it isn't a
@@ -387,7 +395,7 @@ def test_delete_my_account_soft_deletes_and_revokes_session(client, db_session):
     )
     hdr = _headers(user)
 
-    resp = client.delete("/api/privacy/account", headers=hdr)
+    resp = _delete_account(client, hdr, OLD_PASSWORD)
     assert resp.status_code == 200, resp.text
     db_session.refresh(user)
     assert user.is_deleted is True
@@ -398,11 +406,41 @@ def test_delete_my_account_soft_deletes_and_revokes_session(client, db_session):
     assert after.status_code == 401
 
 
+def test_delete_my_account_without_body_rejected(client, db_session):
+    """BUGS #296: a bearer token alone must not delete the account."""
+    user = _make_user(db_session, "acct-nobody@example.com", OLD_PASSWORD, uid="user-nobody2")
+    resp = client.delete("/api/privacy/account", headers=_headers(user))
+    assert resp.status_code == 422
+    db_session.refresh(user)
+    assert user.is_deleted is False
+    assert user.is_active is True
+
+
+def test_delete_my_account_without_password_field_rejected(client, db_session):
+    user = _make_user(db_session, "acct-nopw@example.com", OLD_PASSWORD, uid="user-nopw")
+    resp = _delete_account(client, _headers(user), confirm="DELETE")
+    assert resp.status_code == 422
+    db_session.refresh(user)
+    assert user.is_deleted is False
+
+
+def test_delete_my_account_wrong_password_rejected(client, db_session):
+    user = _make_user(db_session, "acct-wrongpw@example.com", OLD_PASSWORD, uid="user-wrongpw")
+    resp = _delete_account(client, _headers(user), WRONG_PASSWORD)
+    assert resp.status_code == 403
+    db_session.refresh(user)
+    assert user.is_deleted is False
+    assert user.is_active is True
+    # Session untouched: the token still authenticates.
+    ok = client.get("/api/privacy/account/export", headers=_headers(user))
+    assert ok.status_code == 200
+
+
 def test_delete_last_admin_blocked(client, db_session):
     admin = _make_user(
         db_session, "sole-admin@example.com", OLD_PASSWORD, is_superuser=True, uid="user-soleadmin"
     )
-    resp = client.delete("/api/privacy/account", headers=_headers(admin))
+    resp = _delete_account(client, _headers(admin), OLD_PASSWORD)
     assert resp.status_code == 400
     db_session.refresh(admin)
     assert admin.is_deleted is False  # guard prevented deletion

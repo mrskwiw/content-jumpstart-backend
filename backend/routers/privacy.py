@@ -2,14 +2,17 @@
 Privacy API Router - GDPR/CCPA Compliance Endpoints
 """
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from backend.database import get_db
+from backend.schemas.auth import DeleteAccountRequest
 from backend.schemas.workspace_wipe import WorkspaceCloseRequest
 from backend.services import data_privacy_service, workspace_wipe
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models import Client
+from backend.utils.auth import verify_password
+from backend.utils.http_rate_limiter import standard_limiter
 
 router = APIRouter(prefix="/api/privacy", tags=["privacy"])
 
@@ -166,7 +169,10 @@ def export_my_account(
 
 
 @router.delete("/account")
+@standard_limiter.limit("20/hour")  # password-guessing guard, as for change-password
 def delete_my_account(
+    request: Request,
+    body: DeleteAccountRequest,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -175,7 +181,15 @@ def delete_my_account(
     (GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's
     sessions. Does not delete the clients/projects they created (those belong to
     the instance). Refuses to delete the last active administrator.
+
+    Requires the current password in the JSON body (re-authentication, BUGS #296):
+    a stolen or automated bearer token alone cannot delete the account. A wrong
+    password returns 403 (not 401: the dashboard's axios interceptor treats a 401
+    as an expired session and would try a token refresh / redirect to login) and
+    leaves the account and its sessions untouched.
     """
+    if not verify_password(body.password, current_user.hashed_password):
+        raise HTTPException(status_code=403, detail="Password is incorrect")
     try:
         return data_privacy_service.delete_user_account(current_user.id, db)
     except PermissionError as e:

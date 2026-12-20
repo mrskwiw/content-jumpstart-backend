@@ -79,11 +79,15 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     expect(confirm).toBeDisabled();
     await userEvent.clear(screen.getByLabelText(/type delete to confirm/i));
     await userEvent.type(screen.getByLabelText(/type delete to confirm/i), 'DELETE');
+    // DELETE alone is not enough: the current password is required too (BUGS #296).
+    expect(confirm).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/current password/i), 'Secret!Pass1');
     expect(confirm).toBeEnabled();
 
     await userEvent.click(confirm);
 
-    await waitFor(() => expect(api.deleteMyAccount).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.deleteMyAccount).toHaveBeenCalledWith('Secret!Pass1'));
+    expect(api.deleteMyAccount).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
   });
 
@@ -95,11 +99,27 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
     await userEvent.type(screen.getByLabelText(/type delete to confirm/i), 'DELETE');
+    await userEvent.type(screen.getByLabelText(/current password/i), 'Secret!Pass1');
     await userEvent.click(screen.getByRole('button', { name: /confirm deletion/i }));
 
     expect(
       await screen.findByText(/cannot delete the last active administrator/i)
     ).toBeInTheDocument();
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('shows the server error and stays signed in when the password is wrong', async () => {
+    api.deleteMyAccount.mockRejectedValue({
+      response: { status: 403, data: { detail: 'Password is incorrect' } },
+    });
+    renderWithRouter(<SecurityTab />);
+
+    await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
+    await userEvent.type(screen.getByLabelText(/type delete to confirm/i), 'DELETE');
+    await userEvent.type(screen.getByLabelText(/current password/i), 'wrong');
+    await userEvent.click(screen.getByRole('button', { name: /confirm deletion/i }));
+
+    expect(await screen.findByText(/password is incorrect/i)).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
   });
 
@@ -113,6 +133,7 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     expect(screen.queryByLabelText(/type delete to confirm/i)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /delete my account/i }));
     expect(screen.getByLabelText(/type delete to confirm/i)).toHaveValue('');
+    expect(screen.getByLabelText(/current password/i)).toHaveValue('');
     expect(api.deleteMyAccount).not.toHaveBeenCalled();
   });
 
