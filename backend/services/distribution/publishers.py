@@ -551,6 +551,9 @@ class TwitterPublisher(BasePublisher):
                     platform_post_id=tweet_id,
                     platform_url=f"https://twitter.com/i/web/status/{tweet_id}",
                 )
+            if 200 <= resp.status_code < 300:
+                # Accepted, but not the documented 200/201: the tweet may exist (BUGS #292).
+                return outcome_unknown_result("X", f"unexpected HTTP {resp.status_code} on create")
             return self._failure(resp, "X rejected the post")
         except ImagePayloadError as e:
             return PublishResult(success=False, error=str(e))

@@ -200,6 +200,16 @@ def test_create_429_is_an_ordinary_retryable_failure(monkeypatch, no_image, plat
     r = make().publish("hello")
     assert not r.success
     assert r.outcome_unknown is False
+    if platform == "bluesky":
+        assert r.retryable is True
+
+
+@pytest.mark.parametrize("status", [202, 204])
+def test_x_unexpected_2xx_create_is_outcome_unknown(monkeypatch, no_image, status):
+    """X answers a create with 200/201; any other 2xx may still mean the tweet exists."""
+    make, suffix, others, display = PUBLISHERS["twitter"]
+    _route(monkeypatch, suffix, _Resp(status, text=""), others)
+    _assert_unknown(make().publish("hello"), display)
 
 
 @pytest.mark.parametrize("platform", sorted(PUBLISHERS))
