@@ -3,7 +3,7 @@
  * delete their data. These tests pin that the Security tab actually offers both:
  * a personal data export for every user, and a working, typed-confirmation delete.
  */
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '@/__tests__/setup/test-utils';
@@ -148,5 +148,21 @@ describe('SecurityTab — Data & Privacy (BUGS #287)', () => {
     isSuperuser = false;
     renderWithRouter(<SecurityTab />);
     expect(screen.queryByText(/settings → data/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('SecurityTab - session status (Bug #307)', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('shows Authenticated when access_token is stored', () => {
+    localStorage.setItem('access_token', 'abc');
+    renderWithRouter(<SecurityTab />);
+    expect(screen.getByText('Authenticated')).toBeInTheDocument();
+  });
+
+  it('shows Not authenticated when no access_token', () => {
+    renderWithRouter(<SecurityTab />);
+    expect(screen.getByText('Not authenticated')).toBeInTheDocument();
   });
 });

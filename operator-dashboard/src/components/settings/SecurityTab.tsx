@@ -144,7 +144,7 @@ export function SecurityTab() {
           <div className="flex items-center justify-between text-sm">
             <span className="text-neutral-700 dark:text-neutral-300">Active Session</span>
             <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
-              {localStorage.getItem('token') ? 'Authenticated' : 'Not authenticated'}
+              {localStorage.getItem('access_token') ? 'Authenticated' : 'Not authenticated'}
             </span>
           </div>
           <button onClick={() => { localStorage.clear(); window.location.href = '/login'; }} className="w-full rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-4 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30">
