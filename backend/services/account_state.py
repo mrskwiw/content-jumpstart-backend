@@ -18,7 +18,6 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from backend.models import User
 from backend.services.settings_service import get_instance_config
 
 logger = logging.getLogger(__name__)
@@ -151,9 +150,9 @@ def account_credits(db: Session) -> int:
     Instance-wide rather than per-user: the *account* is what holds entitlement, so
     one teammate's empty balance must not lock out an account that still has credit.
     """
-    from backend.services.credit_service import live_balance
+    from backend.services.credit_service import pool_balance
 
-    return sum(live_balance(db, user_id) for (user_id,) in db.query(User.id).all())
+    return pool_balance(db)
 
 
 def is_gated(db: Session) -> bool:

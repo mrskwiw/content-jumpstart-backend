@@ -125,6 +125,77 @@ def consume_fefo(db: Session, user_id: str, amount: int, now: datetime | None = 
     db.flush()  # surface within the caller's transaction; caller commits
 
 
+def pool_available(db: Session, now: datetime | None = None) -> int:
+    """Sum of ``remaining`` across every user's live lots (the instance pool)."""
+    at = _now(now)
+    lots = db.query(CreditLot).filter(CreditLot.remaining > 0).all()
+    return sum(lot.remaining for lot in lots if _is_live(lot, at))
+
+
+def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
+    """Draw ``amount`` credits from the instance-wide pool, FEFO across ALL users.
+
+    Credits are one shared pool per instance (Bug #316), so whose lot is drawn
+    down is an accounting detail. Each lot is debited with a guarded atomic
+    ``UPDATE ... SET remaining = remaining - :take WHERE remaining >= :take`` so
+    the pool can never go negative even when two spends race outside any common
+    row lock (the lot rows are also read ``FOR UPDATE`` on Postgres). If a guard
+    loses a race, the debits already applied by this call are put back and the
+    spend is retried against fresh state. Raises :class:`InsufficientCreditsError`
+    without leaving any partial debit behind.
+    """
+    if amount <= 0:
+        raise ValueError("consume amount must be positive")
+    at = _now(now)
+    null_last = case((CreditLot.expires_at.is_(None), 1), else_=0)
+    for _attempt in range(5):
+        lots = [
+            lot
+            for lot in db.query(CreditLot)
+            .filter(CreditLot.remaining > 0)
+            .order_by(null_last, CreditLot.expires_at, CreditLot.created_at, CreditLot.id)
+            .with_for_update()
+            .all()
+            if _is_live(lot, at)
+        ]
+        available = sum(lot.remaining for lot in lots)
+        if available < amount:
+            raise InsufficientCreditsError(f"insufficient credits: need {amount}, have {available}")
+        applied: list[tuple[str, int]] = []
+        outstanding = amount
+        lost_race = False
+        for lot in lots:
+            if outstanding <= 0:
+                break
+            take = min(lot.remaining, outstanding)
+            res = db.execute(
+                update(CreditLot)
+                .where(CreditLot.id == lot.id, CreditLot.remaining >= take)
+                .values(remaining=CreditLot.remaining - take)
+                .execution_options(synchronize_session=False)
+            )
+            if res.rowcount != 1:
+                lost_race = True
+                break
+            applied.append((lot.id, take))
+            outstanding -= take
+        if not lost_race:
+            db.flush()
+            for lot in lots:  # Core UPDATEs bypassed the identity map
+                db.expire(lot)
+            return
+        for lot_id, take in applied:  # undo this attempt's partial debits
+            db.execute(
+                update(CreditLot)
+                .where(CreditLot.id == lot_id)
+                .values(remaining=CreditLot.remaining + take)
+                .execution_options(synchronize_session=False)
+            )
+        for lot in lots:
+            db.expire(lot)
+    raise InsufficientCreditsError("credit pool is busy; retry")
+
+
 def expire_lots(db: Session, now: datetime | None = None) -> int:
     """Zero out ``remaining`` on lapsed lots so cached balances stay honest.
 

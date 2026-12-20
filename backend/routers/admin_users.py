@@ -762,7 +762,7 @@ async def grant_credits(
 
     # Grant via the lot-aware service (a direct `credit_balance +=` would create
     # no lot and be silently overwritten by the next _sync — S-01.4b-ii review).
-    old_balance = credit_service.live_balance(db, user.id)
+    old_balance = credit_service.pool_balance(db)
     credit_service.admin_adjust_credits(
         db,
         user.id,
@@ -771,7 +771,7 @@ async def grant_credits(
         admin_user_id=super_admin.id,
     )
     db.refresh(user)
-    new_balance = credit_service.live_balance(db, user.id)
+    new_balance = credit_service.pool_balance(db)
 
     logger.info(
         f"Granted {request.credits} credits to {user.email} "

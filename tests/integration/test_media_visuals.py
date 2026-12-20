@@ -719,7 +719,10 @@ def test_same_key_from_another_user_is_independent(client, db_session, dry):
     )
     assert ra.status_code == 200 and rb.status_code == 200
     assert set(ra.json()["job_ids"]).isdisjoint(rb.json()["job_ids"])
-    assert _balance(db_session, b_user.id) == 90
+    # Credits are one shared pool (Bug #316): each charge was 10, drawn from the pool.
+    from backend.services import credit_service
+
+    assert credit_service.pool_balance(db_session) == 180
 
 
 # ── Codex review of 6862f89 ───────────────────────────────────────────────────

@@ -13,7 +13,7 @@ Handles:
 import uuid
 from typing import Dict, List, Optional
 
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from backend.models import CreditLot, CreditPackage, CreditTransaction, User
@@ -69,6 +69,55 @@ def live_balance(db: Session, user_id: str) -> int:
         user = db.query(User).filter(User.id == user_id).first()
         return user.credit_balance if user else 0
     return credit_lots.available_balance(db, user_id)
+
+
+def pool_balance(db: Session) -> int:
+    """Spendable credits for the WHOLE instance (Bug #316: one shared pool).
+
+    Live lot sum across every user, plus the flat ``credit_balance`` of users that
+    have not been migrated to lots yet. This is the figure the header, Settings →
+    Credits and /subscribe all show, and the one every spend is checked against.
+    """
+    total = credit_lots.pool_available(db)
+    legacy = (
+        db.query(User.id, User.credit_balance)
+        .filter(User.credit_balance > 0)
+        .filter(~db.query(CreditLot.id).filter(CreditLot.user_id == User.id).exists())
+        .all()
+    )
+    return total + sum(int(balance or 0) for _uid, balance in legacy)
+
+
+def pool_totals(db: Session) -> Dict[str, int]:
+    """Instance-wide lifetime ``purchased`` and ``used`` credit totals (Bug #316)."""
+    purchased, used = db.query(
+        func.coalesce(func.sum(User.total_credits_purchased), 0),
+        func.coalesce(func.sum(User.total_credits_used), 0),
+    ).one()
+    return {"purchased": int(purchased or 0), "used": int(used or 0)}
+
+
+def _backfill_legacy_lots(db: Session, acting_user_id: str) -> None:
+    """Give every un-migrated user (flat balance, no lots) a lot, so the pool is lots only.
+
+    Candidates are locked ``FOR UPDATE`` together with the acting user in one
+    ordered query (consistent lock order across concurrent spends) and re-checked
+    under the lock so two spenders cannot both backfill the same user.
+    """
+    candidates = [
+        uid
+        for (uid,) in db.query(User.id)
+        .filter(User.credit_balance > 0)
+        .filter(~db.query(CreditLot.id).filter(CreditLot.user_id == User.id).exists())
+        .all()
+        if uid != acting_user_id
+    ]
+    if not candidates:
+        return
+    for other in (
+        db.query(User).filter(User.id.in_(candidates)).order_by(User.id).with_for_update().all()
+    ):
+        _ensure_lots_backfilled(db, other)
 
 
 def get_balance(db: Session, user_id: str) -> int:
@@ -141,15 +190,17 @@ def deduct_credits(
     require_spendable(db)
 
     _ensure_lots_backfilled(db, user)
+    _backfill_legacy_lots(db, user_id)
 
-    # Spend from lots, FEFO. consume_fefo raises before mutating on insufficient,
-    # so no partial spend; translate to this module's error for caller contract.
+    # Bug #316: credits are ONE shared pool per instance. Spend FEFO across every
+    # user's lots (guarded atomic UPDATEs, never negative); the transaction below
+    # is still attributed to the acting user. consume_pool leaves no partial
+    # debit on failure; translate to this module's error for the caller contract.
     try:
-        credit_lots.consume_fefo(db, user_id, amount)
+        credit_lots.consume_pool(db, amount)
     except credit_lots.InsufficientCreditsError:
         raise InsufficientCreditsError(
-            f"Insufficient credits. Required: {amount}, "
-            f"Available: {credit_lots.available_balance(db, user_id)}"
+            f"Insufficient credits. Required: {amount}, Available: {pool_balance(db)}"
         )
 
     _sync_cached_balance(db, user)
@@ -456,9 +507,9 @@ def get_credit_summary(db: Session, user_id: str) -> Dict:
     additional_packages = get_package_pricing(db, package_type="additional")
 
     summary = {
-        "balance": live_balance(db, user_id),
-        "total_purchased": user.total_credits_purchased,
-        "total_used": user.total_credits_used,
+        "balance": pool_balance(db),  # shared instance pool (Bug #316)
+        "total_purchased": pool_totals(db)["purchased"],
+        "total_used": pool_totals(db)["used"],
         "is_enterprise": user.is_enterprise,
         "custom_credit_rate": user.custom_credit_rate,
         "enterprise_notes": user.enterprise_notes,

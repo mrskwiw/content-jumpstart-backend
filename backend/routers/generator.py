@@ -2017,7 +2017,7 @@ async def generate_all(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
                 detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts} "
                 f"posts. Your balance: "
-                f"{credit_service.live_balance(db, cast(str, current_user.id))} credits. "
+                f"{credit_service.pool_balance(db)} credits. "
                 "Please purchase more credits.",
             )
 
@@ -2239,7 +2239,7 @@ async def regenerate(
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts_to_regenerate} posts. "
-            f"Your balance: {credit_service.live_balance(db, user_id)} credits. "
+            f"Your balance: {credit_service.pool_balance(db)} credits. "
             "Please purchase more credits.",
         )
 

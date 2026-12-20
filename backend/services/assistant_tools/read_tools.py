@@ -293,7 +293,7 @@ def _get_credits(db: Session, user: User, inp: Dict[str, Any]) -> ToolResult:
     # Live lot sum, not the cached column — excludes expired credits (S-01.4b-ii review).
     from backend.services import credit_service
 
-    balance = credit_service.live_balance(db, user.id)
+    balance = credit_service.pool_balance(db)
     data = {
         "credit_balance": balance,
         "total_credits_purchased": user.total_credits_purchased,

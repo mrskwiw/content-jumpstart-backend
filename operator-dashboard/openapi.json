@@ -9910,7 +9910,7 @@
           "credits"
         ],
         "summary": "Get Credit Balance",
-        "description": "Get current user's credit balance.",
+        "description": "Get the instance credit pool (shared by every user) and lifetime totals.",
         "operationId": "get_credit_balance_api_credits_balance_get",
         "responses": {
           "200": {

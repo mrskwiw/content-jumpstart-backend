@@ -891,7 +891,7 @@ async def run_research(
                 raise HTTPException(
                     status_code=status.HTTP_402_PAYMENT_REQUIRED,
                     detail=f"Insufficient credits. Required: {credit_cost} credits for {tool.label}. "
-                    f"Your balance: {credit_service.live_balance(db, current_user.id)} credits. "
+                    f"Your balance: {credit_service.pool_balance(db)} credits. "
                     "Please purchase more credits.",
                 )
 

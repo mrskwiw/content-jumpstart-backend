@@ -4565,7 +4565,7 @@ export interface paths {
         };
         /**
          * Get Credit Balance
-         * @description Get current user's credit balance.
+         * @description Get the instance credit pool (shared by every user) and lifetime totals.
          */
         get: operations["get_credit_balance_api_credits_balance_get"];
         put?: never;
