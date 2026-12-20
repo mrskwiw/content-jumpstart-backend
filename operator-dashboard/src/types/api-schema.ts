@@ -83,7 +83,8 @@ export interface paths {
          * @description Login with email and password.
          *     Returns access and refresh tokens.
          *
-         *     Rate limit: 10/hour per IP (prevents brute force password attacks)
+         *     Rate limits: 10/hour per target account (unknown emails: per IP), and 30/hour per
+         *     client IP across all accounts.
          */
         post: operations["login_api_auth_login_post"];
         delete?: never;

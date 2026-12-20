@@ -2,7 +2,7 @@
  * Tests for Clients page component
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
 import Clients from '../Clients';
 import * as clientsApi from '@/api/clients';
@@ -109,5 +109,46 @@ describe('Clients Page', () => {
     // Header renders immediately (page shell is not gated on the query).
     // Use an exact match to avoid colliding with "Total Clients"/"Active Clients".
     expect(screen.getByText('Clients')).toBeInTheDocument();
+  });
+
+  it('Bug #301: a failed clients query shows an error + Retry, not the "No clients found" empty state', async () => {
+    const rateLimited = Object.assign(new Error('Request failed with status code 429'), {
+      response: { status: 429, headers: {}, data: { error: { retry_after: 45 } } },
+    });
+    jest
+      .mocked(clientsApi.clientsApi.list)
+      .mockRejectedValueOnce(rateLimited)
+      .mockResolvedValue([
+        { id: 'client-1', name: 'Acme Corp', email: 'contact@acme.com', createdAt: new Date().toISOString() },
+      ]);
+
+    renderWithProviders(<Clients />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Too many requests. Please try again in 45 seconds.');
+    expect(screen.queryByText('No clients found')).not.toBeInTheDocument();
+    expect(screen.queryByText('Total Clients')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(await screen.findByText('Acme Corp')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('Bug #301: a failed projects query keeps the client list but shows metrics as unavailable, not 0', async () => {
+    const rateLimited = Object.assign(new Error('Request failed with status code 429'), {
+      response: { status: 429, headers: {}, data: { error: { retry_after: 600 } } },
+    });
+    jest.mocked(projectsApi.projectsApi.list).mockRejectedValue(rateLimited);
+
+    renderWithProviders(<Clients />);
+
+    expect(await screen.findByText('Acme Corp')).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("Couldn't load project metrics");
+    expect(alert).toHaveTextContent('Too many requests. Please try again in 10 minutes.');
+    const activeClients = screen.getByText('Active Clients').parentElement as HTMLElement;
+    expect(activeClients).toHaveTextContent('—');
+    expect(activeClients).not.toHaveTextContent(/\b0\b/);
+    expect(screen.queryByText('No activity')).not.toBeInTheDocument();
   });
 });

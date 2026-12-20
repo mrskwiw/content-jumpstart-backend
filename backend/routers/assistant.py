@@ -15,7 +15,7 @@ from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.utils.logger import logger
-from backend.utils.http_rate_limiter import standard_limiter, lenient_limiter
+from backend.utils.http_rate_limiter import standard_limiter, lenient_limiter, READ_LIMIT
 from backend.schemas.assistant_schemas import (
     ChatStreamRequest,
     ConversationDetail,
@@ -431,7 +431,7 @@ async def chat_stream(
 
 
 @router.get("/conversations", response_model=ConversationListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_conversations(
     request: Request,
     skip: int = Query(0, ge=0),
@@ -447,7 +447,7 @@ async def list_conversations(
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_conversation(
     request: Request,
     conversation_id: str,

@@ -2,7 +2,7 @@
  * Comprehensive tests for ClientProfilePanel
  */
 import { describe, it, expect, jest } from '@jest/globals';
-import { screen } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import { ClientProfilePanel } from '../ClientProfilePanel';
 
@@ -102,5 +102,48 @@ describe('ClientProfilePanel', () => {
                      container.querySelector('[type="file"]');
 
     expect(hasImport || container.querySelectorAll('button').length > 0).toBeTruthy();
+  });
+
+  it('Bug #301: a failed save shows the API reason (429 wait), not a console-only error', async () => {
+    const rateLimited = Object.assign(new Error('Request failed with status code 429'), {
+      response: { status: 429, headers: {}, data: { error: { retry_after: 30 } } },
+    });
+    const onSave = jest.fn<() => Promise<void>>().mockRejectedValue(rateLimited);
+    const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    render(
+      <ClientProfilePanel
+        onSave={onSave}
+        initialData={{
+          companyName: 'Acme',
+          businessDescription:
+            'We sell workflow software that helps small agencies plan, approve and publish client content.',
+          idealCustomer: 'B2B SaaS marketing teams of 5-50 people',
+        }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Failed to save profile: Too many requests. Please try again in 30 seconds.'
+      )
+    );
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    alertSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('Bug #301: a validation failure shows field errors, not the API-error alert', async () => {
+    const onSave = jest.fn<() => Promise<void>>();
+    const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined);
+    render(<ClientProfilePanel onSave={onSave} initialData={{ companyName: 'Acme' }} />);
+    fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
+
+    expect(await screen.findByText('Business description is required')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
   });
 });

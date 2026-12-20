@@ -45,6 +45,7 @@ from backend.utils.http_rate_limiter import (
     strict_limiter,
     standard_limiter,
     lenient_limiter,
+    READ_LIMIT,
 )
 from backend.middleware.authorization import _check_ownership  # TR-021: IDOR prevention
 from src.utils.response_cache import ResponseCache
@@ -487,7 +488,7 @@ def sanitize_research_params(params: Dict[str, Any], strict: bool = False) -> Di
 
 
 @router.get("/tools", response_model=List[ResearchTool])
-@lenient_limiter.limit("1000/hour")  # TR-004: Cheap read operation
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_research_tools(
     request: Request,
     current_user: User = Depends(get_current_user),
@@ -505,7 +506,7 @@ async def list_research_tools(
 
 
 @router.get("/project/{client_id}")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_research_project(
     request: Request,
     client_id: str,
@@ -1072,7 +1073,7 @@ async def run_research(
 
 
 @router.get("/results/", response_model=ResearchResultListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_all_research_results(
     request: Request,
     tool_name: Optional[str] = None,
@@ -1117,7 +1118,7 @@ async def get_all_research_results(
 
 
 @router.get("/results/project/{project_id}", response_model=ResearchResultListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_project_research_results(
     request: Request,
     project_id: str,
@@ -1155,7 +1156,7 @@ async def get_project_research_results(
 
 
 @router.get("/results/client/{client_id}", response_model=ResearchResultListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client_research_results(
     request: Request,
     client_id: str,
@@ -1231,7 +1232,7 @@ async def delete_research_result(
 
 
 @router.get("/results/{result_id}/output/{output_format}")
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_research_output_content(
     request: Request,
     result_id: str,
@@ -1428,7 +1429,7 @@ class ClientPrerequisiteResponse(BaseModel):
 
 
 @router.get("/prerequisites/client/{client_id}", response_model=ClientPrerequisiteResponse)
-@lenient_limiter.limit("100/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client_prerequisites(
     request: Request,
     client_id: str,
@@ -1607,7 +1608,7 @@ class PricingPreviewResponse(BaseModel):
 
 
 @router.get("/pricing-preview", response_model=PricingPreviewResponse)
-@lenient_limiter.limit("1000/hour")  # Cheap calculation endpoint
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_pricing_preview(
     request: Request,
     tool_ids: str = Query(..., description="Comma-separated tool IDs"),
@@ -1706,7 +1707,7 @@ class ResearchAnalyticsResponse(BaseModel):
 
 
 @router.get("/analytics", response_model=ResearchAnalyticsResponse)
-@lenient_limiter.limit("100/hour")  # Analytics query
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_research_analytics(
     request: Request,
     days: int = Query(90, ge=1, le=365, description="Date range in days"),

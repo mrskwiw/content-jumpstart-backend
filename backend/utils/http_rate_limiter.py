@@ -3,24 +3,21 @@ HTTP Rate Limiting (TR-004)
 
 Protects API endpoints from abuse and DoS attacks by limiting request rates.
 
-Rate Limits (from TRA report):
-- /api/research/*: 5 requests/hour per IP+user (expensive AI operations $400-600/call)
-- /api/auth/login: 10 requests/hour per IP (prevent brute force)
-- /api/auth/register: 3 requests/hour per IP (prevent spam accounts)
-- /api/assistant/*: 50 requests/hour per IP+user (Claude API chat)
-- /api/generator/*: 10 requests/hour per IP+user (expensive operations)
-- /api/projects/*: 100 requests/hour per user (standard operations)
-- /api/briefs/*: 100 requests/hour per user (standard operations)
-- /api/clients/*: 100 requests/hour per user (standard operations)
-- /api/deliverables/*: 100 requests/hour per user (standard operations)
-- /api/posts/*: 1000 requests/hour per user (cheap read operations)
-- Default: 60 requests/minute per IP
+Rate Limits (per route; authenticated routes key by user id, others by client IP):
+- Auth: login 10/hour, register 3/hour, forgot-password 5/hour (composite IP key)
+- Costed operations (AI generation, research, Stripe, file generation): strict
+  literals at each decorator (5-50/hour)
+- Cheap authenticated reads (list/detail GETs): READ_LIMIT (600/minute)
+- Cheap CRUD writes (save/archive/delete): WRITE_LIMIT (120/minute)
 
 OWASP Top 10 2021: API4:2023 - Unrestricted Resource Consumption
 """
 
+import math
 import time
 from urllib.parse import urlparse
+
+from limits import RateLimitItem
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from fastapi import Request
@@ -30,32 +27,42 @@ from backend.config import settings
 
 def get_real_ip(request: Request) -> str:
     """
-    Extract real client IP, handling proxy headers securely.
+    Extract the client IP for rate-limit keys without trusting client-forgeable values.
 
-    In production (DEBUG_MODE=False): checks X-Forwarded-For and X-Real-IP headers.
-    In debug mode (DEBUG_MODE=True): ignores proxy headers to prevent IP spoofing during dev.
+    In debug mode (DEBUG_MODE=True) proxy headers are ignored entirely and the socket
+    peer address is used. In production the order is (Bug #301):
 
-    Security: Always take the FIRST IP in X-Forwarded-For chain (client IP, not proxy IP).
+    1. ``CF-Connecting-IP`` - Render fronts every service with Cloudflare, which
+       OVERWRITES this header with the address it accepted the TCP connection from,
+       so a client cannot choose its value.
+    2. The RIGHT-MOST ``X-Forwarded-For`` entry - the one appended by the proxy
+       nearest to us. Render's proxy appends to (never replaces) a client-supplied
+       ``X-Forwarded-For``, so the FIRST entry is whatever the client sent; keying on
+       it let an attacker rotate it to dodge every IP-keyed limit.
+    3. The socket peer address.
+
+    ``X-Real-IP`` is no longer consulted: nothing in the Render path sets it, so its
+    value would always come from the client.
+
+    Args:
+        request: The incoming request.
 
     Returns:
-        Real client IP address as string
+        The client IP address as a string.
     """
-    # In debug mode, ignore proxy headers (security: can't trust them locally)
     if getattr(settings, "DEBUG_MODE", False):
         return get_remote_address(request)
 
-    # Check X-Forwarded-For (standard proxy header)
+    cf_ip = request.headers.get("CF-Connecting-IP")
+    if cf_ip and cf_ip.strip():
+        return cf_ip.strip()
+
     x_forwarded_for = request.headers.get("X-Forwarded-For")
     if x_forwarded_for:
-        # First IP is the client, rest are proxies - strip whitespace
-        return x_forwarded_for.split(",")[0].strip()
+        hops = [hop.strip() for hop in x_forwarded_for.split(",") if hop.strip()]
+        if hops:
+            return hops[-1]
 
-    # Check X-Real-IP (nginx proxy header)
-    x_real_ip = request.headers.get("X-Real-IP")
-    if x_real_ip:
-        return x_real_ip.strip()
-
-    # Fall back to direct connection IP
     return get_remote_address(request)
 
 
@@ -102,6 +109,8 @@ def get_user_id_or_ip(request: Request) -> str:
     and per-IP limiting for public endpoints.
     """
     # Check if user is authenticated (from auth middleware)
+    # request.state.user is set by get_current_user (auth_dependency), which FastAPI
+    # resolves before the slowapi-decorated endpoint wrapper evaluates the limit.
     if hasattr(request.state, "user") and request.state.user:
         return f"user:{request.state.user.id}"
 
@@ -127,6 +136,42 @@ def get_composite_key(request: Request) -> str:
     return f"{ip}:anonymous"
 
 
+def get_login_account_key(request: Request) -> str:
+    """
+    Key login attempts by the account being signed into, when that account exists.
+
+    ``POST /api/auth/login`` is unauthenticated, so ``request.state.user`` is never set
+    there and the composite key collapses to ``"{ip}:anonymous"`` - an attacker who
+    rotates IPs gets a fresh password-guessing budget per IP. The login route's
+    ``bind_login_subject`` dependency resolves the submitted email to a user id and
+    stores it as ``request.state.login_subject_id`` before the limit is evaluated, so
+    guesses against one account share one bucket however many IPs they come from
+    (Bug #301). Unknown emails fall back to the per-IP key.
+
+    Args:
+        request: The incoming login request.
+
+    Returns:
+        ``"account:<user id>"`` for an existing account, else ``"<ip>:anonymous"``.
+    """
+    subject = getattr(request.state, "login_subject_id", None)
+    if subject:
+        return f"account:{subject}"
+    return f"{get_real_ip(request)}:anonymous"
+
+
+# Per-route limit tiers (Bug #301). One operator's SPA session fires several list
+# GETs per page view plus refetches; 100/hour per route was exhausted in minutes.
+# Reads are cheap DB queries scoped to the caller, so they get a high per-user
+# ceiling. Auth/login and costed (AI / Stripe / file-generation) routes keep their
+# own strict literals at the decorator.
+READ_LIMIT = "600/minute"
+"""Ceiling for cheap authenticated reads (list/detail GETs), per user and route."""
+
+WRITE_LIMIT = "120/minute"
+"""Ceiling for cheap CRUD writes (save/archive/delete; no AI or third-party spend)."""
+
+
 # Create limiter instance (default for all endpoints)
 limiter = Limiter(
     key_func=get_user_id_or_ip,
@@ -150,7 +195,7 @@ strict_limiter = Limiter(
 standard_limiter = Limiter(
     key_func=get_user_id_or_ip,
     default_limits=["100/hour"],  # Standard limit for authenticated operations
-    storage_uri="memory://",
+    storage_uri=_storage_uri,
     strategy="fixed-window",
 )
 
@@ -159,33 +204,68 @@ standard_limiter = Limiter(
 lenient_limiter = Limiter(
     key_func=get_user_id_or_ip,
     default_limits=["1000/hour"],  # High limit for cheap operations
-    storage_uri="memory://",
+    storage_uri=_storage_uri,
     strategy="fixed-window",
 )
 
 
-# Custom rate limit error message
-def rate_limit_exceeded_handler(request: Request, exc):
-    """Custom handler for rate limit exceeded errors"""
-    # Parse retry_after from exc.detail (e.g. "10 per 1 hour")
-    retry_after = 3600  # default 1 hour in seconds
-    try:
-        # slowapi puts the limit string in exc.detail
-        detail = str(exc.detail) if exc.detail else ""
-        if "minute" in detail:
-            retry_after = 60
-        elif "hour" in detail:
-            retry_after = 3600
-        elif "second" in detail:
-            retry_after = 1
-    except Exception:
-        pass
+def _window_reset(request: Request, item: RateLimitItem) -> int:
+    """
+    Return the epoch second at which the tripped fixed window resets.
 
-    reset_at = int(time.time()) + retry_after
+    slowapi records the tripped limit's storage identifiers on
+    ``request.state.view_rate_limit``. The four Limiter instances each own a storage,
+    so ask each for that window and use the one that reports it exhausted. Falls back
+    to ``now + window`` when no storage knows the key (should not happen).
+
+    Args:
+        request: The request that was rejected.
+        item: The ``limits`` item that tripped.
+
+    Returns:
+        Reset time as integer epoch seconds.
+    """
+    view = getattr(getattr(request, "state", None), "view_rate_limit", None)
+    identifiers = list(view[1]) if view and len(view) > 1 else []
+    if identifiers:
+        for candidate in (limiter, strict_limiter, standard_limiter, lenient_limiter):
+            stats = candidate.limiter.get_window_stats(item, *identifiers)
+            if stats.remaining == 0:
+                return int(math.ceil(stats.reset_time))
+    return int(time.time()) + int(item.get_expiry())
+
+
+def rate_limit_exceeded_handler(request: Request, exc: Exception) -> JSONResponse:
+    """
+    Build the 429 response from the limit that ACTUALLY tripped (Bug #301).
+
+    The previous handler hard-coded ``X-RateLimit-Limit: 10`` and reported the reset
+    as ``now + 1 hour`` on every blocked request, so every 429 looked like a 10/hour
+    limit whose window slid forward on each retry. Now the limit, ``Retry-After`` and
+    reset come from the tripped fixed window itself.
+
+    Args:
+        request: The rejected request.
+        exc: slowapi's ``RateLimitExceeded`` (its ``.limit.limit`` is the limits item).
+
+    Returns:
+        A 429 JSON response with truthful ``Retry-After`` / ``X-RateLimit-*`` headers.
+    """
+    tripped = getattr(getattr(exc, "limit", None), "limit", None)
+    now = int(time.time())
+    if isinstance(tripped, RateLimitItem):
+        reset_at = max(_window_reset(request, tripped), now + 1)
+        limit_amount = str(tripped.amount)
+        limit_text = str(tripped)
+    else:  # defensive: an unexpected exception shape still yields a sane 429
+        reset_at = now + 60
+        limit_amount = "0"
+        limit_text = "unknown"
+    retry_after = reset_at - now
 
     headers = {
         "Retry-After": str(retry_after),
-        "X-RateLimit-Limit": "10",
+        "X-RateLimit-Limit": limit_amount,
         "X-RateLimit-Remaining": "0",
         "X-RateLimit-Reset": str(reset_at),
     }
@@ -198,6 +278,7 @@ def rate_limit_exceeded_handler(request: Request, exc):
                 "message": "Too many requests. Please try again later.",
                 "retry_after": retry_after,
                 "reset_at": reset_at,
+                "limit": limit_text,
             }
         },
         headers=headers,

@@ -22,6 +22,10 @@ import {
   type LucideIcon
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import { QueryErrorState } from '@/components/ui';
+
+/** Shown in place of a metric whose source query failed - never a misleading 0 (Bug #301). */
+const UNAVAILABLE = '—';
 
 function StatCard({
   title,
@@ -62,31 +66,48 @@ function StatCard({
 
 export default function Overview() {
   const navigate = useNavigate();
-  const { data: projectsResponse } = useQuery<PaginatedResponse<Project>>({
+  const projectsQuery = useQuery<PaginatedResponse<Project>>({
     // Every metric below (active, in review, tasks, activity) is derived from this
     // list, so fetch the server max (100), not the default page of 20 (Codex review
     // of a5d01d4; BUGS #267). Past 100 projects these need server-side aggregates.
     queryKey: ['projects', 'all', 100],
     queryFn: () => projectsApi.list({ page_size: 100 }),
   });
+  const projectsResponse = projectsQuery.data;
 
   // Extract projects from paginated response
   const projects = projectsResponse?.items ?? [];
 
-  const { data: deliverablesResponse } = useQuery<Deliverable[]>({
+  const deliverablesQuery = useQuery<Deliverable[]>({
     queryKey: ['deliverables'],
     queryFn: () => deliverablesApi.list({}),
   });
+  const deliverablesResponse = deliverablesQuery.data;
 
-  const { data: runsResponse } = useQuery<Run[]>({
+  const runsQuery = useQuery<Run[]>({
     queryKey: ['runs'],
     queryFn: () => runsApi.list({}),
   });
+  const runsResponse = runsQuery.data;
 
-  const { data: clients = [] } = useQuery<Client[]>({
+  const clientsQuery = useQuery<Client[]>({
     queryKey: ['clients'],
     queryFn: () => clientsApi.list(),
   });
+  const clients = clientsQuery.data ?? [];
+
+  // Bug #301: a failed (e.g. rate-limited) query must not render as zeros or "all
+  // caught up". Track failures per source so each metric can say "unavailable".
+  const projectsFailed = projectsQuery.isError;
+  const deliverablesFailed = deliverablesQuery.isError;
+  const runsFailed = runsQuery.isError;
+  const failedQueries = [projectsQuery, deliverablesQuery, runsQuery, clientsQuery].filter(q => q.isError);
+  const retryingFailed = failedQueries.some(q => q.isFetching);
+  const retryFailed = () => {
+    failedQueries.forEach(q => {
+      void q.refetch();
+    });
+  };
 
   // Helper to get client name from client ID
   const getClientName = (clientId: string): string => {
@@ -178,31 +199,40 @@ export default function Overview() {
         </p>
       </header>
 
+      {failedQueries.length > 0 && (
+        <QueryErrorState
+          title="Couldn't load some dashboard data"
+          error={failedQueries[0].error}
+          onRetry={retryFailed}
+          retrying={retryingFailed}
+        />
+      )}
+
       {/* Stats Grid - 5 metrics */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
         <StatCard
           title="Active Projects"
-          value={activeProjectsCount}
+          value={projectsFailed ? UNAVAILABLE : activeProjectsCount}
           icon={FolderKanban}
           color="primary"
-          trend={`${totalProjects} total`}
+          trend={projectsFailed ? '' : `${totalProjects} total`}
         />
         <StatCard
           title="Content in Review"
-          value={contentInReview}
+          value={projectsFailed ? UNAVAILABLE : contentInReview}
           icon={FileSearch}
           color="amber"
-          trend={oldestReviewAge ? `Oldest: ${oldestReviewAge}` : ''}
+          trend={!projectsFailed && oldestReviewAge ? `Oldest: ${oldestReviewAge}` : ''}
         />
         <StatCard
           title="Deliveries Due Today"
-          value={pendingDeliverables}
+          value={deliverablesFailed ? UNAVAILABLE : pendingDeliverables}
           icon={Clock}
           color="indigo"
         />
         <StatCard
           title="Quality Score"
-          value={avgQualityScore != null ? `${avgQualityScore}%` : 'N/A'}
+          value={runsFailed ? UNAVAILABLE : avgQualityScore != null ? `${avgQualityScore}%` : 'N/A'}
           icon={Star}
           color="purple"
           trend="Composite QA score across all runs"
@@ -235,7 +265,9 @@ export default function Overview() {
             </div>
             <div>
               <div className="font-semibold text-neutral-900 dark:text-neutral-100">View Projects</div>
-              <div className="text-xs text-neutral-600 dark:text-neutral-400">{totalProjects} total</div>
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                {projectsFailed ? UNAVAILABLE : `${totalProjects} total`}
+              </div>
             </div>
           </button>
 
@@ -248,7 +280,9 @@ export default function Overview() {
             </div>
             <div>
               <div className="font-semibold text-neutral-900 dark:text-neutral-100">Review Content</div>
-              <div className="text-xs text-neutral-600 dark:text-neutral-400">{contentInReview} pending</div>
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                {projectsFailed ? UNAVAILABLE : `${contentInReview} pending`}
+              </div>
             </div>
           </button>
 
@@ -292,7 +326,9 @@ export default function Overview() {
           </button>
         </div>
 
-        {activeProjects.length === 0 ? (
+        {projectsFailed ? (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Projects unavailable</p>
+        ) : activeProjects.length === 0 ? (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">No active projects</p>
         ) : (
           <div className="space-y-4">
@@ -387,7 +423,9 @@ export default function Overview() {
           </span>
         </div>
 
-        {pendingTasks.length === 0 ? (
+        {projectsFailed || deliverablesFailed ? (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Tasks unavailable</p>
+        ) : pendingTasks.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8">
             <CheckCircle2 className="h-12 w-12 text-emerald-500 dark:text-emerald-400 mb-2" />
             <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">All caught up!</p>
@@ -447,7 +485,9 @@ export default function Overview() {
       {/* Recent Activity - Enhanced with 10 items */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-sm">
         <h2 className="mb-4 text-lg font-semibold text-neutral-900 dark:text-neutral-100">Recent Activity</h2>
-        {recentActivity.length === 0 ? (
+        {projectsFailed || deliverablesFailed || runsFailed ? (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Activity unavailable</p>
+        ) : recentActivity.length === 0 ? (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">No recent activity</p>
         ) : (
           <div className="space-y-3">

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import Wizard from '@/pages/Wizard';
 import { renderWithProviders } from '@/test-utils';
 import { clientsApi } from '@/api/clients';
@@ -203,5 +203,27 @@ describe('Wizard page', () => {
     expect(await screen.findByText('Visuals step')).toBeInTheDocument();
     screen.getByRole('button', { name: /skip visuals/i }).click();
     await waitFor(() => expect(screen.queryByText('Visuals step')).not.toBeInTheDocument());
+  });
+
+  it('Bug #301: "Use Existing Client" shows an error + Retry when the clients list fails, not an empty dropdown', async () => {
+    const rateLimited = Object.assign(new Error('Request failed with status code 429'), {
+      response: { status: 429, headers: {}, data: { error: { retry_after: 60 } } },
+    });
+    jest
+      .mocked(clientsApi.list)
+      .mockRejectedValueOnce(rateLimited)
+      .mockResolvedValue([]);
+    const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+    render(<Wizard />, { wrapper });
+    fireEvent.click(screen.getByRole('button', { name: 'Use Existing Client' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/couldn't load your clients/i);
+    expect(alert).toHaveTextContent('Too many requests. Please try again in 1 minute.');
+
+    const callsBeforeRetry = jest.mocked(clientsApi.list).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(jest.mocked(clientsApi.list).mock.calls.length).toBe(callsBeforeRetry + 1);
   });
 });

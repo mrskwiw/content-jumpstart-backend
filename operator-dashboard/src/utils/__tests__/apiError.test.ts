@@ -2,7 +2,7 @@
  * Tests for API error message extraction
  */
 import { describe, it, expect } from '@jest/globals';
-import { getApiErrorMessage } from '../apiError';
+import { getApiErrorMessage, getRetryAfterSeconds, isRateLimitError } from '../apiError';
 
 describe('getApiErrorMessage', () => {
   it('should return fallback for null or undefined', () => {
@@ -152,5 +152,62 @@ describe('getApiErrorMessage', () => {
       },
     };
     expect(getApiErrorMessage(error)).toBe('An unexpected error occurred.');
+  });
+});
+
+describe('Bug #301: 429 handling', () => {
+  const rateLimited = (retryAfter: number | undefined, header?: string) => ({
+    response: {
+      status: 429,
+      headers: header ? { 'retry-after': header } : {},
+      data: {
+        error: {
+          code: 'RATE_LIMIT_EXCEEDED',
+          message: 'Too many requests. Please try again later.',
+          ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}),
+        },
+      },
+    },
+  });
+
+  it('reads retry_after from the backend body first', () => {
+    expect(getRetryAfterSeconds(rateLimited(125, '9'))).toBe(125);
+  });
+
+  it('falls back to the Retry-After header', () => {
+    expect(getRetryAfterSeconds(rateLimited(undefined, '42'))).toBe(42);
+  });
+
+  it('returns null when neither is present or the error is not a 429', () => {
+    expect(getRetryAfterSeconds(rateLimited(undefined))).toBeNull();
+    expect(getRetryAfterSeconds({ response: { status: 500, data: {} } })).toBeNull();
+    expect(getRetryAfterSeconds(null)).toBeNull();
+  });
+
+  it('identifies rate-limit errors', () => {
+    expect(isRateLimitError(rateLimited(10))).toBe(true);
+    expect(isRateLimitError({ response: { status: 500 } })).toBe(false);
+    expect(isRateLimitError('nope')).toBe(false);
+  });
+
+  it('tells the user when to retry, in seconds or rounded-up minutes', () => {
+    expect(getApiErrorMessage(rateLimited(30))).toBe(
+      'Too many requests. Please try again in 30 seconds.'
+    );
+    expect(getApiErrorMessage(rateLimited(1))).toBe(
+      'Too many requests. Please try again in 1 second.'
+    );
+    expect(getApiErrorMessage(rateLimited(125))).toBe(
+      'Too many requests. Please try again in 3 minutes.'
+    );
+    expect(getApiErrorMessage(rateLimited(60))).toBe(
+      'Too many requests. Please try again in 1 minute.'
+    );
+  });
+
+  it('keeps the generic 429 message when no retry time is known', () => {
+    expect(getApiErrorMessage(rateLimited(undefined))).toBe(
+      'Too many requests. Please wait a moment before trying again.'
+    );
   });
 });

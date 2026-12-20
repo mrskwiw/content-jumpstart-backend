@@ -19,14 +19,14 @@ from backend.utils.pagination import paginate_hybrid, get_pagination_params
 
 from backend.database import get_db
 from backend.models import Client, Project, User
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
 from backend.services.audit_service import get_client_ip, log_action
 
 router = APIRouter()
 
 
 @router.get("/")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_projects(
     request: Request,
     page: Optional[int] = Query(
@@ -135,7 +135,7 @@ async def list_projects(
 
 
 @router.post("/", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def create_project(
     request: Request,
     project: ProjectCreate,
@@ -187,7 +187,7 @@ async def create_project(
 
 
 @router.get("/{project_id}")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_project(
     project_id: str,
     request: Request,
@@ -208,7 +208,7 @@ async def get_project(
 
 @router.put("/{project_id}", response_model=ProjectResponse)
 @router.patch("/{project_id}", response_model=ProjectResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def update_project(
     request: Request,
     project_id: str,
@@ -252,7 +252,7 @@ async def update_project(
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def delete_project(
     request: Request,
     project_id: str,

@@ -15,7 +15,7 @@ from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.models.audit_log import AuditLog
 from backend.schemas.audit import AuditLogResponse
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT
 
 router = APIRouter()
 
@@ -63,7 +63,7 @@ def _build_query(
 
 
 @router.get("/stats")
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_audit_stats(
     request: Request,
     db: Session = Depends(get_db),
@@ -211,7 +211,7 @@ async def export_audit_json(
 
 
 @router.get("/")
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_audit_logs(
     request: Request,
     skip: int = Query(0, ge=0),

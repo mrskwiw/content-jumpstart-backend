@@ -5,6 +5,7 @@ Authentication router - login, refresh token, user creation.
 import os
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from pydantic import ValidationError
 from backend.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -43,7 +44,11 @@ from backend.utils.auth import (
     verify_password,
     verify_token_type,
 )
-from backend.utils.http_rate_limiter import strict_limiter, standard_limiter
+from backend.utils.http_rate_limiter import (
+    get_login_account_key,
+    strict_limiter,
+    standard_limiter,
+)
 from backend.config import settings
 from backend.utils.logger import logger
 
@@ -97,14 +102,55 @@ def _verification_link(user_id: str) -> str:
     return f"{base}/verify-email?token={token}"
 
 
+async def bind_login_subject(request: Request, db: Session = Depends(get_db)) -> None:
+    """
+    Resolve the login email to a user id for the per-account login limit (Bug #301).
+
+    Runs as a dependency, i.e. after FastAPI has read and validated the body and before
+    the slowapi wrapper evaluates the limit, so ``get_login_account_key`` can key the
+    attempt by ``request.state.login_subject_id``. Uses the same lookup as ``login``.
+    Leaves the state unset for an unknown email (the key falls back to the client IP).
+
+    Args:
+        request: The login request; its JSON body is already cached by Starlette.
+        db: Database session (shared with the endpoint for this request).
+    """
+    try:
+        payload = await request.json()
+    except ValueError:
+        # Not JSON (e.g. a non-JSON content type): FastAPI rejects the body with a 422
+        # on its own; the attempt is still counted, on the per-IP key.
+        return
+    try:
+        login_data = LoginRequest.model_validate(payload)
+    except ValidationError:
+        # Invalid body: FastAPI answers 422 for it; no account lookup for a request the
+        # endpoint will never run. The attempt is still counted, on the per-IP key.
+        return
+    user = crud.get_user_by_email(db, login_data.email)
+    if user:
+        request.state.login_subject_id = user.id
+
+
 @router.post("/login", response_model=TokenResponse)
-@strict_limiter.limit("10/hour")  # TR-004: Prevent brute force attacks
-async def login(request: Request, login_data: LoginRequest, db: Session = Depends(get_db)):
+# TR-004 / Bug #301: password guessing is capped per target ACCOUNT (any number of IPs
+# share it), and per client IP as a spray guard across many accounts. Same Limiter
+# instance on purpose: slowapi only evaluates the outermost wrapper, which checks every
+# limit registered for this route.
+@strict_limiter.limit("10/hour", key_func=get_login_account_key)
+@strict_limiter.limit("30/hour")
+async def login(
+    request: Request,
+    login_data: LoginRequest,
+    db: Session = Depends(get_db),
+    _subject: None = Depends(bind_login_subject),
+):
     """
     Login with email and password.
     Returns access and refresh tokens.
 
-    Rate limit: 10/hour per IP (prevents brute force password attacks)
+    Rate limits: 10/hour per target account (unknown emails: per IP), and 30/hour per
+    client IP across all accounts.
     """
     # Get user by email
     user = crud.get_user_by_email(db, login_data.email)

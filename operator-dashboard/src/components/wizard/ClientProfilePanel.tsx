@@ -1,4 +1,5 @@
 import { useState, useEffect, memo } from 'react';
+import { ZodError } from 'zod';
 import { ClientBriefSchema, type ClientBrief } from '@/types/domain';
 import { User, Building2, Target, Lightbulb, MessageSquare, Save, MapPin } from 'lucide-react';
 import { BriefImportSection, type ParsedBriefResponse } from './BriefImportSection';
@@ -6,6 +7,7 @@ import { ImportPreviewModal } from '../ui/ImportPreviewModal';
 import { ClientResearchSection } from './ClientResearchSection';
 import { useQuery } from '@tanstack/react-query';
 import { creditsApi } from '@/api/credits';
+import { getApiErrorMessage } from '@/utils/apiError';
 
 interface Props {
   projectId?: string;
@@ -320,10 +322,17 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
     } catch (error: unknown) {
       setIsSubmitting(false);
 
-      // Handle validation errors (Zod errors have .errors array)
-      if (error && typeof error === 'object' && 'errors' in error && Array.isArray(error.errors)) {
+      // Handle validation errors. Zod 4 reports them on `.issues` (it has no `.errors`,
+      // so before Bug #301 a validation failure fell through to the API-error alert).
+      const issues: unknown[] | null =
+        error instanceof ZodError
+          ? error.issues
+          : error && typeof error === 'object' && 'errors' in error && Array.isArray(error.errors)
+            ? error.errors
+            : null;
+      if (issues) {
         const fieldErrors: Record<string, string> = {};
-        error.errors.forEach((err: unknown) => {
+        issues.forEach((err: unknown) => {
           if (err && typeof err === 'object' && 'path' in err && Array.isArray(err.path) && 'message' in err) {
             const field = String(err.path[0]);
             const message = typeof err.message === 'string' ? err.message : 'Invalid value';
@@ -333,8 +342,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
         setErrors(fieldErrors);
       } else {
         // Handle other errors (e.g., API errors)
+        // Say why (FastAPI detail, or "try again in N minutes" on a 429 - Bug #301).
         console.error('Error saving profile:', error);
-        alert('Failed to save profile. Please try again.');
+        alert(`Failed to save profile: ${getApiErrorMessage(error, 'Please try again.')}`);
       }
     }
   };

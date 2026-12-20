@@ -31,7 +31,7 @@ from backend.services import crud
 from backend.services.generator_service import _regeneration_platform, generator_service
 from backend.utils.logger import logger
 from backend.utils.query_cache import invalidate_related_caches
-from backend.utils.http_rate_limiter import strict_limiter, standard_limiter
+from backend.utils.http_rate_limiter import strict_limiter, standard_limiter, READ_LIMIT
 from src.validators.prompt_injection_defense import sanitize_prompt_input
 from src.utils.template_parser import template_parser
 from backend.services import credit_service
@@ -1484,7 +1484,7 @@ async def run_generation_background(
 
 
 @router.get("/template-dependencies/{template_number}")
-@standard_limiter.limit("100/minute")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_template_dependencies(
     request: Request,
     template_number: int,

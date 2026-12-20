@@ -66,7 +66,7 @@
           "Authentication"
         ],
         "summary": "Login",
-        "description": "Login with email and password.\nReturns access and refresh tokens.\n\nRate limit: 10/hour per IP (prevents brute force password attacks)",
+        "description": "Login with email and password.\nReturns access and refresh tokens.\n\nRate limits: 10/hour per target account (unknown emails: per IP), and 30/hour per\nclient IP across all accounts.",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {

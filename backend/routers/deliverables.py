@@ -23,13 +23,13 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Deliverable, User
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
 
 router = APIRouter()
 
 
 @router.get("/", response_model=List[DeliverableResponse])
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_deliverables(
     request: Request,
     skip: int = Query(0, ge=0),
@@ -70,7 +70,7 @@ async def list_deliverables(
 
 
 @router.get("/{deliverable_id}", response_model=DeliverableResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_deliverable(
     request: Request,
     deliverable_id: str,
@@ -89,7 +89,7 @@ async def get_deliverable(
 
 
 @router.patch("/{deliverable_id}/mark-delivered", response_model=DeliverableResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def mark_delivered(
     request: Request,
     deliverable_id: str,
@@ -260,7 +260,7 @@ async def download_deliverable(
 
 
 @router.get("/{deliverable_id}/details", response_model=DeliverableDetailResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_deliverable_details_endpoint(
     request: Request,
     deliverable_id: str,

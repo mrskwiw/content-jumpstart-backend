@@ -5,9 +5,7 @@ Tests X-Forwarded-For and X-Real-IP handling, spoofing prevention,
 and production vs development mode behavior.
 """
 
-import pytest
 from unittest.mock import patch
-from fastapi.testclient import TestClient
 
 
 class TestProxyHeadersSecurity:
@@ -44,21 +42,24 @@ class TestProxyHeadersSecurity:
             ip = get_real_ip(request)
             assert ip == "127.0.0.1"  # Uses direct IP, not header
 
-    def test_x_real_ip_fallback(self, client):
-        """Test X-Real-IP header fallback when X-Forwarded-For not present"""
+    def test_x_real_ip_not_trusted(self, client):
+        """Bug #301: X-Real-IP is client-controlled on Render and is ignored"""
         from backend.utils.http_rate_limiter import get_real_ip
         from fastapi import Request
         from unittest.mock import Mock
 
-        with patch("backend.config.settings.DEBUG_MODE", False):
+        with (
+            patch("backend.config.settings.DEBUG_MODE", False),
+            patch("backend.utils.http_rate_limiter.get_remote_address", return_value="127.0.0.1"),
+        ):
             request = Mock(spec=Request)
             request.headers = {"X-Real-IP": "198.51.100.75"}
 
             ip = get_real_ip(request)
-            assert ip == "198.51.100.75"
+            assert ip == "127.0.0.1"
 
-    def test_proxy_chain_extracts_first_ip(self, client):
-        """Test that first IP in X-Forwarded-For chain is used (client IP)"""
+    def test_proxy_chain_extracts_right_most_ip(self, client):
+        """Bug #301: the right-most X-Forwarded-For hop is used (first is forgeable)"""
         from backend.utils.http_rate_limiter import get_real_ip
         from fastapi import Request
         from unittest.mock import Mock
@@ -69,7 +70,7 @@ class TestProxyHeadersSecurity:
             request.headers = {"X-Forwarded-For": "198.51.100.50, 203.0.113.1, 203.0.113.2"}
 
             ip = get_real_ip(request)
-            assert ip == "198.51.100.50"  # First IP = client
+            assert ip == "203.0.113.2"  # appended by the proxy nearest us
 
 
 class TestHeaderSpoofingPrevention:

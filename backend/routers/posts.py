@@ -27,7 +27,7 @@ from backend.utils.pagination import paginate_hybrid, get_pagination_params
 
 from backend.database import get_db
 from backend.models import Post, Project, User
-from backend.utils.http_rate_limiter import lenient_limiter
+from backend.utils.http_rate_limiter import lenient_limiter, READ_LIMIT
 
 router = APIRouter()
 
@@ -54,7 +54,7 @@ async def atomize_content(
 
 
 @router.get("/")
-@lenient_limiter.limit("1000/hour")  # TR-004: Cheap read operation
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_posts(
     request: Request,
     page: Optional[int] = Query(
@@ -229,7 +229,7 @@ async def list_posts(
 
 
 @router.get("/{post_id}")
-@lenient_limiter.limit("1000/hour")  # TR-004: Cheap read operation
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_post(
     post_id: str,
     request: Request,

@@ -17,7 +17,7 @@ from backend.models import User
 from backend.services.mfa_service import mfa_service
 from backend.utils.auth import verify_password
 from backend.utils.logger import logger
-from backend.utils.http_rate_limiter import standard_limiter, strict_limiter
+from backend.utils.http_rate_limiter import standard_limiter, strict_limiter, READ_LIMIT
 
 router = APIRouter()
 
@@ -221,7 +221,7 @@ async def regenerate_backup_codes(
 
 
 @router.get("/status", response_model=MFAStatusResponse)
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_mfa_status(
     request: Request,
     current_user: User = Depends(get_current_user),

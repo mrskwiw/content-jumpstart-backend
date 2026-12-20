@@ -18,7 +18,8 @@ import { clientsApi, type CreateClientInput, type UpdateClientInput } from '@/ap
 import type { ClientBrief, PostDraft, Platform, Run } from '@/types/domain';
 import type { CreateProjectInput } from '@/api/projects';
 import type { PaginatedResponse } from '@/types/pagination';
-import { Button, Card, CardContent, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui';
+import { Button, Card, CardContent, QueryErrorState, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui';
+import { getApiErrorMessage } from '@/utils/apiError';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SUBSCRIPTION_CREDIT_RATE_USD } from '@/config/pricing';
 
@@ -158,10 +159,11 @@ export default function Wizard() {
 
 
   // Query to list existing clients
-  const { data: existingClients } = useQuery({
+  const existingClientsQuery = useQuery({
     queryKey: ['clients'],
     queryFn: () => clientsApi.list(),
   });
+  const existingClients = existingClientsQuery.data;
 
   // Query to fetch selected client's data
   const { data: selectedClient } = useQuery({
@@ -394,13 +396,8 @@ export default function Wizard() {
           finalClientId = client.id;
         } catch (error: unknown) {
           console.error('❌ Client creation failed:', error);
-          const errorMsg =
-            (error && typeof error === 'object' && 'response' in error &&
-             error.response && typeof error.response === 'object' &&
-             'data' in error.response && error.response.data &&
-             typeof error.response.data === 'object' && 'detail' in error.response.data)
-              ? String(error.response.data.detail)
-              : (error instanceof Error ? error.message : 'Unknown error');
+          // getApiErrorMessage reads FastAPI `detail` and, for a 429, says when to retry (Bug #301).
+          const errorMsg = getApiErrorMessage(error, 'Unknown error');
           alert(`Failed to create client: ${errorMsg}\n\nPlease check the console for details and try again.`);
           return; // Stop here - don't try to create project
         }
@@ -439,13 +436,8 @@ export default function Wizard() {
           finalClientId = clientId;
         } catch (error: unknown) {
           console.error('❌ Client update failed:', error);
-          const errorMsg =
-            (error && typeof error === 'object' && 'response' in error &&
-             error.response && typeof error.response === 'object' &&
-             'data' in error.response && error.response.data &&
-             typeof error.response.data === 'object' && 'detail' in error.response.data)
-              ? String(error.response.data.detail)
-              : (error instanceof Error ? error.message : 'Unknown error');
+          // getApiErrorMessage reads FastAPI `detail` and, for a 429, says when to retry (Bug #301).
+          const errorMsg = getApiErrorMessage(error, 'Unknown error');
           alert(`Failed to update client: ${errorMsg}\n\nPlease check the console for details and try again.`);
           return; // Stop here - don't try to create project
         }
@@ -474,13 +466,7 @@ export default function Wizard() {
         await createProjectMutation.mutateAsync(projectInput);
       } catch (error: unknown) {
         console.error('❌ Project creation failed:', error);
-        const errorMsg =
-          (error && typeof error === 'object' && 'response' in error &&
-           error.response && typeof error.response === 'object' &&
-           'data' in error.response && error.response.data &&
-           typeof error.response.data === 'object' && 'detail' in error.response.data)
-            ? String(error.response.data.detail)
-            : (error instanceof Error ? error.message : 'Unknown error');
+        const errorMsg = getApiErrorMessage(error, 'Unknown error');
         alert(`Client saved successfully, but project creation failed: ${errorMsg}\n\nThe client has been saved. You can try creating the project again from the client detail page.`);
         return; // Stop here - client is saved but project failed
       }
@@ -550,6 +536,18 @@ export default function Wizard() {
                   <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
                     Select Existing Client
                   </label>
+                  {/* Bug #301: a failed list must not look like "you have no clients". */}
+                  {existingClientsQuery.isError && (
+                    <QueryErrorState
+                      className="mb-3"
+                      title="Couldn't load your clients"
+                      error={existingClientsQuery.error}
+                      onRetry={() => {
+                        void existingClientsQuery.refetch();
+                      }}
+                      retrying={existingClientsQuery.isFetching}
+                    />
+                  )}
                   <Select value={clientId ?? ""} onValueChange={(value) => setClientId(value || null)}>
                     <SelectTrigger>
                       <SelectValue placeholder="-- Select a client --" />

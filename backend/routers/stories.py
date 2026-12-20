@@ -25,7 +25,7 @@ from backend.schemas import (
 )
 from backend.services import crud
 from backend.services.story_service import story_service
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
 
 router = APIRouter()
 
@@ -34,7 +34,7 @@ router = APIRouter()
 
 
 @router.post("/", response_model=StoryResponse, status_code=status.HTTP_201_CREATED)
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def create_story(
     request: Request,
     story: StoryCreate,
@@ -82,7 +82,7 @@ async def create_story(
 
 
 @router.get("/{story_id}", response_model=StoryResponse)
-@standard_limiter.limit("100/minute")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_story(
     request: Request,
     story_id: str,
@@ -127,7 +127,7 @@ async def get_story(
 
 
 @router.get("/client/{client_id}", response_model=StoryListResponse)
-@standard_limiter.limit("100/minute")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client_stories(
     request: Request,
     client_id: str,
@@ -185,7 +185,7 @@ async def get_client_stories(
 
 
 @router.put("/{story_id}", response_model=StoryResponse)
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def update_story(
     request: Request,
     story_id: str,
@@ -231,7 +231,7 @@ async def update_story(
 
 
 @router.delete("/{story_id}", status_code=status.HTTP_204_NO_CONTENT)
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def delete_story(
     request: Request,
     story_id: str,
@@ -370,7 +370,7 @@ async def get_available_stories(
 
 
 @router.get("/{story_id}/analytics", response_model=StoryAnalytics)
-@standard_limiter.limit("100/minute")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_story_analytics(
     request: Request,
     story_id: str,
@@ -414,7 +414,7 @@ async def get_story_analytics(
 
 
 @router.get("/client/{client_id}/analytics", response_model=List[StoryAnalytics])
-@standard_limiter.limit("100/minute")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client_story_analytics(
     request: Request,
     client_id: str,
