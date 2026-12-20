@@ -3,6 +3,7 @@ import { X, Loader2, User, Save } from 'lucide-react';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { Client } from '@/types/domain';
 import type { UpdateClientInput } from '@/api/clients';
+import { TONE_OPTIONS, toneLabel } from '@/config/tones';
 
 interface EditClientDialogProps {
   client: Client;
@@ -165,11 +166,9 @@ export function EditClientDialog({
                   <label htmlFor="edit-client-field-8" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Tone Preference</label>
                   <select id="edit-client-field-8" value={tonePreference} onChange={(e) => setTonePreference(e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400">
                     <option value="">Select tone...</option>
-                    <option value="professional">Professional</option>
-                    <option value="casual">Casual</option>
-                    <option value="friendly">Friendly</option>
-                    <option value="authoritative">Authoritative</option>
-                    <option value="conversational">Conversational</option>
+                    {TONE_OPTIONS.map((tone) => (
+                      <option key={tone} value={tone}>{toneLabel(tone)}</option>
+                    ))}
                   </select>
                 </div>
               </div>

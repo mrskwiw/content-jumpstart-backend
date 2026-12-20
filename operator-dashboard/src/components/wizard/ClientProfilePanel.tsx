@@ -8,6 +8,7 @@ import { ClientResearchSection } from './ClientResearchSection';
 import { useQuery } from '@tanstack/react-query';
 import { creditsApi } from '@/api/credits';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { TONE_OPTIONS, toneLabel } from '@/config/tones';
 
 interface Props {
   projectId?: string;
@@ -96,15 +97,6 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
       });
     }
   }, [initialData]);
-
-  const toneOptions = [
-    'professional',
-    'conversational',
-    'authoritative',
-    'friendly',
-    'innovative',
-    'educational',
-  ];
 
   const addPainPoint = () => {
     if (painPoint.trim()) {
@@ -575,9 +567,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             onChange={(e) => setFormData({ ...formData, tonePreference: e.target.value })}
             className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 px-3 py-2 text-sm"
           >
-            {toneOptions.map((tone) => (
+            {TONE_OPTIONS.map((tone) => (
               <option key={tone} value={tone}>
-                {tone.charAt(0).toUpperCase() + tone.slice(1)}
+                {toneLabel(tone)}
               </option>
             ))}
           </select>

@@ -157,4 +157,26 @@ describe('Clients Page', () => {
     expect(await screen.findByRole('textbox', { name: /search clients/i })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: /filter by status/i })).toBeInTheDocument();
   });
+
+  it('Bug #307: stat cards show totals, not the search-filtered view', async () => {
+    renderWithProviders(<Clients />);
+    await screen.findByText('Acme Corp');
+    const totalCard = screen.getByText('Total Clients').parentElement as HTMLElement;
+    expect(totalCard).toHaveTextContent('2');
+
+    fireEvent.change(screen.getByRole('textbox', { name: /search clients/i }), { target: { value: 'Acme' } });
+    await waitFor(() => expect(screen.queryByText('StartupXYZ')).not.toBeInTheDocument());
+    expect(screen.getByText('Total Clients').parentElement).toHaveTextContent('2');
+  });
+
+  it('Bug #307: an empty Archived view says "No archived clients"', async () => {
+    jest.mocked(clientsApi.clientsApi.list).mockImplementation(async (archived?: boolean) =>
+      archived ? [] : [{ id: 'client-1', name: 'Acme Corp', createdAt: new Date().toISOString() }]
+    );
+    renderWithProviders(<Clients />);
+    await screen.findByText('Acme Corp');
+    fireEvent.click(screen.getByRole('button', { name: /show archived/i }));
+    expect(await screen.findByText('No archived clients')).toBeInTheDocument();
+    expect(screen.queryByText(/add your first client/i)).not.toBeInTheDocument();
+  });
 });

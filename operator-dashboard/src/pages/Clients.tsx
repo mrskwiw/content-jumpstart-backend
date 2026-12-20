@@ -192,10 +192,11 @@ export default function Clients() {
   };
 
   // Calculate summary stats
-  const totalClients = filteredClients.length;
-  const activeClients = filteredClients.filter(c => c.activeProjects > 0).length;
+  // Totals come from the full list, not the search/status-filtered view (Bug #307).
+  const totalClients = clientsWithMetrics.length;
+  const activeClients = clientsWithMetrics.filter(c => c.activeProjects > 0).length;
   const avgProjectsPerClient = totalClients > 0
-    ? Math.round(filteredClients.reduce((sum, c) => sum + c.totalProjects, 0) / totalClients * 10) / 10
+    ? Math.round(clientsWithMetrics.reduce((sum, c) => sum + c.totalProjects, 0) / totalClients * 10) / 10
     : 0;
 
   return (
@@ -361,11 +362,15 @@ export default function Clients() {
                   <TableCell colSpan={6} className="text-center py-12">
                     <div className="flex flex-col items-center">
                       <Users className="h-12 w-12 text-neutral-300 dark:text-neutral-600 mb-2" />
-                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">No clients found</p>
+                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                        {showArchived && !searchQuery && statusFilter === 'all' ? 'No archived clients' : 'No clients found'}
+                      </p>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">
                         {searchQuery || statusFilter !== 'all'
                           ? 'Try adjusting your filters'
-                          : 'Add your first client to get started'}
+                          : showArchived
+                            ? 'Archived clients will appear here'
+                            : 'Add your first client to get started'}
                       </p>
                     </div>
                   </TableCell>
