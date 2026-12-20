@@ -15,6 +15,9 @@ interface Props {
   onSave?: (brief: ClientBrief) => void | Promise<void>;
 }
 
+/** On-screen order of the validated fields, used to focus the first invalid one. */
+const PROFILE_FIELD_ORDER = ['companyName', 'industry', 'businessDescription', 'idealCustomer', 'mainProblemSolved'];
+
 // Memoized to prevent re-renders when parent updates (Performance optimization - December 25, 2025)
 export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave }: Props) {
   const [formData, setFormData] = useState<Partial<ClientBrief>>({
@@ -304,6 +307,16 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
     setFormData(next);
   };
 
+  /**
+   * ARIA wiring for a validated field: a stable id (so the first invalid field can be
+   * focused), `aria-invalid`, and `aria-describedby` pointing at its inline message.
+   */
+  const fieldA11y = (field: string) => ({
+    id: `profile-${field}`,
+    'aria-invalid': errors[field] ? (true as const) : undefined,
+    'aria-describedby': errors[field] ? `profile-${field}-error` : undefined,
+  });
+
   const handleSubmit = async () => {
     try {
       // Use lenient schema for profile saves - strict minimums are for research tools (backend enforces)
@@ -340,6 +353,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
           }
         });
         setErrors(fieldErrors);
+        // Focus the first invalid field in on-screen order (the Save button is far below it).
+        const first = PROFILE_FIELD_ORDER.find((f) => fieldErrors[f]) ?? Object.keys(fieldErrors)[0];
+        if (first) document.getElementById(`profile-${first}`)?.focus();
       } else {
         // Handle other errors (e.g., API errors)
         // Say why (FastAPI detail, or "try again in N minutes" on a 429 - Bug #301).
@@ -378,6 +394,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             Company / Business Name
           </label>
           <input
+            {...fieldA11y('companyName')}
             type="text"
             value={formData.companyName}
             onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
@@ -386,7 +403,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
               errors.companyName ? 'border-rose-500 dark:border-rose-400' : 'border-slate-200 dark:border-slate-700'
             }`}
           />
-          {errors.companyName && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.companyName}</p>}
+          {errors.companyName && <p id={`profile-companyName-error`} className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.companyName}</p>}
         </div>
 
         {/* Founder Name */}
@@ -414,6 +431,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             Industry
           </label>
           <input
+            {...fieldA11y('industry')}
             type="text"
             value={formData.industry}
             onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
@@ -422,7 +440,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
               errors.industry ? 'border-rose-500 dark:border-rose-400' : 'border-slate-200 dark:border-slate-700'
             }`}
           />
-          {errors.industry && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.industry}</p>}
+          {errors.industry && <p id={`profile-industry-error`} className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.industry}</p>}
           <p className="mt-1 text-xs text-slate-500 dark:text-neutral-400">
             Be specific (defines direct competitors). Use "dental practice" not "healthcare", "accounting firm" not "finance". Auto-inferred if not provided.
           </p>
@@ -464,6 +482,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             </span>
           </label>
           <textarea
+            {...fieldA11y('businessDescription')}
             value={formData.businessDescription}
             onChange={(e) => setFormData({ ...formData, businessDescription: e.target.value })}
             placeholder="We provide cloud-based project management software for small teams..."
@@ -473,7 +492,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             }`}
           />
           {errors.businessDescription && (
-            <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.businessDescription}</p>
+            <p id={`profile-businessDescription-error`} className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.businessDescription}</p>
           )}
           <p className="mt-1 text-xs text-slate-500 dark:text-neutral-400">
             Required for research tools. Describe what your business does and what makes it unique.
@@ -498,6 +517,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             </span>
           </label>
           <textarea
+            {...fieldA11y('idealCustomer')}
             value={formData.idealCustomer}
             onChange={(e) => setFormData({ ...formData, idealCustomer: e.target.value })}
             placeholder="Small business owners with 5-20 employees who struggle with team coordination..."
@@ -506,7 +526,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
               errors.idealCustomer ? 'border-rose-500 dark:border-rose-400' : 'border-slate-200 dark:border-slate-700'
             }`}
           />
-          {errors.idealCustomer && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.idealCustomer}</p>}
+          {errors.idealCustomer && <p id={`profile-idealCustomer-error`} className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.idealCustomer}</p>}
           <p className="mt-1 text-xs text-slate-500 dark:text-neutral-400">
             Required for research tools. Who is your ideal customer or target audience?
           </p>
@@ -530,6 +550,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             </span>
           </label>
           <textarea
+            {...fieldA11y('mainProblemSolved')}
             value={formData.mainProblemSolved}
             onChange={(e) => setFormData({ ...formData, mainProblemSolved: e.target.value })}
             placeholder="We eliminate the chaos of scattered communication and missed deadlines..."
@@ -539,7 +560,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             }`}
           />
           {errors.mainProblemSolved && (
-            <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.mainProblemSolved}</p>
+            <p id={`profile-mainProblemSolved-error`} className="mt-1 text-xs text-rose-600 dark:text-rose-400">{errors.mainProblemSolved}</p>
           )}
         </div>
 
@@ -913,6 +934,32 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
         </div>
 
         {/* Save Button */}
+        {Object.keys(errors).length > 0 && (
+          <div
+            role="alert"
+            className="rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-200"
+          >
+            <p className="font-medium">
+              The profile wasn't saved. Fix {Object.keys(errors).length === 1 ? 'this field' : 'these fields'}:
+            </p>
+            <ul className="mt-1 list-disc pl-5">
+              {Object.entries(errors).map(([field, message]) => (
+                <li key={field}>
+                  <a
+                    href={`#profile-${field}`}
+                    className="underline"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      document.getElementById(`profile-${field}`)?.focus();
+                    }}
+                  >
+                    {message}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="flex justify-end border-t border-slate-200 dark:border-slate-700 pt-4">
           <button
             onClick={handleSubmit}

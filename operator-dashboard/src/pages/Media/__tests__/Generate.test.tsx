@@ -79,14 +79,69 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
     );
   });
 
-  it('sends images to the post flow, where they are charged, instead of making them here', async () => {
-    mockedPipelines.mockResolvedValue(info(['gen_image']));
+  it('does not offer Image (Flux) here; it explains images come from posts and links to Content Review (#303)', async () => {
+    mockedPipelines.mockResolvedValue(info(['gen_image', 'talking_head']));
     renderPage();
-    const image = await screen.findByRole('option', { name: /image \(flux\) — from a post/i });
-    expect(image).toBeDisabled();
-    expect(await screen.findByText(/add visual/i)).toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: /content review/i });
+    expect(screen.getByRole('option', { name: /^talking-head video \(heygen\)$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /image \(flux\)/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/add visual/i)).toBeInTheDocument();
+    expect(link).toHaveAttribute('href', '/dashboard/content-review');
     // Codex review of cd781ac: an image-only workspace is not "coming soon".
     expect(screen.queryByText(/media generation is coming soon/i)).not.toBeInTheDocument();
+  });
+
+  it('an image-only workspace still explains where images are made', async () => {
+    mockedPipelines.mockResolvedValue(info(['gen_image']));
+    renderPage();
+    expect(await screen.findByRole('link', { name: /content review/i })).toBeInTheDocument();
+    expect(screen.queryByText(/media generation is coming soon/i)).not.toBeInTheDocument();
+  });
+
+  it('Bug #303: Estimate cost with an empty script shows an inline error, a summary, aria and focus', async () => {
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
+    renderPage();
+    const button = await screen.findByRole('button', { name: /estimate cost/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+
+    const script = screen.getByRole('textbox', { name: /script/i });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Script is required');
+    expect(script).toHaveAttribute('aria-invalid', 'true');
+    expect(script.getAttribute('aria-describedby')).toBe('media-script-error');
+    expect(document.getElementById('media-script-error')).toHaveTextContent('Script is required');
+    expect(script).toHaveFocus();
+    expect(mockedGenerate).not.toHaveBeenCalled();
+  });
+
+  it('Bug #303: the error clears once a script is entered and the estimate then runs', async () => {
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
+    renderPage();
+    const button = await screen.findByRole('button', { name: /estimate cost/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const script = await screen.findByRole('textbox', { name: /script/i });
+    fireEvent.change(script, { target: { value: 'Hello world' } });
+    expect(script).not.toHaveAttribute('aria-invalid');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(mockedGenerate).toHaveBeenCalledWith(
+        expect.objectContaining({ pipeline: 'talking_head', confirm: false }),
+      ),
+    );
+  });
+
+  it('Bug #303: voiceover-only ops require a source asset id inline', async () => {
+    mockedPipelines.mockResolvedValue(info(['audio_clean']));
+    renderPage();
+    const button = await screen.findByRole('button', { name: /estimate cost/i });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Source asset id is required');
+    expect(document.getElementById('media-source-asset-error')).toHaveTextContent('Source asset id is required');
+    expect(screen.getByPlaceholderText(/asset id from a previous job/i)).toHaveFocus();
   });
 
   it('shows the server reason for unavailable types (administrators get the missing key)', async () => {

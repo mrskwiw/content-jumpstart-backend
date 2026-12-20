@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { AlertCircle } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
@@ -15,7 +15,6 @@ import { mediaApi, Estimate, GenerateBody } from '@/api/media';
 // refuses them on confirm anyway.
 // Pipelines that generate from a prompt/script vs. standalone ops on an existing asset.
 const PIPELINES = [
-  { id: 'gen_image', label: 'Image (Flux)' },
   { id: 'talking_head', label: 'Talking-head video (HeyGen)' },
   { id: 'cinematic', label: 'Cinematic b-roll (Kling + stitch)' },
   { id: 'audio_only', label: 'Voiceover only (TTS)' },
@@ -26,6 +25,9 @@ const AUDIO_OPS = [
   { id: 'dub', label: 'Dub / translate (ElevenLabs)' },
 ] as const;
 
+// Image (Flux) is deliberately NOT in the type list above (Bug #303): it can never be
+// estimated or started from this page (the server refuses it here), so offering it only
+// produced a dead "Estimate cost" button. Images are made from posts in Content Review.
 const IMAGE_TYPE = 'gen_image';
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -33,6 +35,16 @@ const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 type ApiError = { response?: { status?: number; data?: { detail?: string } } };
 const detailOf = (e: unknown) => (e as ApiError)?.response?.data?.detail;
 const statusOf = (e: unknown) => (e as ApiError)?.response?.status;
+
+/** Inline required-field message, referenced by the field's aria-describedby. */
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <span id={`${id}-error`} className="mt-1 block text-xs text-rose-600 dark:text-rose-400">
+      {message}
+    </span>
+  );
+}
 
 export default function MediaGenerate() {
   const qc = useQueryClient();
@@ -44,6 +56,9 @@ export default function MediaGenerate() {
   // /api/media/visuals); the server refuses them here, so they're never selectable.
   const imagesFromPosts = isAvailable(IMAGE_TYPE);
   const isSelectable = (id: string) => id !== IMAGE_TYPE && isAvailable(id);
+  const SCRIPT_ID = 'media-script';
+  const SCENES_ID = 'media-scenes';
+  const SOURCE_ID = 'media-source-asset';
   const allTypes = [...PIPELINES, ...AUDIO_OPS];
   const firstAvailable = allTypes.find((t) => isSelectable(t.id))?.id ?? null;
   const anyAvailable = firstAvailable !== null;
@@ -60,6 +75,10 @@ export default function MediaGenerate() {
   const [sourceAssetId, setSourceAssetId] = useState('');
   const [targetLang, setTargetLang] = useState('es');
   const [estimate, setEstimate] = useState<Estimate | null>(null);
+  // Bug #303: required-field errors are shown on screen (inline + a summary by the button),
+  // not swallowed by a disabled button. Set on a submit attempt, cleared as the user fixes them.
+  const [submitted, setSubmitted] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const isAudioOp = AUDIO_OPS.some((o) => o.id === choice);
 
@@ -71,8 +90,6 @@ export default function MediaGenerate() {
     } else if (isAudioOp) {
       spec.source_asset_id = sourceAssetId.trim();
       if (choice === 'dub') spec.target_lang = targetLang.trim();
-    } else if (choice === 'gen_image') {
-      spec.prompt = script.trim();
     } else {
       spec.script = script.trim();
     }
@@ -100,9 +117,37 @@ export default function MediaGenerate() {
     },
   });
 
-  const canEstimate =
-    isSelectable(choice) &&
-    (isAudioOp ? sourceAssetId.trim().length > 0 : choice === 'cinematic' ? scenes.trim().length > 0 : script.trim().length > 0);
+  /** Required-field problems for the current type, in on-screen order. */
+  const fieldErrors = useMemo(() => {
+    const errs: { id: string; message: string }[] = [];
+    if (choice === 'cinematic' && scenes.trim().length === 0) {
+      errs.push({ id: SCENES_ID, message: 'At least one scene is required' });
+    } else if (isAudioOp && sourceAssetId.trim().length === 0) {
+      errs.push({ id: SOURCE_ID, message: 'Source asset id is required' });
+    } else if (!isAudioOp && choice !== 'cinematic' && script.trim().length === 0) {
+      errs.push({ id: SCRIPT_ID, message: 'Script is required' });
+    }
+    return errs;
+  }, [choice, isAudioOp, scenes, sourceAssetId, script, SCENES_ID, SOURCE_ID, SCRIPT_ID]);
+
+  const errorFor = (id: string) => (submitted ? fieldErrors.find((e) => e.id === id)?.message : undefined);
+  /** aria wiring for a field: invalid flag + a pointer to its inline message. */
+  const a11y = (id: string) => ({
+    id,
+    variant: errorFor(id) ? ('error' as const) : undefined,
+    'aria-invalid': errorFor(id) ? (true as const) : undefined,
+    'aria-describedby': errorFor(id) ? `${id}-error` : undefined,
+  });
+
+  /** Validates, then either focuses the first invalid field or requests the estimate. */
+  const handleSubmit = () => {
+    setSubmitted(true);
+    if (fieldErrors.length > 0) {
+      formRef.current?.querySelector<HTMLElement>(`#${fieldErrors[0].id}`)?.focus();
+      return;
+    }
+    estimateMut.mutate();
+  };
 
   return (
     <div className="space-y-6">
@@ -133,10 +178,12 @@ export default function MediaGenerate() {
         </CardHeader>
         <CardContent>
           <form
+            ref={formRef}
+            noValidate
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              estimateMut.mutate();
+              handleSubmit();
             }}
           >
             <fieldset disabled={!anyAvailable} className="space-y-4 disabled:opacity-60">
@@ -148,16 +195,13 @@ export default function MediaGenerate() {
                 onChange={(e) => {
                   setChoice(e.target.value);
                   setEstimate(null);
+                  setSubmitted(false);
                 }}
               >
                 <optgroup label="Generate">
                   {PIPELINES.map((p) => (
                     <option key={p.id} value={p.id} disabled={!isSelectable(p.id)}>
-                      {p.id === IMAGE_TYPE && imagesFromPosts
-                        ? `${p.label} — from a post`
-                        : isAvailable(p.id)
-                          ? p.label
-                          : `${p.label} — Coming soon`}
+                      {isAvailable(p.id) ? p.label : `${p.label} — Coming soon`}
                     </option>
                   ))}
                 </optgroup>
@@ -172,8 +216,12 @@ export default function MediaGenerate() {
             </label>
             {imagesFromPosts && (
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                Images are made from posts: use <span className="font-medium">Add visual</span> in
-                Content Review, or the Visuals step of the content wizard.
+                Images (Flux) aren't made on this page: they're created from a post. Use{' '}
+                <span className="font-medium">Add visual</span> in{' '}
+                <Link to="/dashboard/content-review" className="font-medium underline">
+                  Content Review
+                </Link>
+                , or the Visuals step of the content wizard.
               </p>
             )}
             {unavailable.length > 0 && (
@@ -188,31 +236,39 @@ export default function MediaGenerate() {
             )}
 
             {choice === 'cinematic' && (
+              <div>
               <label className="block text-sm">
                 <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                   Scenes (one prompt per line — each becomes a clip)
                 </span>
                 <Textarea
+                  {...a11y(SCENES_ID)}
                   rows={4}
                   value={scenes}
                   onChange={(e) => setScenes(e.target.value)}
                   placeholder={'a city skyline at dawn\na coffee being poured, slow motion'}
                 />
               </label>
+              <FieldError id={SCENES_ID} message={errorFor(SCENES_ID)} />
+              </div>
             )}
 
             {isAudioOp ? (
               <>
+                <div>
                 <label className="block text-sm">
                   <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
                     Source asset id (a media asset you own)
                   </span>
                   <Input
+                    {...a11y(SOURCE_ID)}
                     value={sourceAssetId}
                     onChange={(e) => setSourceAssetId(e.target.value)}
                     placeholder="asset id from a previous job"
                   />
                 </label>
+                <FieldError id={SOURCE_ID} message={errorFor(SOURCE_ID)} />
+                </div>
                 {choice === 'dub' && (
                   <label className="block text-sm">
                     <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
@@ -223,28 +279,38 @@ export default function MediaGenerate() {
                 )}
               </>
             ) : (
+              <div>
               <label className="block text-sm">
                 <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-                  {choice === 'cinematic'
-                    ? 'Voiceover script (optional)'
-                    : choice === 'gen_image'
-                      ? 'Image prompt'
-                      : 'Script'}
+                  {choice === 'cinematic' ? 'Voiceover script (optional)' : 'Script'}
                 </span>
                 <Textarea
+                  {...(choice === 'cinematic' ? {} : a11y(SCRIPT_ID))}
                   rows={4}
                   value={script}
                   onChange={(e) => setScript(e.target.value)}
-                  placeholder={
-                    choice === 'gen_image'
-                      ? 'a golden retriever wearing sunglasses, studio lighting'
-                      : 'What should it say?'
-                  }
+                  placeholder="What should it say?"
                 />
               </label>
+              {choice !== 'cinematic' && <FieldError id={SCRIPT_ID} message={errorFor(SCRIPT_ID)} />}
+              </div>
             )}
 
-            <Button type="submit" loading={estimateMut.isPending} disabled={!canEstimate}>
+            {submitted && fieldErrors.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-200"
+              >
+                <p className="font-medium">Fix the following before estimating the cost:</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {fieldErrors.map((e) => (
+                    <li key={e.id}>{e.message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <Button type="submit" loading={estimateMut.isPending} disabled={!isSelectable(choice)}>
               {anyAvailable ? 'Estimate cost' : 'Coming soon'}
             </Button>
             </fieldset>
