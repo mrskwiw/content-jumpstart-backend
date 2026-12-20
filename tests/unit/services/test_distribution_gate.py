@@ -26,6 +26,15 @@ def test_long_linkedin_post_is_allowed():
     _gate_compliance("linkedin", "word " * 380)
 
 
+def test_linkedin_length_is_measured_after_escaping():
+    """BUGS #294: LinkedIn receives the escaped commentary (every reserved char gains a
+    backslash), so 1,600 parentheses (1,600 chars raw) are 3,200 chars on the wire."""
+    plain = "word " * 580  # 2,900 chars, no escapes: fine
+    _gate_compliance("linkedin", plain)
+    with pytest.raises(ValueError, match="3000"):
+        _gate_compliance("linkedin", "(" * 1600)
+
+
 def test_excess_hashtags_rejected():
     with pytest.raises(ValueError):
         _gate_compliance("linkedin", "word " * 240 + " #a #b #c #d #e")

@@ -13,7 +13,11 @@ import { TokenUsageDisplay } from '@/components/costs';
 import { creditsPerPost, CREDITS_PER_IMAGE_CAPTION } from '@/config/pricing';
 import { mediaApi } from '@/api/media';
 import type { ImagePostsChoice } from './ImagePostsSelector';
-import { clearImagePostsRequest, imagePostsRequest } from '@/utils/imagePostsRequest';
+import {
+  clearImagePostsRequest,
+  freshImagePostsRequest,
+  imagePostsRequest,
+} from '@/utils/imagePostsRequest';
 import { shouldRetryQuery } from '@/providers/queryClient';
 
 interface Props {
@@ -163,9 +167,9 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       captions: imagePosts.captions,
       topics: customTopics ?? [],
     };
-    // The duplicate 409 already forgot this tab's request; an unkeyed clear here would
-    // drop another tab's same-input request and lose its key (final review).
-    imagePostsRequest(input, true);
+    // Always a new key: adopting another tab's stored one for this input would replay
+    // that tab's batch instead of making a new one (BUGS #294).
+    freshImagePostsRequest(input);
     void createImages();
   }, [imagePosts, projectId, customTopics, createImages]);
 

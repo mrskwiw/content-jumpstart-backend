@@ -30,6 +30,7 @@ from backend.services.distribution.oauth import ensure_fresh_token
 from backend.services.distribution.publishers import (
     PublishResult,
     dry_run_enabled,
+    escape_little_text,
     get_publisher,
 )
 from backend.services.platform_compliance import check_compliance
@@ -142,7 +143,9 @@ def _gate_compliance(platform: str, content: str) -> None:
         plat = Platform(platform)
     except ValueError:
         return  # no length/hashtag spec for this platform — nothing to gate
-    report = check_compliance(content, plat, api_only=True)
+    # LinkedIn receives escaped "little text" commentary, which is longer than the text.
+    sent_length = len(escape_little_text(content)) if plat is Platform.LINKEDIN else None
+    report = check_compliance(content, plat, api_only=True, sent_length=sent_length)
     if not report.publishable:
         raise ValueError(f"Content fails {platform} limits: {'; '.join(report.hard)}")
 

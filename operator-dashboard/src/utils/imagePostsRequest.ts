@@ -133,6 +133,29 @@ export function imagePostsRequest(
 }
 
 /**
+ * Record a deliberate repeat of a request under a brand-new key, always.
+ *
+ * Unlike {@link imagePostsRequest} this never adopts a key already stored for the same
+ * input: another tab's record for it would make "Create it again" replay that tab's
+ * batch instead of making a new one (BUGS #294). Other tabs' records are left alone.
+ *
+ * @param input - What will be sent
+ * @returns The request (with `allowDuplicate`) and its new key
+ */
+export function freshImagePostsRequest(input: ImagePostsInput): StoredImagePostsRequest {
+  const entry: StoredImagePostsRequest = { input, key: newKey(), allowDuplicate: true };
+  const mine = sentHere.get(input.projectId) ?? new Map<string, StoredImagePostsRequest>();
+  mine.set(signatureOf(input), entry);
+  sentHere.set(input.projectId, mine);
+  try {
+    localStorage.setItem(`${PREFIX}${input.projectId}:${entry.key}`, JSON.stringify(entry));
+  } catch {
+    // Storage refused: this tab's copy still protects retries on this page.
+  }
+  return entry;
+}
+
+/**
  * Forget a request once it has succeeded (or the user dismisses it): every record
  * holding its key. Other requests, including another tab's, are untouched.
  *

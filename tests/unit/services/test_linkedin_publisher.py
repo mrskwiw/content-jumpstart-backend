@@ -143,7 +143,17 @@ def test_commentary_escapes_every_reserved_char_and_keeps_newlines():
         ("line\n#next", "line\n" + r"{hashtag|\#|next}"),
         ("(#paren)", r"\({hashtag|\#|paren}\)"),
         ("#café 🚀", r"{hashtag|\#|café} 🚀"),
-        ("#2026", r"{hashtag|\#|2026}"),
+        # BUGS #294: a tag needs at least one letter; "#1" / "#2026" are not hashtags.
+        ("#2026", r"\#2026"),
+        ("we are #1", r"we are \#1"),
+        ("it&#39;s", r"it&\#39;s"),
+        ("#2026review", r"{hashtag|\#|2026review}"),
+        ("#_1", r"\#\_1"),
+        # Combining marks stay in the tag (Devanagari; decomposed NFD "e" + U+0301).
+        ("#\u0939\u093f\u0902\u0926\u0940 x", "{hashtag|\\#|\u0939\u093f\u0902\u0926\u0940} x"),
+        ("#cafe\u0301 x", "{hashtag|\\#|cafe\u0301} x"),
+        # A scheme-less URL's fragment is not a hashtag either.
+        ("x.com/#a #b", r"x.com/\#a {hashtag|\#|b}"),
         # A '#' inside a URL is a fragment, not a hashtag.
         ("https://x.com/#top #tag", r"https://x.com/\#top {hashtag|\#|tag}"),
         ("www.x.com/app/#/route", r"www.x.com/app/\#/route"),

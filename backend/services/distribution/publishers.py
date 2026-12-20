@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -197,12 +198,31 @@ class NotImplementedPublisher(BasePublisher):
 
 _LITTLE_TEXT_RESERVED = "|{}@[]()<>#*_~"
 
-#: A word-initial hashtag: ``#`` not preceded by a word character, followed by one or more
-#: word characters (Unicode letters, digits, underscore).
-_HASHTAG = re.compile(r"(?<!\w)#(\w+)")
+#: A candidate hashtag start: ``#`` not preceded by a word character. The tag body is
+#: consumed by :func:`_tag_end` (word characters plus combining marks).
+_HASHTAG_START = re.compile(r"(?<!\w)#")
 
-#: A URL token; a ``#`` inside one is a fragment, never a hashtag.
-_URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+#: A URL token; a ``#`` inside one is a fragment, never a hashtag. Covers ``https://``,
+#: ``www.`` and scheme-less ``host.tld/path`` forms.
+_URL = re.compile(
+    r"(?:https?://|www\.)\S+|(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,}/\S*", re.IGNORECASE
+)
+
+
+def _tag_end(text: str, start: int) -> int:
+    """Index just past the hashtag body beginning at ``start``.
+
+    The body is letters, digits, underscore and combining marks (Devanagari vowel signs,
+    a decomposed accent), which ``\\w`` alone would cut short.
+    """
+    end = start
+    while end < len(text):
+        ch = text[end]
+        if ch == "_" or ch.isalnum() or unicodedata.category(ch).startswith("M"):
+            end += 1
+        else:
+            break
+    return end
 
 
 def _escape_reserved(text: str) -> str:
@@ -237,10 +257,17 @@ def _with_hashtags(text: str) -> str:
     """Escape URL-free text, sending each word-initial ``#tag`` as the hashtag template."""
     parts: list[str] = []
     pos = 0
-    for m in _HASHTAG.finditer(text):
+    for m in _HASHTAG_START.finditer(text):
+        if m.start() < pos:
+            continue
+        end = _tag_end(text, m.end())
+        tag = text[m.end() : end]
+        # At least one letter: "#1" / "#2026" / "&#39;" are not hashtags (BUGS #294).
+        if not any(c.isalpha() for c in tag):
+            continue
         parts.append(_escape_reserved(text[pos : m.start()]))
-        parts.append("{hashtag|\\#|" + _escape_reserved(m.group(1)) + "}")
-        pos = m.end()
+        parts.append("{hashtag|\\#|" + _escape_reserved(tag) + "}")
+        pos = end
     parts.append(_escape_reserved(text[pos:]))
     return "".join(parts)
 
