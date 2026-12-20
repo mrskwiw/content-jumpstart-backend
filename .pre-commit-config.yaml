@@ -31,13 +31,16 @@ repos:
     hooks:
       - id: check-added-large-files
         args: ['--maxkb=500']
+        exclude: ^backend/assets/fonts/  # bundled PDF fonts (#318)
       - id: check-yaml
       - id: check-json
       - id: check-merge-conflict
       - id: detect-private-key
         name: Detect private keys
       - id: end-of-file-fixer
+        exclude: ^backend/assets/fonts/  # vendored license texts stay verbatim
       - id: trailing-whitespace
+        exclude: ^backend/assets/fonts/
 
   # API contract freshness — when a backend response model changes, the committed
   # operator-dashboard/openapi.json must be regenerated too. Enforced here because

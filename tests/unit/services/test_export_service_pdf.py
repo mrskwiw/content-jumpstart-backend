@@ -5,8 +5,10 @@ text with raw Markdown. These tests assert a real PDF is produced and that the
 Markdown syntax is rendered, not echoed.
 
 reportlab cannot read PDFs and no extractor (pypdf etc.) is a dependency, so the
-tests disable page compression (``rl_config.pageCompression = 0``): text then sits
-in plain ``(...) Tj`` operators in the file bytes and can be asserted on directly.
+tests disable page compression (``rl_config.pageCompression = 0``). Text is drawn
+with embedded TrueType subset fonts (DejaVu Sans + Noto Emoji, Bug #318), so the
+``Tj`` strings are glyph codes; ``_pdf_text`` decodes them through each font's
+``ToUnicode`` CMap to recover the real characters.
 """
 
 import asyncio
@@ -53,9 +55,41 @@ def _post(content="Hello **bold** world", platform="linkedin"):
     return p
 
 
+def _cmap_for(data: bytes, font_obj_body: bytes) -> dict:
+    """Map glyph code -> text for one font dict via its /ToUnicode CMap."""
+    ref = re.search(rb"/ToUnicode (\d+) 0 R", font_obj_body)
+    if not ref:
+        return {}
+    cmap = re.search(rb"\n" + ref.group(1) + rb" 0 obj.*?endobj", data, re.S).group(0)
+    out = {}
+    for code, uni in re.findall(rb"<([0-9A-Fa-f]{2})> <([0-9A-Fa-f]{4,6})>", cmap):
+        out[int(code, 16)] = chr(int(uni, 16))  # reportlab writes the raw code point
+    return out
+
+
 def _pdf_text(data: bytes) -> str:
-    """Join every literal string drawn by the (uncompressed) page content streams."""
-    return "".join(m.decode("latin-1") for m in re.findall(rb"\(((?:[^()\\]|\\.)*)\)\s*Tj", data))
+    """Decode every string drawn by the (uncompressed) page content streams."""
+    cmaps = {}
+    for m in re.finditer(rb"<<[^>]*?/Name /(F\d+\+\d+)[^>]*?>>", data, re.S):
+        cmaps[m.group(1)] = _cmap_for(data, m.group(0))
+    out = []
+    font = None
+    for tok in re.finditer(rb"/(F\d+(?:\+\d+)?) [\d.]+ Tf|\(((?:[^()\\]|\\.)*)\)\s*Tj", data):
+        if tok.group(1):
+            font = tok.group(1)
+            continue
+        raw = re.sub(
+            rb"\\(\d{1,3}|.)",
+            lambda e: (bytes([int(e.group(1), 8)]) if e.group(1).isdigit() else e.group(1)),
+            tok.group(2),
+        )
+        cmap = cmaps.get(font)
+        out.append("".join(cmap.get(b, "\ufffd") for b in raw) if cmap else raw.decode("latin-1"))
+    return "".join(out)
+
+
+def _base_fonts(data: bytes) -> list:
+    return [m.decode() for m in re.findall(rb"/BaseFont /(?:[A-Z]{6}\+)?([\w-]+)", data)]
 
 
 def test_research_report_pdf_is_real_pdf_without_raw_markdown(monkeypatch):
@@ -163,3 +197,76 @@ def test_pdf_survives_misnested_emphasis():
         assert "SKU A*B" in text and "https://x.test/a*b" in text  # literals preserved
     finally:
         path.unlink(missing_ok=True)
+
+
+def _export(content: str, name: str) -> bytes:
+    path, _ = asyncio.run(
+        generate_export_file(
+            posts=[_post(content=content)],
+            client=_client(),
+            project=_project(),
+            format="pdf",
+            relative_path=f"Pdf Test Co/{name}.pdf",
+        )
+    )
+    try:
+        return path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_pdf_embeds_unicode_fonts_and_keeps_characters():
+    """Bug #318: emoji / Cyrillic / accents used to become '?' (Helvetica is WinAnsi)."""
+    data = _export(
+        "\U0001f680 Launch \u2705 \u041f\u0440\u0438\u0432\u0435\u0442 caf\u00e9", "uni_318"
+    )
+    fonts = _base_fonts(data)
+    assert "DejaVuSans" in fonts
+    assert any(f.startswith("NotoEmoji") for f in fonts)
+    text = _pdf_text(data)
+    for expected in (
+        "\U0001f680 Launch",
+        "\u2705",
+        "\u041f\u0440\u0438\u0432\u0435\u0442",
+        "caf\u00e9",
+    ):
+        assert expected in text
+    assert "?" not in text and "\ufffd" not in text
+    assert "Launch \u2705" in text  # the real check mark, not the old "Yes" replacement
+
+
+def test_pdf_bold_markup_uses_embedded_bold_face():
+    data = _export("plain **\u0436\u0438\u0440\u043d\u044b\u0439** text", "bold_318")
+    assert "DejaVuSans-Bold" in _base_fonts(data)
+    assert "\u0436\u0438\u0440\u043d\u044b\u0439" in _pdf_text(data)
+
+
+def test_pdf_strips_zwj_and_variation_selectors_instead_of_boxes():
+    data = _export("a\u2764\ufe0f b \U0001f468\u200d\U0001f4bb c", "zwj_318")
+    text = _pdf_text(data)
+    assert "\ufe0f" not in text and "\u200d" not in text
+    assert "\u2764" in text and "\U0001f468" in text and "\U0001f4bb" in text
+
+
+def test_pdf_misnested_markup_fallback_keeps_emoji_font():
+    data = _export("Start **a *b** c* \U0001f680 end \u041f", "misnest_emoji_318")
+    text = _pdf_text(data)
+    assert "Start" in text and "end" in text
+    assert "\U0001f680" in text and "\u041f" in text
+    assert any(f.startswith("NotoEmoji") for f in _base_fonts(data))
+
+
+def test_pdf_cjk_is_a_documented_limitation_not_a_crash():
+    data = _export("\u65e5\u672c\u8a9e mixed", "cjk_318")
+    assert data.startswith(b"%PDF")
+    assert "mixed" in _pdf_text(data)
+
+
+def test_inline_markup_wraps_only_emoji_runs():
+    inline = export_service._pdf_inline("caf\u00e9 \U0001f680\u2705 \u2192 **x**")
+    assert '<font name="NotoEmoji">\U0001f680\u2705</font>' in inline
+    assert "caf\u00e9" in inline and "\u2192" in inline  # DejaVu has these: no wrapping
+    assert "?" not in inline
+    assert "<b>x</b>" in inline
+    plain = export_service._pdf_plain("\U0001f680 ok")
+    assert plain.startswith('<font name="NotoEmoji">\U0001f680</font>')

@@ -835,17 +835,84 @@ async def _generate_markdown(
     return output_path, file_size
 
 
-# --- PDF rendering (Bug #298) -------------------------------------------------------
-# Helvetica (reportlab's built-in font) covers WinAnsi only; map the symbols the
-# Markdown builder emits to text, and replace anything else unencodable with "?".
-_PDF_CHAR_MAP = {
-    "\u2705": "Yes",
-    "\u274c": "No",
-    "\u2192": "->",
-    "\u2190": "<-",
-    "\u2713": "[x]",
-    "\u2714": "[x]",
-}
+# --- PDF rendering (Bug #298, #318) -------------------------------------------------
+# Body text uses bundled DejaVu Sans (Latin/Greek/Cyrillic, arrows, check marks) and
+# emoji fall back per-character to bundled monochrome Noto Emoji; see
+# docs/fonts-provenance.md. CJK is not bundled (the smallest usable face is ~17 MB):
+# those glyphs render as DejaVu's missing-glyph box. Built-in Helvetica (WinAnsi) is
+# no longer used for text because it turned every other character into "?".
+_PDF_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+_PDF_FONT_BODY = "DejaVuSans"
+_PDF_FONT_BOLD = "DejaVuSans-Bold"
+_PDF_FONT_EMOJI = "NotoEmoji"
+# Joiners/selectors the emoji font cannot render on their own: dropped, never boxed.
+_PDF_STRIP_CHARS = re.compile("[\u200b-\u200d\u2060\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+_pdf_glyph_sets: Optional[Tuple[frozenset, frozenset]] = None
+
+
+def _pdf_register_fonts() -> Tuple[frozenset, frozenset]:
+    """Register the bundled TrueType fonts once; return (body, emoji) codepoint sets."""
+    global _pdf_glyph_sets
+    if _pdf_glyph_sets is None:
+        from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
+        from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
+
+        body = TTFont(_PDF_FONT_BODY, str(_PDF_FONT_DIR / "DejaVuSans.ttf"))
+        bold = TTFont(_PDF_FONT_BOLD, str(_PDF_FONT_DIR / "DejaVuSans-Bold.ttf"))
+        emoji = TTFont(_PDF_FONT_EMOJI, str(_PDF_FONT_DIR / "NotoEmoji.ttf"))
+        for font in (body, bold, emoji):
+            pdfmetrics.registerFont(font)
+        # No italic face is bundled: *italic* renders upright rather than faking a slant.
+        pdfmetrics.registerFontFamily(
+            _PDF_FONT_BODY,
+            normal=_PDF_FONT_BODY,
+            bold=_PDF_FONT_BOLD,
+            italic=_PDF_FONT_BODY,
+            boldItalic=_PDF_FONT_BOLD,
+        )
+        _pdf_glyph_sets = (
+            frozenset(body.face.charToGlyph),
+            frozenset(emoji.face.charToGlyph),
+        )
+    return _pdf_glyph_sets
+
+
+def _pdf_safe_text(text: str) -> str:
+    """Drop zero-width joiners / variation selectors the PDF fonts cannot render."""
+    return _PDF_STRIP_CHARS.sub("", text)
+
+
+def _pdf_wrap_emoji(text: str) -> str:
+    """Wrap runs of characters only the emoji font covers in a ``<font>`` tag."""
+    body, emoji = _pdf_register_fonts()
+    out: List[str] = []
+    in_run = False
+    for ch in text:
+        needs_emoji = ord(ch) not in body and ord(ch) in emoji
+        if needs_emoji and not in_run:
+            out.append(f'<font name="{_PDF_FONT_EMOJI}">')
+        elif in_run and not needs_emoji:
+            out.append("</font>")
+        in_run = needs_emoji
+        out.append(ch)
+    if in_run:
+        out.append("</font>")
+    return "".join(out)
+
+
+def _pdf_escaped(text: str) -> str:
+    """Strip unrenderable joiners, escape ``& < >`` and mark up emoji runs."""
+    from html import escape
+
+    return _pdf_wrap_emoji(escape(_pdf_safe_text(text), quote=False))
+
+
+def _pdf_code_span(match: "re.Match[str]") -> str:
+    """Inline code: Courier for ASCII, DejaVu when it contains non-Latin text."""
+    face = "Courier" if match.group(1).isascii() else _PDF_FONT_BODY
+    return f'<font face="{face}">{match.group(1)}</font>'
+
+
 _PDF_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _PDF_ITALIC_RE = re.compile(r"(?<![\*\w])\*(?!\s)([^*]+?)(?<!\s)\*(?![\*\w])")
 _PDF_CODE_RE = re.compile(r"`([^`]+)`")
@@ -856,19 +923,10 @@ _PDF_NUMBERED_RE = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
 _PDF_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 
 
-def _pdf_safe_text(text: str) -> str:
-    """Make text encodable by the built-in Helvetica font (WinAnsi)."""
-    for src, dst in _PDF_CHAR_MAP.items():
-        text = text.replace(src, dst)
-    return text.encode("cp1252", errors="replace").decode("cp1252")
-
-
 def _pdf_inline(text: str) -> str:
     """Convert inline Markdown to reportlab Paragraph markup (escaping the rest first)."""
-    from html import escape
-
-    out = escape(_pdf_safe_text(text), quote=False)
-    out = _PDF_CODE_RE.sub(r'<font face="Courier">\1</font>', out)
+    out = _pdf_escaped(text)
+    out = _PDF_CODE_RE.sub(_pdf_code_span, out)
     out = _PDF_BOLD_RE.sub(r"<b>\1</b>", out)
     out = _PDF_ITALIC_RE.sub(r"<i>\1</i>", out)
     out = _PDF_LINK_RE.sub(r"\1 (\2)", out)
@@ -877,9 +935,7 @@ def _pdf_inline(text: str) -> str:
 
 def _pdf_plain(text: str) -> str:
     """Escape text for a Paragraph with no inline markup (original characters preserved)."""
-    from html import escape
-
-    return escape(_pdf_safe_text(text), quote=False)
+    return _pdf_escaped(text)
 
 
 def _pdf_paragraph(text: str, style: Any, **kwargs: Any) -> Any:
@@ -919,9 +975,12 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
         TableStyle,
     )
 
+    _pdf_register_fonts()
     brand = colors.HexColor("#2980b9")
     styles = getSampleStyleSheet()
-    body = ParagraphStyle("DelivBody", parent=styles["Normal"], fontSize=10, leading=14)
+    body = ParagraphStyle(
+        "DelivBody", parent=styles["Normal"], fontName=_PDF_FONT_BODY, fontSize=10, leading=14
+    )
     quote = ParagraphStyle(
         "DelivQuote",
         parent=body,
@@ -941,6 +1000,7 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
         1: ParagraphStyle(
             "DelivH1",
             parent=styles["Title"],
+            fontName=_PDF_FONT_BOLD,
             textColor=brand,
             fontSize=20,
             spaceAfter=6,
@@ -948,12 +1008,25 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
         2: ParagraphStyle(
             "DelivH2",
             parent=styles["Heading1"],
+            fontName=_PDF_FONT_BOLD,
             textColor=brand,
             fontSize=14,
             spaceBefore=14,
         ),
-        3: ParagraphStyle("DelivH3", parent=styles["Heading2"], fontSize=12, spaceBefore=10),
-        4: ParagraphStyle("DelivH4", parent=styles["Heading3"], fontSize=11, spaceBefore=8),
+        3: ParagraphStyle(
+            "DelivH3",
+            parent=styles["Heading2"],
+            fontName=_PDF_FONT_BOLD,
+            fontSize=12,
+            spaceBefore=10,
+        ),
+        4: ParagraphStyle(
+            "DelivH4",
+            parent=styles["Heading3"],
+            fontName=_PDF_FONT_BOLD,
+            fontSize=11,
+            spaceBefore=8,
+        ),
     }
 
     lines = markdown.split("\n")
@@ -979,7 +1052,14 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
                 i += 1
             i += 1
             if block:
-                flow.append(Preformatted("\n".join(block), code))
+                code_text = "\n".join(block)
+                # Courier is WinAnsi-only: use DejaVu when the block has other scripts.
+                code_style = (
+                    code
+                    if code_text.isascii()
+                    else ParagraphStyle("DelivCodeU", parent=code, fontName=_PDF_FONT_BODY)
+                )
+                flow.append(Preformatted(code_text, code_style))
                 flow.append(Spacer(1, 6))
             continue
 
