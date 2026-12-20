@@ -112,6 +112,49 @@ def test_identical_event_within_the_window_is_logged_once(db_session):
     assert len(_rows(db_session, resource_type="client")) == 2
 
 
+def test_events_with_different_details_are_not_collapsed(db_session):
+    """Two consent records (different consent_version) in 2 s are two events."""
+    kw = dict(
+        user_id="u9",
+        action="Accepted Terms & Refund Policy at checkout",
+        action_type="system",
+        resource_type="payment",
+        resource_id="pkg-1",
+    )
+    audit_service.log_action(db_session, details="Consent version: v1", **kw)
+    audit_service.log_action(db_session, details="Consent version: v2", **kw)
+    audit_service.log_action(db_session, details="Consent version: v2", **kw)
+    assert len(_rows(db_session, resource_id="pkg-1")) == 2
+
+
+def test_dedupe_lookup_failure_is_logged_not_raised_by_default(db_session, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("lookup failed")
+
+    monkeypatch.setattr(audit_service, "_is_duplicate", boom)
+    kw = dict(user_id="u8", action="x", action_type="system", resource_type="payment")
+    audit_service.log_action(db_session, **kw)  # fire-and-forget: swallowed
+    # a required entry never consults the dedupe lookup, so it is still written
+    audit_service.log_action(db_session, raise_on_error=True, **kw)
+    assert len(_rows(db_session, resource_type="payment", user_id="u8")) == 1
+
+
+def test_required_entry_is_never_deduped(db_session):
+    """A fail-closed record is always written itself, never skipped as a duplicate."""
+    kw = dict(
+        user_id="u7",
+        action="Accepted Terms",
+        action_type="system",
+        resource_type="payment",
+        resource_id="pkg-7",
+        details="Consent version: v1",
+        raise_on_error=True,
+    )
+    audit_service.log_action(db_session, **kw)
+    audit_service.log_action(db_session, **kw)
+    assert len(_rows(db_session, resource_id="pkg-7")) == 2
+
+
 # ── #314: "+2900% vs avg" ───────────────────────────────────────────────────
 
 

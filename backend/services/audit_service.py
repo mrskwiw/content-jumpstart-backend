@@ -34,6 +34,7 @@ def _is_duplicate(
     resource_type: str,
     resource_id: Optional[str],
     status: str,
+    details: Optional[str] = None,
 ) -> bool:
     """True when the same event was already written within ``_DEDUPE_WINDOW`` (Bug #314)."""
     since = datetime.now(tz=timezone.utc) - _DEDUPE_WINDOW
@@ -43,6 +44,7 @@ def _is_duplicate(
         AuditLog.status == status,
         AuditLog.created_at >= since,
     )
+    q = q.filter(AuditLog.details == details) if details else q.filter(AuditLog.details.is_(None))
     q = q.filter(AuditLog.user_id == user_id) if user_id else q.filter(AuditLog.user_id.is_(None))
     q = (
         q.filter(AuditLog.resource_id == resource_id)
@@ -128,7 +130,11 @@ def log_action(
         metadata: Arbitrary JSON (before/after diffs, counts, reasons, etc.).
     """
     try:
-        if _is_duplicate(db, user_id, action, resource_type, resource_id, status):
+        # A required (fail-closed) entry is the record itself: never skip it as a
+        # duplicate. Lookup errors land in the handler below and propagate for it.
+        if not raise_on_error and _is_duplicate(
+            db, user_id, action, resource_type, resource_id, status, details
+        ):
             return
         entry = AuditLog(
             id=f"al-{uuid.uuid4().hex[:12]}",
