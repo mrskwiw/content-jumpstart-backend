@@ -764,6 +764,22 @@ async def account_suspended_handler(request: Request, exc: AccountSuspendedError
     )
 
 
+from backend.services.credit_service import CreditPoolBusyError  # noqa: E402
+
+
+@app.exception_handler(CreditPoolBusyError)
+async def credit_pool_busy_handler(request: Request, exc: CreditPoolBusyError):
+    """A spend kept losing races for the shared credit pool → 503, retryable.
+
+    Not 402: the pool has the credits; the request just needs another try.
+    """
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(exc)},
+        headers={"Retry-After": "1"},
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """

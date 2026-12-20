@@ -423,6 +423,9 @@ def submit_visuals(
     except credit_service.InsufficientCreditsError as e:
         db.rollback()
         raise VisualsError(402, str(e))
+    except credit_service.CreditPoolBusyError as e:
+        db.rollback()
+        raise VisualsError(503, str(e))
     except Exception:
         db.rollback()
         raise

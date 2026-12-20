@@ -236,3 +236,58 @@ def test_files_zip_reports_what_it_really_contains(client, db_session, monkeypat
     assert r.status_code == 200
     assert r.headers["x-files-included"] == "3"
     assert r.headers["x-files-missing"] == "4"
+
+
+# ── Task 16 fix round 1 ─────────────────────────────────────────────────────
+
+
+def test_refused_team_invite_is_logged_not_swallowed(client, db_session, caplog):
+    owner = _user(db_session, "t16-lo")
+    team_service.ensure_personal_team(db_session, owner)
+    other = _user(db_session, "t16-busy")
+    team_service.ensure_personal_team(db_session, other)  # already on a team
+    with caplog.at_level("INFO", logger="backend.routers.teams"):
+        r = client.post(
+            "/api/teams/members",
+            json={"email": "t16-busy@example.com", "role": "viewer"},
+            headers=_hdr("t16-lo"),
+        )
+    assert r.status_code == 201  # still the generic answer
+    assert any("already belongs to a team" in rec.getMessage() for rec in caplog.records)
+
+
+def test_creating_a_superuser_is_a_security_event(client, db_session):
+    _user(db_session, "t16-su", superuser=True)
+    r = client.post(
+        "/api/admin/users",
+        json={
+            "email": "boss@example.com",
+            "password": "Passw0rdXy1",  # pragma: allowlist secret
+            "full_name": "Boss",
+            "is_superuser": True,
+        },
+        headers=_hdr("t16-su"),
+    )
+    assert r.status_code == 201, r.text
+    rows = _rows(db_session, resource_type="user", action="Created user")
+    assert len(rows) == 1 and rows[0].action_type == "security"
+    assert "superuser" in (rows[0].details or "").lower()
+
+
+def test_busy_credit_pool_answers_503_not_402(client, db_session, monkeypatch):
+    from backend.services import credit_lots
+
+    _user(db_session, "t16-cb", superuser=True)
+    _user(db_session, "t16-tgt")
+
+    def busy(*_a, **_k):
+        raise credit_lots.CreditPoolBusyError("credit pool is busy; retry")
+
+    monkeypatch.setattr(credit_lots, "consume_pool", busy)
+    r = client.post(
+        "/api/credits/admin/adjust",
+        json={"user_id": "t16-tgt", "amount": -5, "description": "clawback"},
+        headers=_hdr("t16-cb"),
+    )
+    assert r.status_code == 503, r.text
+    assert "busy" in r.json()["detail"].lower()

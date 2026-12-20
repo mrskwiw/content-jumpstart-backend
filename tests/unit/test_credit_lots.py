@@ -12,7 +12,7 @@ from backend.models.credit_lot import CreditLot
 from backend.services.credit_lots import (
     InsufficientCreditsError,
     available_balance,
-    consume_fefo,
+    consume_pool,
     expire_lots,
     grant,
 )
@@ -53,12 +53,12 @@ def test_available_balance_excludes_expired(db):
     assert available_balance(db, USER, now=NOW) == 300
 
 
-def test_consume_fefo_soonest_expiry_first(db):
+def test_consume_soonest_expiry_first(db):
     # top-up (never) + two allowances expiring at different times
     grant(db, USER, 100, "topup", expires_at=None)
     grant(db, USER, 100, "allowance", expires_at=NOW + timedelta(days=30))  # later
     grant(db, USER, 100, "allowance", expires_at=NOW + timedelta(days=5))  # soonest
-    consume_fefo(db, USER, 120, now=NOW)
+    consume_pool(db, 120, now=NOW)
     # soonest (5d) fully drained, then the 30d one takes the remainder, top-up untouched
     lots = {_days(lot, NOW): lot.remaining for lot in db.query(CreditLot).all()}
     assert lots[5] == 0
@@ -70,7 +70,7 @@ def test_consume_fefo_soonest_expiry_first(db):
 def test_consume_skips_expired_lots(db):
     grant(db, USER, 100, "allowance", expires_at=NOW - timedelta(days=1))  # expired
     grant(db, USER, 100, "topup", expires_at=None)
-    consume_fefo(db, USER, 50, now=NOW)
+    consume_pool(db, 50, now=NOW)
     # spend came from the live top-up, not the expired lot
     assert available_balance(db, USER, now=NOW) == 50
 
@@ -78,26 +78,26 @@ def test_consume_skips_expired_lots(db):
 def test_consume_insufficient_raises_and_no_partial_spend(db):
     grant(db, USER, 30, "topup")
     with pytest.raises(InsufficientCreditsError):
-        consume_fefo(db, USER, 100, now=NOW)
+        consume_pool(db, 100, now=NOW)
     # nothing was drawn down
     assert available_balance(db, USER, now=NOW) == 30
 
 
 def test_consume_rejects_nonpositive(db):
     with pytest.raises(ValueError):
-        consume_fefo(db, USER, 0)
+        consume_pool(db, 0)
 
 
 def test_session_usable_after_insufficient_error(db):
-    # Decision #201: consume_fefo does not commit/rollback and does not self-lock,
-    # so an insufficient-credits error leaves the caller's session fully usable
-    # (no wiped work, no held locks) — the caller owns the transaction.
+    # consume_pool does not commit/rollback, so an insufficient-credits error leaves
+    # the caller's session fully usable (no wiped work) — the caller owns the
+    # transaction. (With one user, the shared pool is that user's FEFO lots.)
     grant(db, USER, 30, "topup")
     with pytest.raises(InsufficientCreditsError):
-        consume_fefo(db, USER, 100, now=NOW)
+        consume_pool(db, 100, now=NOW)
     # the session still works: prior grant intact + a new grant + a valid consume
     grant(db, USER, 100, "topup")
-    consume_fefo(db, USER, 50, now=NOW)
+    consume_pool(db, 50, now=NOW)
     assert available_balance(db, USER, now=NOW) == 80  # 30 + 100 - 50
 
 
@@ -121,7 +121,7 @@ def test_spend_and_sweep_operate_on_disjoint_lots(db):
     # remaining — disjoint sets, so interleaving them can't corrupt balances.
     grant(db, USER, 100, "allowance", expires_at=NOW - timedelta(days=1))  # expired
     grant(db, USER, 200, "topup", expires_at=None)  # live
-    consume_fefo(db, USER, 150, now=NOW)  # spends only from the live top-up
+    consume_pool(db, 150, now=NOW)  # spends only from the live top-up
     swept = expire_lots(db, now=NOW)  # zeroes only the expired allowance
     assert swept == 1
     # live top-up: 200 - 150 = 50; expired allowance: reclaimed to 0

@@ -752,10 +752,12 @@ async def create_user(
         db,
         admin,
         action="Created user",
-        action_type="create",
+        # Minting an admin is a privilege grant, so it is a security event.
+        action_type="security" if new_user.is_superuser else "create",
         resource_type="user",
         resource_id=new_user.id,
         resource_name=new_user.email,
+        details=f"superuser={bool(new_user.is_superuser)}",
     )
 
     return UserResponse(

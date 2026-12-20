@@ -5,6 +5,7 @@ role / remove) requires an owner or admin role; anyone in the team can read it.
 Comments and approval gates (the rest of COLLAB-01) are separate future slices.
 """
 
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,6 +17,8 @@ from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.models.team import ROLE_OWNER
 from backend.services import audit_service, crud, team_service
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -165,8 +168,10 @@ def add_member(
     if target is not None:
         try:
             team_service.add_member(db, team_id, target, body.role)
-        except team_service.TeamError:
-            pass
+        except team_service.TeamError as exc:
+            # The caller still gets the generic answer (no registration oracle); the
+            # reason is kept server-side for support.
+            logger.info(f"Team invite to team {team_id} not applied: {exc}")
     membership = team_service.get_membership(db, current_user.id)
     from backend.models import Team
 

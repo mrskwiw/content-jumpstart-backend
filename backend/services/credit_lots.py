@@ -15,13 +15,13 @@ lapses and permanent credits are preserved. Expired lots are never spent.
 the existing ``purchase_credits(commit=False)`` webhook pattern, Bug #177) instead
 of a low-level helper silently committing or wiping unrelated pending changes.
 
-**Concurrency:** the helpers do NOT self-lock lot rows. Per-user credit
-operations are serialized by the **caller holding the ``User`` row ``FOR UPDATE``
-lock** — the established credit_service pattern (deduct/refund/purchase/admin all
-do ``db.query(User).with_for_update()``). ``consume_fefo`` therefore MUST be
-called while that lock is held. This deliberately avoids a lot-level ``FOR
-UPDATE``, which — combined with caller-owned transactions — would pin lock rows
-until the caller's transaction ends on the failure path (BUGS.md Decision #201).
+**Concurrency:** credits are one shared pool per instance (Bug #316), so a spend
+for one user draws other users' lots while holding only its own ``User`` row lock.
+Every writer to ``remaining`` is therefore an atomic SQL ``UPDATE`` — never an ORM
+read-modify-write, which could flush a stale value over a concurrent spend (Task 16
+review). ``consume_pool`` debits relatively with a guard
+(``remaining = remaining - :take WHERE remaining >= :take``); ``expire_lots`` sweeps
+with one ``UPDATE``. ``grant`` only inserts new rows.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import case, update
+from sqlalchemy import case, or_, update
 from sqlalchemy.orm import Session
 
 from ..models.credit_lot import CreditLot
@@ -37,6 +37,13 @@ from ..models.credit_lot import CreditLot
 
 class InsufficientCreditsError(Exception):
     """Raised when live lots can't cover a requested consumption."""
+
+
+class CreditPoolBusyError(Exception):
+    """Raised when a spend kept losing races for the same lots; the caller should retry."""
+
+
+MAX_POOL_ATTEMPTS = 5
 
 
 def _now(now: datetime | None) -> datetime:
@@ -77,54 +84,6 @@ def available_balance(db: Session, user_id: str, now: datetime | None = None) ->
     return sum(lot.remaining for lot in lots if _is_live(lot, at))
 
 
-def _fefo_lots(db: Session, user_id: str) -> list[CreditLot]:
-    """Lots in FEFO order: soonest expiry first, nulls last, then oldest first.
-
-    ``expires_at IS NULL`` sorts 0/1 so non-null (real expiries) come first and
-    never-expire lots come last — portable across SQLite and Postgres (avoids
-    relying on NULLS LAST).
-
-    No ``FOR UPDATE`` here: concurrency is serialized by the caller's ``User`` row
-    lock (see module docstring / Decision #201), so self-locking lots would only
-    pin rows across a failed spend without adding safety.
-    """
-    null_last = case((CreditLot.expires_at.is_(None), 1), else_=0)
-    return (
-        db.query(CreditLot)
-        .filter(CreditLot.user_id == user_id)
-        .order_by(null_last, CreditLot.expires_at, CreditLot.created_at)
-        .all()
-    )
-
-
-def consume_fefo(db: Session, user_id: str, amount: int, now: datetime | None = None) -> None:
-    """Draw ``amount`` credits from live lots, soonest-expiring first.
-
-    Must be called while the caller holds the ``User`` row ``FOR UPDATE`` lock
-    (the credit_service pattern) — that serializes concurrent spends. Raises
-    :class:`InsufficientCreditsError` (without mutating) if live lots can't cover
-    it; since no lot lock is taken and no mutation occurs before the check, a
-    raise leaves state clean and holds nothing.
-    """
-    if amount <= 0:
-        raise ValueError("consume amount must be positive")
-    at = _now(now)
-    lots = [lot for lot in _fefo_lots(db, user_id) if _is_live(lot, at)]
-
-    available = sum(lot.remaining for lot in lots)
-    if available < amount:
-        raise InsufficientCreditsError(f"insufficient credits: need {amount}, have {available}")
-
-    outstanding = amount
-    for lot in lots:
-        if outstanding <= 0:
-            break
-        take = min(lot.remaining, outstanding)
-        lot.remaining -= take
-        outstanding -= take
-    db.flush()  # surface within the caller's transaction; caller commits
-
-
 def pool_available(db: Session, now: datetime | None = None) -> int:
     """Sum of ``remaining`` across every user's live lots (the instance pool)."""
     at = _now(now)
@@ -142,22 +101,28 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
     row lock (the lot rows are also read ``FOR UPDATE`` on Postgres). If a guard
     loses a race, the debits already applied by this call are put back and the
     spend is retried against fresh state. Raises :class:`InsufficientCreditsError`
-    without leaving any partial debit behind.
+    when the pool cannot cover ``amount``, or :class:`CreditPoolBusyError` after
+    ``MAX_POOL_ATTEMPTS`` lost races; neither leaves a partial debit behind.
     """
     if amount <= 0:
         raise ValueError("consume amount must be positive")
     at = _now(now)
     null_last = case((CreditLot.expires_at.is_(None), 1), else_=0)
-    for _attempt in range(5):
-        lots = [
-            lot
-            for lot in db.query(CreditLot)
-            .filter(CreditLot.remaining > 0)
+    for _attempt in range(MAX_POOL_ATTEMPTS):
+        # populate_existing: a lot already in this session's identity map is
+        # refreshed from the row just read, not left at a stale ``remaining``.
+        # Expired lots are filtered in SQL so they are never locked.
+        lots = (
+            db.query(CreditLot)
+            .filter(
+                CreditLot.remaining > 0,
+                or_(CreditLot.expires_at.is_(None), CreditLot.expires_at > at),
+            )
             .order_by(null_last, CreditLot.expires_at, CreditLot.created_at, CreditLot.id)
             .with_for_update()
+            .populate_existing()
             .all()
-            if _is_live(lot, at)
-        ]
+        )
         available = sum(int(lot.remaining) for lot in lots)
         if available < amount:
             raise InsufficientCreditsError(f"insufficient credits: need {amount}, have {available}")
@@ -193,7 +158,7 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
             )
         for lot in lots:
             db.expire(lot)
-    raise InsufficientCreditsError("credit pool is busy; retry")
+    raise CreditPoolBusyError("credit pool is busy; retry")
 
 
 def expire_lots(db: Session, now: datetime | None = None) -> int:

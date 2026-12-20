@@ -26,12 +26,23 @@ class InsufficientCreditsError(Exception):
     pass
 
 
+class CreditPoolBusyError(Exception):
+    """Raised when a spend kept losing races for the shared pool; retrying will work.
+
+    Deliberately NOT an :class:`InsufficientCreditsError`: the pool has the credits,
+    so the API answers 503 "try again" (main.py), not 402.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Credits are busy — try again in a moment.")
+
+
 # ── Credit lots (S-01.4b-ii) ──────────────────────────────────────────────────
 # Credits are held as FEFO lots (backend/services/credit_lots.py): subscription
 # allowance rolls over 30 days then expires; top-ups never expire. `credit_balance`
 # on User is kept as a CACHED SUM of live lot remaining so the ~30 existing readers
-# and the API contract are unchanged. All mutators below run under the User row
-# FOR UPDATE lock (the invariant consume_fefo requires — Decision #201).
+# and the API contract are unchanged. Mutators take the User row FOR UPDATE lock;
+# lot rows themselves are only ever written with atomic SQL UPDATEs (credit_lots).
 
 
 def _has_lots(db: Session, user_id: str) -> bool:
@@ -177,8 +188,8 @@ def deduct_credits(
     if amount <= 0:
         raise ValueError("Deduction amount must be positive")
 
-    # Get user with row-level lock — serializes all credit ops for this user, so
-    # consume_fefo runs safely without its own lot lock (Decision #201).
+    # Lock the acting user and every un-migrated user (backfilled under the lock).
+    # Lots are debited by consume_pool's guarded atomic UPDATEs.
     user = _lock_for_spend(db, user_id)
     if not user:
         raise ValueError(f"User not found: {user_id}")
@@ -206,6 +217,8 @@ def deduct_credits(
         raise InsufficientCreditsError(
             f"Insufficient credits. Required: {amount}, Available: {pool_balance(db)}"
         )
+    except credit_lots.CreditPoolBusyError as exc:
+        raise CreditPoolBusyError() from exc
 
     _sync_cached_balance(db, user)
     user.total_credits_used += amount
@@ -382,28 +395,31 @@ def admin_adjust_credits(
         Created transaction record
 
     Raises:
-        ValueError: If user not found or insufficient credits for negative adjustment
+        ValueError: If user not found or the pool cannot cover a negative adjustment
+        CreditPoolBusyError: If a negative adjustment kept losing races for the pool
     """
     if amount == 0:
         raise ValueError("Adjustment amount cannot be zero")
 
-    # Get user with row-level lock
-    user = db.query(User).filter(User.id == user_id).with_for_update().first()
+    # Same lock set as a spend: the target plus every un-migrated user (backfilled).
+    user = _lock_for_spend(db, user_id)
     if not user:
         raise ValueError(f"User not found: {user_id}")
 
-    # Positive → grant an admin lot (non-expiring); negative → spend FEFO.
+    # Positive → grant an admin lot (non-expiring). Negative → draw from the shared
+    # pool through the same guarded atomic UPDATEs as a spend (Bug #316): an ORM
+    # read-modify-write here could write a stale ``remaining`` back over a
+    # concurrent spend that drew this user's lots while holding another user's lock.
     _ensure_lots_backfilled(db, user)
     if amount > 0:
         credit_lots.grant(db, user_id, amount, source="admin", expires_at=None)
     else:
         try:
-            credit_lots.consume_fefo(db, user_id, abs(amount))
+            credit_lots.consume_pool(db, abs(amount))
         except credit_lots.InsufficientCreditsError:
-            raise ValueError(
-                f"Cannot adjust by {amount}. User balance: "
-                f"{credit_lots.available_balance(db, user_id)}"
-            )
+            raise ValueError(f"Cannot adjust by {amount}. Pool balance: {pool_balance(db)}")
+        except credit_lots.CreditPoolBusyError as exc:
+            raise CreditPoolBusyError() from exc
         user.total_credits_used += abs(amount)
 
     _sync_cached_balance(db, user)

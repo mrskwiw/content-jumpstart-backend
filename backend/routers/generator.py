@@ -37,7 +37,7 @@ from src.validators.prompt_injection_defense import sanitize_prompt_input
 from src.utils.template_parser import template_parser
 from backend.services import credit_service
 from backend.services.account_state import AccountSuspendedError
-from backend.services.credit_service import InsufficientCreditsError
+from backend.services.credit_service import CreditPoolBusyError, InsufficientCreditsError
 from backend.services.run_guard import (
     ACTIVE_RUN_STATUSES,
     DELIVERED_LOG_PREFIX,
@@ -1989,7 +1989,9 @@ async def generate_all(
         # deduct_credits commits before re-reading its row, so an unexpected error
         # can come after the debit landed. If it did, the run is paid for: run it
         # (Codex review of aa33813). Known rejections raise before any write.
-        rejected = isinstance(charge_err, (InsufficientCreditsError, AccountSuspendedError))
+        rejected = isinstance(
+            charge_err, (InsufficientCreditsError, AccountSuspendedError, CreditPoolBusyError)
+        )
         recorded = None if rejected else _debit_recorded(db, run_id)
         if recorded is True:
             logger.warning(f"Run {run_id}: debit committed despite {charge_err!r}; proceeding")
