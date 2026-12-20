@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ROUTES } from '@/config/routes';
 import {
   ArrowLeft,
@@ -32,6 +32,7 @@ import { ProjectCostSummary, RunCostBreakdown } from '@/components/costs';
 import type { PostDraft, Project, Run, ProjectStatus } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
 import { PostViewDialog } from '@/components/projects/PostViewDialog';
+import { RegeneratePostDialog } from '@/components/projects/RegeneratePostDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { downloadHint } from '@/utils/deliverableDownload';
 import {
@@ -56,6 +57,8 @@ export default function ProjectDetail() {
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
   const [viewingPostId, setViewingPostId] = useState<string | null>(null);
+  const [regeneratingPost, setRegeneratingPost] = useState<PostWithMeta | null>(null);
+  const queryClient = useQueryClient();
 
   // Fetch project data
   const { data: project, isLoading: projectLoading, isError: projectError } = useQuery({
@@ -609,9 +612,14 @@ export default function ProjectDetail() {
                           >
                             <Eye className="inline h-3 w-3" /> View
                           </button>
-                          <button className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
-                            <RefreshCw className="inline h-3 w-3" /> Regen
-                          </button>
+                          {post.postFormat !== 'image' && (
+                            <button
+                              onClick={() => setRegeneratingPost(post)}
+                              className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+                            >
+                              <RefreshCw className="inline h-3 w-3" /> Regen
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -923,6 +931,19 @@ export default function ProjectDetail() {
           </div>
         )}
       </div>
+
+      {regeneratingPost && projectId && (
+        <RegeneratePostDialog
+          projectId={projectId}
+          postId={regeneratingPost.id}
+          targetPlatform={regeneratingPost.targetPlatform}
+          onClose={() => setRegeneratingPost(null)}
+          onRegenerated={() => {
+            queryClient.invalidateQueries({ queryKey: ['posts', 'project', projectId] });
+            queryClient.invalidateQueries({ queryKey: ['runs', projectId] });
+          }}
+        />
+      )}
 
       {viewingPostId && (
         <PostViewDialog

@@ -11,6 +11,7 @@ import * as clientsApi from '@/api/clients';
 import * as postsApi from '@/api/posts';
 import * as deliverablesApi from '@/api/deliverables';
 import * as runsApi from '@/api/runs';
+import * as generatorApi from '@/api/generator';
 import type { Post } from '@/types/domain';
 
 jest.mock('@/api/projects');
@@ -18,6 +19,7 @@ jest.mock('@/api/clients');
 jest.mock('@/api/posts');
 jest.mock('@/api/deliverables');
 jest.mock('@/api/runs');
+jest.mock('@/api/generator');
 // Cost panels are unrelated to this bug and would fetch through the (auto-mocked) costs API.
 jest.mock('@/components/costs', () => ({
   ProjectCostSummary: () => null,
@@ -113,6 +115,59 @@ describe('ProjectDetail Content tab post View/edit (Bug #304)', () => {
         content: NEW_TEXT,
         approve_override: false,
       })
+    );
+    expect(await screen.findByText(NEW_TEXT)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProjectDetail Content tab Regen (carried from Task 12a)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(projectsApi.projectsApi.get).mockResolvedValue({
+      id: 'project-123',
+      clientId: 'client-1',
+      name: 'Q1 Campaign',
+      status: 'ready',
+      platforms: ['linkedin'],
+      createdAt: new Date().toISOString(),
+    });
+    jest.mocked(clientsApi.clientsApi.list).mockResolvedValue([]);
+    jest.mocked(deliverablesApi.deliverablesApi.list).mockResolvedValue([]);
+    jest.mocked(runsApi.runsApi.listByProject).mockResolvedValue([]);
+    jest.mocked(postsApi.postsApi.list).mockResolvedValue(listOf(OLD_TEXT));
+    jest.mocked(generatorApi.generatorApi.regenerate).mockResolvedValue({ status: 'succeeded' } as never);
+  });
+
+  async function openContentTab() {
+    renderWithProviders(<ProjectDetail />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Content/ }));
+    await screen.findByText(OLD_TEXT);
+  }
+
+  it('asks for confirmation (with the credit cost) before regenerating, and does not spend if cancelled', async () => {
+    await openContentTab();
+    fireEvent.click(screen.getByRole('button', { name: /Regen/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/5 credits/);
+    expect(generatorApi.generatorApi.regenerate).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(generatorApi.generatorApi.regenerate).not.toHaveBeenCalled();
+  });
+
+  it('regenerates the single post on confirm and refreshes the list', async () => {
+    await openContentTab();
+    fireEvent.click(screen.getByRole('button', { name: /Regen/ }));
+    const dialog = await screen.findByRole('dialog');
+    jest.mocked(postsApi.postsApi.list).mockResolvedValue(listOf(NEW_TEXT));
+    fireEvent.click(within(dialog).getByRole('button', { name: /regenerate/i }));
+
+    await waitFor(() =>
+      expect(generatorApi.generatorApi.regenerate).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 'project-123', postIds: ['post-1'] })
+      )
     );
     expect(await screen.findByText(NEW_TEXT)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
