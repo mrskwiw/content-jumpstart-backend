@@ -575,3 +575,38 @@ def test_retry_run_rejects_charged_image_jobs(client, db_session, monkeypatch):
     db_session.commit()
     r = client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user))
     assert r.status_code == 400, r.text
+
+
+def test_retry_run_unblocks_child_of_finished_parent_in_one_step(client, db_session, monkeypatch):
+    """A failed stage whose parent already finished is queued by the retry itself (the parent's
+    completion hook won't fire again), carrying the parent's asset."""
+    import json
+
+    from backend.models.media import MediaJob
+
+    _dry_run(monkeypatch)
+    user = _make_user(db_session, "media-rt4@example.com", "user-mediart4")
+    admin = _make_user(db_session, "media-rt4a@example.com", "user-mediart4a", is_superuser=True)
+    root = client.post(
+        "/api/media/generate",
+        json={"pipeline": "talking_head", "spec": {"script": "hi"}, "confirm": True},
+        headers=_hdr(user),
+    ).json()["root_job"]
+    run_id = root["pipeline_run_id"]
+    client.post("/api/media/process-due", headers=_hdr(admin))  # stage 0 -> done, stage 1 queued
+    child = (
+        db_session.query(MediaJob)
+        .filter(MediaJob.pipeline_run_id == run_id, MediaJob.stage_index == 1)
+        .one()
+    )
+    child.status = "failed"
+    child.error_message = "boom"
+    db_session.commit()
+
+    r = client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user))
+    assert r.status_code == 200, r.text
+    assert r.json()["retried"] == 1
+    db_session.expire_all()
+    child = db_session.query(MediaJob).filter(MediaJob.id == child.id).one()
+    assert child.status in ("queued", "processing")
+    assert "_parent_asset_key" in json.loads(child.input_json)

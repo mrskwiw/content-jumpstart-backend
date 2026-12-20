@@ -1134,39 +1134,36 @@ def retry_run(db: Session, run_id: str, user_id: str) -> int:
     reset: List[MediaJob] = []
     for job in todo:
         parent_id = str(job.parent_job_id) if job.parent_job_id else None
-        deps = _depends_on_of(job) or ([parent_id] if parent_id else [])
-        target = "queued" if not deps else "awaiting_dependency"
+        fan_in = _depends_on_of(job)
+        values: dict = {
+            "status": "queued" if not (fan_in or parent_id) else "awaiting_dependency",
+            "error_message": None,
+            "external_id": None,
+            "retry_count": 0,
+            "output_asset_id": None,
+        }
+        parent = by_id.get(parent_id) if parent_id else None
+        if not fan_in and parent is not None and parent.status == "done":
+            # The parent's completion hook already ran, so nothing would unblock this child
+            # later: queue it now with the parent's asset, in the SAME transaction as the reset.
+            asset = db.query(MediaAsset).filter(MediaAsset.job_id == parent.id).first()
+            if asset is not None:
+                try:
+                    spec = json.loads(str(job.input_json or "{}")) or {}
+                except (TypeError, ValueError):
+                    spec = {}
+                spec["_parent_asset_key"] = asset.url
+                values.update(status="queued", input_json=json.dumps(spec))
         res = db.execute(
             update(MediaJob)
             .where(MediaJob.id == job.id, MediaJob.status.in_(("failed", "canceled")))
-            .values(
-                status=target,
-                error_message=None,
-                external_id=None,
-                retry_count=0,
-                output_asset_id=None,
-            )
+            .values(**values)
             .execution_options(synchronize_session=False)
         )
         if getattr(res, "rowcount", 0) == 1:
             reset.append(job)
     db.commit()
-    for job in reset:
-        db.refresh(job)
 
-    # A linear child whose parent already finished is unblocked here (the parent's
-    # completion hook already ran). Fan-in stages are promoted by the process_due sweep.
-    for job in reset:
-        parent = by_id.get(str(job.parent_job_id)) if job.parent_job_id else None
-        if (
-            job.status == "awaiting_dependency"
-            and parent is not None
-            and parent.status == "done"
-            and not _depends_on_of(job)
-        ):
-            asset = db.query(MediaAsset).filter(MediaAsset.job_id == parent.id).first()
-            if asset is not None:
-                _unblock_child(db, parent, asset)
     for job in reset:
         db.refresh(job)
         if job.status == "queued":
