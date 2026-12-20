@@ -79,6 +79,17 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
     );
   });
 
+  it('Bug #305: moves focus to the cost estimate once it appears', async () => {
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
+    renderPage();
+    const script = await screen.findByPlaceholderText(/what should it say/i);
+    await waitFor(() => expect(script).not.toBeDisabled());
+    fireEvent.change(script, { target: { value: 'Welcome to the team.' } });
+    fireEvent.click(screen.getByRole('button', { name: /estimate cost/i }));
+    const panel = await screen.findByLabelText('Cost estimate');
+    await waitFor(() => expect(panel).toHaveFocus());
+  });
+
   it('does not offer Image (Flux) here; it explains images come from posts and links to Content Review (#303)', async () => {
     mockedPipelines.mockResolvedValue(info(['gen_image', 'talking_head']));
     renderPage();

@@ -67,7 +67,8 @@ describe('Content Generation Flow Integration', () => {
     );
 
     await waitFor(() => {
-      const companyInput = screen.queryByLabelText(/company|business/i);
+      // Several profile fields (company name, business description) match now that labels are linked (#305).
+      const companyInput = screen.queryAllByLabelText(/company|business/i).length > 0;
       const headings = screen.queryAllByRole('heading');
       expect(companyInput || headings.length > 0).toBeTruthy();
     });

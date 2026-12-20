@@ -34,10 +34,10 @@ function GrantCreditsModal({
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <Gift className="h-5 w-5 text-primary-600 dark:text-primary-400" />
               Grant Free Credits
-            </h3>
+            </h2>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">🔒 Super Admin Only - Logged for audit</p>
           </div>
           <button onClick={onClose} disabled={isSubmitting} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300 disabled:opacity-50"><X className="h-5 w-5" /></button>
@@ -134,7 +134,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
       <div className="space-y-4">
         {/* Current Balance */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Credit Balance</h3>
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Credit Balance</h2>
           {creditBalance ? (
             <div className="space-y-4">
               <div className="flex items-center gap-4">
@@ -175,7 +175,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
 
         {/* Credit Packages */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h3>
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h2>
 
           {/* Refund notice + required acknowledgement (gates checkout) */}
           <div className="mb-4 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-900/10 p-3">
@@ -202,7 +202,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
               <div key={pkg.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4 hover:border-primary-400 dark:hover:border-primary-600 transition-colors">
                 <div className="flex justify-between items-start mb-3">
                   <div>
-                    <h4 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{pkg.name}</h4>
+                    <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{pkg.name}</h3>
                     {pkg.description && <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">{pkg.description}</p>}
                   </div>
                   {pkg.rate_per_credit < 0.1 && <span className="inline-flex items-center rounded-md bg-green-100 dark:bg-green-900/20 px-2 py-1 text-xs font-medium text-green-700 dark:text-green-400">Best Value</span>}
@@ -223,7 +223,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         {/* Payment History */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Payment History</h3>
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Payment History</h2>
             <button onClick={async () => { try { const url = await stripeApi.getBillingPortalUrl(`${window.location.origin}/dashboard/settings?tab=credits`); window.location.href = url; } catch { alert('Unable to open billing portal. Please try again.'); } }} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
               <CreditCard className="h-4 w-4" />Manage Billing
             </button>
@@ -249,7 +249,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
 
         {/* Transaction History */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Transaction History</h3>
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Transaction History</h2>
           {creditTransactions.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full">

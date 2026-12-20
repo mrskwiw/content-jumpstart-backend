@@ -346,10 +346,10 @@ export default function ProjectDetail() {
             <div className="grid gap-6 md:grid-cols-2">
               {/* Project Details */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <FileText className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Project Details
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   <div>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400">Project Name</p>
@@ -403,10 +403,10 @@ export default function ProjectDetail() {
 
               {/* Timeline */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <Clock className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Timeline
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   {(
                     [
@@ -428,10 +428,10 @@ export default function ProjectDetail() {
 
               {/* Quality Metrics */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <BarChart3 className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Quality Metrics
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   <div>
                     <div className="flex items-center justify-between">
@@ -474,10 +474,10 @@ export default function ProjectDetail() {
 
             {/* Brief Summary */}
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-              <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                 <FileText className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                 Brief Summary
-              </h3>
+              </h2>
               <div className="space-y-4">
                 {(
                   [
@@ -704,7 +704,7 @@ export default function ProjectDetail() {
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Latest QA Score</h3>
+                  <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Latest QA Score</h2>
                   <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
                     Batch QA (hooks, CTAs, length, SEO, headlines) from the most recent scored run
                   </p>
@@ -732,10 +732,10 @@ export default function ProjectDetail() {
             </div>
 
             <div className="rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-6">
-              <h4 className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-300">
+              <h3 className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-300">
                 <Flag className="h-5 w-5" />
                 Flagged Posts ({postQuality.flagged})
-              </h4>
+              </h3>
               <div className="mt-4 space-y-2">
                 {postQuality.flagged === 0 ? (
                   <p className="text-sm text-amber-800 dark:text-amber-300">No posts are flagged.</p>
@@ -863,13 +863,13 @@ export default function ProjectDetail() {
             {/* Generation Runs */}
             {projectRuns.length > 0 && (
               <div className="space-y-4">
-                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Generation Runs</h3>
+                <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Generation Runs</h2>
                 {projectRuns.map((run: Run) => (
                   <div key={run.id} className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                      <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                         Run {run.id.slice(0, 8)} • {safeFormatDate(run.startedAt)}
-                      </h4>
+                      </h3>
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
                         run.status === 'succeeded' ? 'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300' :
                         run.status === 'failed' ? 'bg-rose-100 dark:bg-rose-900/20 text-rose-800 dark:text-rose-300' :
@@ -887,7 +887,7 @@ export default function ProjectDetail() {
 
             {/* Activity Log */}
             <div className="space-y-4">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Project Activity</h3>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Project Activity</h2>
 
             <div className="space-y-3">
               {activityLog.length === 0 && (

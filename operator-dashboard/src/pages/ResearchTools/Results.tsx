@@ -50,6 +50,7 @@ export default function ResearchResults() {
           <Filter className="h-4 w-4 text-gray-400" />
 
           <select
+            aria-label="Filter by tool"
             value={filters.toolType}
             onChange={(e) => setFilters({ ...filters, toolType: e.target.value })}
             className="px-3 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500"
@@ -62,6 +63,7 @@ export default function ResearchResults() {
           </select>
 
           <select
+            aria-label="Date range"
             value={filters.dateRange}
             onChange={(e) => setFilters({ ...filters, dateRange: e.target.value })}
             className="px-3 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500"

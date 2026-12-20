@@ -16,7 +16,7 @@ export function PreferencesTab() {
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">UI Preferences</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">UI Preferences</h2>
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Theme</label>

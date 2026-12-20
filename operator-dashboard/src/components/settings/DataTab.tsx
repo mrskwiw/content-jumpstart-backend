@@ -97,9 +97,9 @@ export function DataTab() {
   return (
     <div className="space-y-4">
       <div className={card}>
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-1">
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-1">
           Download whole database
-        </h3>
+        </h2>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
           Everything in this workspace: every table as JSON, with passwords and other secrets
           redacted, plus a zip of the media and export files the records point at. Use it as a
@@ -124,7 +124,7 @@ export function DataTab() {
       </div>
 
       <div className={card}>
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-1">Close workspace</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-1">Close workspace</h2>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
           For a client exit. Closing signs everyone out and locks the workspace straight away.
           For {plan.data?.recovery_days ?? 30} days support can restore it if you ask; after that

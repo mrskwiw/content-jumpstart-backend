@@ -91,7 +91,7 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
             <ShieldCheck className="h-5 w-5 text-emerald-600" />
           )}
           <div>
-            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Quality Gate</h3>
+            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Quality Gate</h2>
             <p className="text-xs text-neutral-600 dark:text-neutral-400">
               Review all posts, edit inline, or regenerate flagged items before export.
             </p>
@@ -119,7 +119,7 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
         {/* Flagged Posts Section */}
         {hasFlags && (
           <div className="mt-4">
-            <h4 className="mb-2 text-xs font-semibold text-amber-900 dark:text-amber-100">Flagged Posts ({flagged.length})</h4>
+            <h3 className="mb-2 text-xs font-semibold text-amber-900 dark:text-amber-100">Flagged Posts ({flagged.length})</h3>
             <div className="space-y-2">
               {flagged.map((post) => (
                 <div key={post.id} className="rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3">
@@ -175,9 +175,9 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
         {/* Approved Posts Section */}
         {approved.length > 0 && (
           <div className="mt-4">
-            <h4 className="mb-2 text-xs font-semibold text-emerald-900 dark:text-emerald-100">
+            <h3 className="mb-2 text-xs font-semibold text-emerald-900 dark:text-emerald-100">
               Approved Posts ({approved.length})
-            </h4>
+            </h3>
             <div className="space-y-2">
               {approved.map((post) => (
                 <div key={post.id} className="rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-3">

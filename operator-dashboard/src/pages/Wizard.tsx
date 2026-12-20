@@ -505,7 +505,7 @@ export default function Wizard() {
           {/* Client Selection */}
           <Card>
             <CardContent className="p-6">
-              <h3 className="mb-4 text-lg font-semibold text-neutral-900 dark:text-neutral-100">Select Client</h3>
+              <h2 className="mb-4 text-lg font-semibold text-neutral-900 dark:text-neutral-100">Select Client</h2>
 
               {/* Toggle between new and existing */}
               <div className="mb-4 flex gap-2">
@@ -696,9 +696,9 @@ export default function Wizard() {
               />
               <Card>
                 <CardContent className="p-6">
-                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                  <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                     Quality Gate Preview
-                  </h3>
+                  </h2>
                   <p className="text-sm text-neutral-600 dark:text-neutral-400">
                     Generate posts to see quality analysis and validation results here.
                   </p>
@@ -772,7 +772,7 @@ export default function Wizard() {
       )}
 
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 shadow-sm">
-        <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Wizard Status</h3>
+        <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Wizard Status</h2>
         <div className="mt-2 space-y-1">
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             <strong>Project:</strong> {project?.name || projectId || 'Not created'}

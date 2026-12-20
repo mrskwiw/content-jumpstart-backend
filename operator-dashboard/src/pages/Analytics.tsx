@@ -51,6 +51,7 @@ export default function Analytics() {
         </div>
         <div className="flex items-center gap-2">
           <select
+            aria-label="Date range"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
             className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"

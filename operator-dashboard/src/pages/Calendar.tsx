@@ -406,12 +406,14 @@ export default function Calendar() {
             <div className="flex items-center gap-2">
               <button
                 onClick={goToPreviousMonth}
+                aria-label="Previous month"
                 className="inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button
                 onClick={goToNextMonth}
+                aria-label="Next month"
                 className="inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
               >
                 <ChevronRight className="h-4 w-4" />

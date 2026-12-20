@@ -68,9 +68,9 @@ export function PlatformSelector({ selected, onChange }: PlatformSelectorProps) 
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-1">
+        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-1">
           Target Platform
-        </h3>
+        </h2>
         <p className="text-sm text-neutral-600 dark:text-neutral-400">
           Select where you'll publish this content. This optimizes the generated posts for your platform.
         </p>
@@ -79,9 +79,9 @@ export function PlatformSelector({ selected, onChange }: PlatformSelectorProps) 
       <div className="space-y-6">
         {categories.map(category => (
           <div key={category.id}>
-            <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-3">
+            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-3">
               {category.label}
-            </h4>
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {category.platforms.map(platform => {
                 const Icon = platform.icon;

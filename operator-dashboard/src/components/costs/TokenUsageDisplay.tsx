@@ -76,9 +76,9 @@ export function TokenUsageDisplay({
     <div className="bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
       <div className="flex items-center gap-2 mb-3">
         <Zap className="h-4 w-4 text-slate-600 dark:text-slate-400" />
-        <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
           Token Usage
-        </h4>
+        </h3>
       </div>
 
       <div className="grid grid-cols-2 gap-3 text-sm">

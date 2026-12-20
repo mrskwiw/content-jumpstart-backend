@@ -369,7 +369,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
     <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-neutral-800 p-6 shadow-sm">
       <div className="mb-4 flex items-center gap-2">
         <Building2 className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-neutral-100">Client Profile</h3>
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-neutral-100">Client Profile</h2>
       </div>
       <p className="mb-6 text-sm text-slate-600 dark:text-neutral-400">
         Gather essential information about the client, their business, and their target audience.
@@ -389,7 +389,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
       <div className="space-y-6">
         {/* Company Name */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-companyName" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <User className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Company / Business Name
           </label>
@@ -408,11 +408,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Founder Name */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-founderName" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <User className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Founder / Primary Voice Name
           </label>
-          <input
+          <input id="profile-founderName"
             type="text"
             value={formData.founderName ?? ''}
             onChange={(e) => setFormData({ ...formData, founderName: e.target.value })}
@@ -426,7 +426,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Industry */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-industry" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <Building2 className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Industry
           </label>
@@ -448,11 +448,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Location */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-location" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <MapPin className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Location
           </label>
-          <input
+          <input id="profile-location"
             type="text"
             value={formData.location}
             onChange={(e) => setFormData({ ...formData, location: e.target.value })}
@@ -466,7 +466,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Business Description */}
         <div>
-          <label className="mb-1 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-businessDescription" className="mb-1 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
             <span className="flex items-center gap-2">
               <Building2 className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
               Business Description <span className="text-rose-500">*</span>
@@ -501,7 +501,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Ideal Customer */}
         <div>
-          <label className="mb-1 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-idealCustomer" className="mb-1 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
             <span className="flex items-center gap-2">
               <Target className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
               Target Audience <span className="text-rose-500">*</span>
@@ -534,7 +534,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Main Problem Solved */}
         <div>
-          <label className="mb-1 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-mainProblemSolved" className="mb-1 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
             <span className="flex items-center gap-2">
               <Lightbulb className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
               Main Problem Solved
@@ -566,11 +566,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Tone Preference */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-tonePreference" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <MessageSquare className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Tone Preference
           </label>
-          <select
+          <select id="profile-tonePreference"
             value={formData.tonePreference}
             onChange={(e) => setFormData({ ...formData, tonePreference: e.target.value })}
             className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 px-3 py-2 text-sm"
@@ -585,11 +585,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Tone to Avoid */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-toneToAvoid" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <MessageSquare className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Tone to Avoid
           </label>
-          <input
+          <input id="profile-toneToAvoid"
             type="text"
             value={formData.toneToAvoid ?? ''}
             onChange={(e) => setFormData({ ...formData, toneToAvoid: e.target.value })}
@@ -600,9 +600,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Brand Personality */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Brand Personality Traits</label>
+          <label htmlFor="profile-personalityTrait" className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Brand Personality Traits</label>
           <div className="flex gap-2">
-            <input
+            <input id="profile-personalityTrait"
               type="text"
               value={personalityTrait}
               onChange={(e) => setPersonalityTrait(e.target.value)}
@@ -627,11 +627,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Data Usage */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-dataUsage" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <Lightbulb className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Data & Statistics Usage
           </label>
-          <select
+          <select id="profile-dataUsage"
             value={formData.dataUsage ?? 'moderate'}
             onChange={(e) => setFormData({ ...formData, dataUsage: e.target.value })}
             className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 px-3 py-2 text-sm"
@@ -644,11 +644,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Posting Frequency */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-postingFrequency" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <MessageSquare className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Desired Posting Frequency
           </label>
-          <input
+          <input id="profile-postingFrequency"
             type="text"
             value={formData.postingFrequency ?? ''}
             onChange={(e) => setFormData({ ...formData, postingFrequency: e.target.value })}
@@ -659,11 +659,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Main CTA */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-mainCta" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <Target className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Primary Call to Action
           </label>
-          <input
+          <input id="profile-mainCta"
             type="text"
             value={formData.mainCta ?? ''}
             onChange={(e) => setFormData({ ...formData, mainCta: e.target.value })}
@@ -677,11 +677,11 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Measurable Results */}
         <div>
-          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-measurableResults" className="mb-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-neutral-200">
             <Lightbulb className="h-4 w-4 text-slate-600 dark:text-neutral-400" />
             Measurable Results / Proof Points
           </label>
-          <textarea
+          <textarea id="profile-measurableResults"
             value={formData.measurableResults ?? ''}
             onChange={(e) => setFormData({ ...formData, measurableResults: e.target.value })}
             placeholder="e.g., 90% of clients report lower anxiety, 47% of new clients are referrals, reduced sales cycle from 90 to 45 days"
@@ -695,9 +695,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Customer Pain Points */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Customer Pain Points</label>
+          <label htmlFor="profile-painPoint" className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Customer Pain Points</label>
           <div className="flex gap-2">
-            <input
+            <input id="profile-painPoint"
               type="text"
               value={painPoint}
               onChange={(e) => setPainPoint(e.target.value)}
@@ -729,14 +729,14 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* SEO Keywords */}
         <div>
-          <label className="mb-2 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-keyword" className="mb-2 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
             <span>SEO Keywords</span>
             <span className={`text-xs ${(formData.keywords || []).length >= 5 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-neutral-400'}`}>
               {(formData.keywords || []).length}/5 keywords {(formData.keywords || []).length >= 5 && '✓'}
             </span>
           </label>
           <div className="flex gap-2">
-            <input
+            <input id="profile-keyword"
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
@@ -773,14 +773,14 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Competitors */}
         <div>
-          <label className="mb-2 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
+          <label htmlFor="profile-competitor" className="mb-2 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-neutral-200">
             <span>Competitors</span>
             <span className={`text-xs ${(formData.competitors || []).length >= 1 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-neutral-400'}`}>
               {(formData.competitors || []).length}/5 competitors {(formData.competitors || []).length >= 1 && '✓'}
             </span>
           </label>
           <div className="flex gap-2">
-            <input
+            <input id="profile-competitor"
               type="text"
               value={competitor}
               onChange={(e) => setCompetitor(e.target.value)}
@@ -819,9 +819,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Customer Questions */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Common Customer Questions & Answers</label>
+          <label htmlFor="profile-question" className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Common Customer Questions & Answers</label>
           <div className="space-y-2">
-            <input
+            <input id="profile-question"
               type="text"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
@@ -830,6 +830,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             />
             <div className="flex gap-2">
               <textarea
+                aria-label="Answer to the customer question"
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
                 placeholder="Answer: Your response to this question..."
@@ -881,9 +882,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Stories */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Stories / Founder Journey / Customer Wins</label>
+          <label htmlFor="profile-story" className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Stories / Founder Journey / Customer Wins</label>
           <div className="flex gap-2">
-            <input
+            <input id="profile-story"
               type="text"
               value={story}
               onChange={(e) => setStory(e.target.value)}
@@ -908,9 +909,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
 
         {/* Misconceptions / Topics to Avoid */}
         <div>
-          <label className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Industry Misconceptions / Topics to Avoid</label>
+          <label htmlFor="profile-misconception" className="mb-2 block text-sm font-medium text-slate-800 dark:text-neutral-200">Industry Misconceptions / Topics to Avoid</label>
           <div className="flex gap-2">
-            <input
+            <input id="profile-misconception"
               type="text"
               value={misconception}
               onChange={(e) => setMisconception(e.target.value)}

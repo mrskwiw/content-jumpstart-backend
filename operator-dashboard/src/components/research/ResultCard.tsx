@@ -28,9 +28,9 @@ export const ResultCard = memo(function ResultCard({ result, onView, onDownload 
         <div className="flex-1">
           {/* Tool Name and Status */}
           <div className="flex items-center gap-2 mb-2">
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {result.toolLabel || result.toolName}
-            </h3>
+            </h2>
             <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 rounded">
               <CheckCircle2 className="h-3 w-3" />
               Completed

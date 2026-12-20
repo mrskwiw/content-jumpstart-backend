@@ -73,9 +73,9 @@ export function ProjectCostSummary({ projectId }: ProjectCostSummaryProps) {
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-2">
           <DollarSign className="h-5 w-5 text-slate-600 dark:text-slate-400" />
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
             API Cost Summary
-          </h3>
+          </h2>
         </div>
         <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
           {formatCost(costs.totalCostUsd)}

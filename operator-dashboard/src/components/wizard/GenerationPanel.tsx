@@ -256,7 +256,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 shadow-sm">
       <div className="flex items-center justify-between">
         <div className="flex-1">
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Generate All</h3>
+          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Generate All</h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             {statusMessage || 'Run full batch generation for this project.'}
           </p>

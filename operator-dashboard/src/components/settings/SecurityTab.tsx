@@ -49,7 +49,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Change Password</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Change Password</h2>
         {success ? (
           <div className="space-y-4">
             <p className="text-sm text-green-700 dark:text-green-400">Your password has been updated. For your security, all sessions have been signed out — please sign in again with your new password.</p>
@@ -139,7 +139,7 @@ export function SecurityTab() {
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Session Management</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Session Management</h2>
         <div className="space-y-3">
           <div className="flex items-center justify-between text-sm">
             <span className="text-neutral-700 dark:text-neutral-300">Active Session</span>
@@ -154,7 +154,7 @@ export function SecurityTab() {
       </div>
 
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Password & Authentication</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Password & Authentication</h2>
         <div className="space-y-3">
           <button onClick={() => setShowChangePassword(true)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700">Change Password</button>
           {/* BUGS #172: real TOTP enrollment, replacing a toggle that was wired to nothing. */}
@@ -165,7 +165,7 @@ export function SecurityTab() {
       </div>
 
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Data & Privacy</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Data & Privacy</h2>
         <div className="space-y-3">
           <button onClick={handleMyExport} disabled={exportingMine}
             className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-left disabled:opacity-60">

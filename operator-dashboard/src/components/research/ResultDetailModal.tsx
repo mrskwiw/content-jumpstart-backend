@@ -2,6 +2,7 @@ import { ResearchResult } from '@/types/domain';
 import { X, Download, FileText, Code2, Info, Loader2 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { researchApi } from '@/api/research';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 
 interface ResultDetailModalProps {
   result: ResearchResult;
@@ -85,20 +86,25 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <AccessibleOverlay
+      open
+      onClose={onClose}
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+    >
       <div className="bg-white dark:bg-neutral-900 rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-neutral-700">
           <div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
+            <OverlayTitle className="text-xl font-bold text-gray-900 dark:text-gray-100">
               {result.toolLabel || 'Research Result'}
-            </h2>
+            </OverlayTitle>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
               {new Date(result.createdAt).toLocaleString()}
             </p>
           </div>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
           >
             <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
@@ -198,7 +204,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 

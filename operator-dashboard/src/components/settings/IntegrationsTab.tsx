@@ -1,5 +1,6 @@
 import { useAutoRefreshInterval } from '@/hooks/usePreferences';
 import apiClient from '@/api/client';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
@@ -88,11 +89,11 @@ function formatTimeAgo(dateString?: string) {
 function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => void; onSubmit: (name: string) => void; isSubmitting: boolean }) {
   const [name, setName] = useState('');
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay open onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Create API Key</h3>
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Create API Key</OverlayTitle>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">Generate a new API key for integrations</p>
           </div>
           <button onClick={onClose} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
@@ -101,8 +102,8 @@ function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => vo
         </div>
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Key Name</label>
-            <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="e.g., Production API Key" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
+            <label htmlFor="new-api-key-name" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Key Name</label>
+            <input id="new-api-key-name" type="text" value={name} onChange={e => setName(e.target.value)} placeholder="e.g., Production API Key" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
           </div>
           <div className="rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3">
             <div className="flex gap-2">
@@ -119,7 +120,7 @@ function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => vo
           </button>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 
@@ -163,13 +164,13 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay open onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <div className="rounded-lg bg-neutral-100 dark:bg-neutral-800 p-2"><Icon className="h-5 w-5 text-neutral-600 dark:text-neutral-400" /></div>
             <div>
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Configure {integration.name}</h3>
+              <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Configure {integration.name}</OverlayTitle>
               <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">Integration settings and credentials</p>
             </div>
           </div>
@@ -179,9 +180,9 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
         {isWebSearch ? (
           <div className="space-y-4 mb-6">
             <div>
-              <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">API Key</label>
+              <label htmlFor="integration-api-key" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">API Key</label>
               <div className="relative">
-                <input type={showKey ? 'text' : 'password'} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={`Enter your ${integration.name} API key`} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 pr-10 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
+                <input id="integration-api-key" type={showKey ? 'text' : 'password'} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={`Enter your ${integration.name} API key`} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 pr-10 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
                 <button aria-label={showKey ? 'Hide API key' : 'Show API key'} type="button" onClick={() => setShowKey(!showKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300">
                   {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -242,7 +243,7 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
           )}
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 

@@ -68,7 +68,7 @@ const CardTitle = React.forwardRef<
   HTMLHeadingElement,
   React.HTMLAttributes<HTMLHeadingElement>
 >(({ className, ...props }, ref) => (
-  <h3
+  <h2
     ref={ref}
     className={clsx(
       'text-lg font-semibold leading-none tracking-tight text-neutral-900 dark:text-neutral-100',

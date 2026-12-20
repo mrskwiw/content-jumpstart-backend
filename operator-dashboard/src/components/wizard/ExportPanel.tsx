@@ -64,7 +64,7 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Export Package</h3>
+          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Export Package</h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400">Select file format for your content package.</p>
         </div>
         <button
@@ -134,9 +134,9 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
           <div className="flex items-start gap-3">
             <Info className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
             <div className="flex-1">
-              <h4 className="text-sm font-semibold text-amber-900 dark:text-amber-100 mb-2">
+              <h3 className="text-sm font-semibold text-amber-900 dark:text-amber-100 mb-2">
                 Research Results to Include
-              </h4>
+              </h3>
               <div className="flex items-center gap-4 mb-3 text-sm text-amber-800 dark:text-amber-200">
                 <span className="flex items-center gap-1.5">
                   <FlaskConical className="h-4 w-4" />

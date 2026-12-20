@@ -49,9 +49,9 @@ export function ExtractedFieldsPreview({ fields, onEdit }: ExtractedFieldsPrevie
   return (
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+        <h2 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
           Extracted Information
-        </h3>
+        </h2>
         {onEdit && (
           <button
             onClick={onEdit}

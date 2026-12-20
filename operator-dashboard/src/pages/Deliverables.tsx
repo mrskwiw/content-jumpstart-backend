@@ -242,6 +242,7 @@ export default function Deliverables() {
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
             <input
               type="text"
+              aria-label="Search deliverables"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by path, ID, client, or project..."
@@ -254,6 +255,7 @@ export default function Deliverables() {
             <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2">
               <Filter className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
               <select
+                aria-label="Filter by status"
                 className="bg-transparent text-sm text-neutral-800 dark:text-neutral-200 outline-none"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as DeliverableStatus | '')}
@@ -268,6 +270,7 @@ export default function Deliverables() {
             <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2">
               <FileText className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
               <select
+                aria-label="Filter by format"
                 className="bg-transparent text-sm text-neutral-800 dark:text-neutral-200 outline-none"
                 value={formatFilter}
                 onChange={(e) => setFormatFilter(e.target.value)}

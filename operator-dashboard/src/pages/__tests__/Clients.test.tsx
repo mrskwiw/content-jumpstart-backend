@@ -151,4 +151,10 @@ describe('Clients Page', () => {
     expect(activeClients).not.toHaveTextContent(/\b0\b/);
     expect(screen.queryByText('No activity')).not.toBeInTheDocument();
   });
+
+  it('labels the search box and status filter for assistive tech (#305)', async () => {
+    renderWithProviders(<Clients />);
+    expect(await screen.findByRole('textbox', { name: /search clients/i })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /filter by status/i })).toBeInTheDocument();
+  });
 });

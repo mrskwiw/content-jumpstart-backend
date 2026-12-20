@@ -579,10 +579,10 @@ export default function ClientDetail() {
             <div className="grid gap-6 md:grid-cols-2">
               {/* Contact Information */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <User className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Contact Information
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   <div>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400">Company Name</p>
@@ -599,10 +599,10 @@ export default function ClientDetail() {
 
               {/* Business Details */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <Building2 className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Business Details
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   <div>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400">Industry</p>
@@ -623,11 +623,12 @@ export default function ClientDetail() {
 
             {/* Custom Notes */}
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-              <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                 <MessageSquare className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                 Custom Notes
-              </h3>
+              </h2>
               <textarea
+                aria-label="Custom notes"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Add notes about this client..."
@@ -756,7 +757,7 @@ export default function ClientDetail() {
           <div className="space-y-6">
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
               <div className="mb-6">
-                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Client Research Tools</h3>
+                <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Client Research Tools</h2>
                 <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                   Gather intelligence about this client before starting projects. Research results are stored with the client profile.
                 </p>
@@ -766,10 +767,10 @@ export default function ClientDetail() {
               <div className="grid gap-4 md:grid-cols-2">
                 {/* Voice Analysis */}
                 <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4">
-                  <h4 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
+                  <h3 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
                     <MessageSquare className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                     Voice Analysis
-                  </h4>
+                  </h3>
                   <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                     Analyze brand voice from existing content samples. Determines tone, readability, and voice dimensions.
                   </p>
@@ -791,10 +792,10 @@ export default function ClientDetail() {
 
                 {/* Brand Archetype */}
                 <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4">
-                  <h4 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
+                  <h3 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
                     <User className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                     Brand Archetype
-                  </h4>
+                  </h3>
                   <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                     Identify brand personality type (Expert, Friend, Innovator, etc.) to guide content creation.
                   </p>
@@ -816,10 +817,10 @@ export default function ClientDetail() {
 
                 {/* Competitive Analysis */}
                 <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4">
-                  <h4 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
+                  <h3 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
                     <Building2 className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                     Competitive Analysis
-                  </h4>
+                  </h3>
                   <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                     Analyze competitors' content strategies and positioning to find differentiation opportunities.
                   </p>
@@ -841,10 +842,10 @@ export default function ClientDetail() {
 
                 {/* Market Trends */}
                 <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4">
-                  <h4 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
+                  <h3 className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
                     <Globe className="h-4 w-4 text-primary-600 dark:text-primary-400" />
                     Market Trends
-                  </h4>
+                  </h3>
                   <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                     Research current industry trends and topics to inform content strategy.
                   </p>
@@ -867,7 +868,7 @@ export default function ClientDetail() {
 
               {/* Research History */}
               <div className="mt-6 border-t border-neutral-200 dark:border-neutral-700 pt-6">
-                <h4 className="mb-4 font-medium text-neutral-900 dark:text-neutral-100">Research History</h4>
+                <h3 className="mb-4 font-medium text-neutral-900 dark:text-neutral-100">Research History</h3>
 
                 {isLoadingResearch ? (
                   <div className="flex justify-center p-8">
@@ -972,7 +973,7 @@ export default function ClientDetail() {
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
               <div className="mb-6 flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Client Success Stories</h3>
+                  <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Client Success Stories</h2>
                   <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                     Mined customer stories for content generation. Stories are automatically saved from Story Mining research.
                   </p>
@@ -1018,9 +1019,9 @@ export default function ClientDetail() {
                       <div className="flex items-start justify-between">
                         <div className="flex-1">
                           <div className="flex items-center gap-3">
-                            <h4 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                            <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
                               {story.title || 'Untitled Story'}
-                            </h4>
+                            </h3>
                             {story.storyType && (
                               <span className="inline-flex items-center rounded-full bg-primary-100 dark:bg-primary-900/20 px-2.5 py-0.5 text-xs font-medium text-primary-800 dark:text-primary-300">
                                 {story.storyType.replace(/_/g, ' ')}
@@ -1300,7 +1301,7 @@ export default function ClientDetail() {
         {activeTab === 'communication' && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Communication Log</h3>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Communication Log</h2>
               <button
                 onClick={() => setNewCommDialogOpen(true)}
                 className="rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600"
@@ -1423,9 +1424,9 @@ export default function ClientDetail() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="w-full max-w-lg rounded-lg bg-white dark:bg-neutral-900 p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                 {selectedTool?.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
-              </h3>
+              </h2>
               <button
                 onClick={handleDialogCancel}
                 className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300"

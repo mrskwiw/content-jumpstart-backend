@@ -265,4 +265,10 @@ describe('Calendar Page', () => {
       expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
     });
   });
+
+  it('gives the icon-only month navigation buttons accessible names (#305)', () => {
+    renderWithProviders(<Calendar />);
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeInTheDocument();
+  });
 });

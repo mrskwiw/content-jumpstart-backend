@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AccessibleOverlay, OverlayTitle } from './AccessibleOverlay';
 
 interface DialogProps {
   open: boolean;
@@ -7,10 +8,10 @@ interface DialogProps {
 }
 
 export function Dialog({ open, onOpenChange, children }: DialogProps) {
-  if (!open) return null;
-
   return (
-    <div
+    <AccessibleOverlay
+      open={open}
+      onClose={() => onOpenChange(false)}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       onClick={() => onOpenChange(false)}
     >
@@ -20,7 +21,7 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
       >
         {children}
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 
@@ -46,7 +47,11 @@ interface DialogTitleProps {
 }
 
 export function DialogTitle({ children }: DialogTitleProps) {
-  return <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{children}</h2>;
+  return (
+    <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+      {children}
+    </OverlayTitle>
+  );
 }
 
 interface DialogDescriptionProps {

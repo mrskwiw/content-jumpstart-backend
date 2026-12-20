@@ -76,7 +76,7 @@ export function ImagePostsSelector({ value, onChange }: ImagePostsSelectorProps)
       <div className="flex items-start gap-3">
         <ImageIcon className="mt-0.5 h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" />
         <div className="flex-1">
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Image posts</h3>
+          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Image posts</h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             Posts whose content is an image, for Instagram, Pinterest and other visual feeds. You
             choose each image in the Visuals step.

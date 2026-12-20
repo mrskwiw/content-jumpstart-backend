@@ -62,6 +62,13 @@ export default function AppLayout() {
 
   return (
     <div data-testid="app-layout-root" className={`min-h-screen bg-neutral-50 dark:bg-neutral-950${compactView ? ' compact' : ''}`}>
+      {/* Bug #305: first focusable element - lets keyboard users bypass the header and nav. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-700 focus:shadow-lg focus:ring-2 focus:ring-primary-500 dark:focus:bg-neutral-900 dark:focus:text-primary-300"
+      >
+        Skip to main content
+      </a>
       <header className="border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
         <div className="mx-auto flex h-14 items-center justify-between px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2">
@@ -192,7 +199,7 @@ export default function AppLayout() {
             </div>
           </nav>
         </aside>
-        <main className="flex-1">
+        <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </main>
       </div>

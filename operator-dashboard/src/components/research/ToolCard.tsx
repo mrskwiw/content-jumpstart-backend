@@ -74,9 +74,9 @@ export const ToolCard = memo(function ToolCard({ tool, isSelected, onToggle, exe
       </div>
 
       {/* Tool Name */}
-      <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
+      <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
         {tool.label}
-      </h3>
+      </h2>
 
       {/* Credit Cost */}
       <div className="flex items-center gap-1.5 text-2xl font-bold text-blue-600 dark:text-blue-400 mb-2">

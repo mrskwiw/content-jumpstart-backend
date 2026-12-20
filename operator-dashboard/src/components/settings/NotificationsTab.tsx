@@ -2,7 +2,7 @@ export function NotificationsTab() {
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Email Notifications</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Email Notifications</h2>
         <div className="space-y-4">
           {[
             { id: 'deliverable_ready', label: 'Deliverable ready for client', default: true },
@@ -22,7 +22,7 @@ export function NotificationsTab() {
       </div>
 
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">In-App Notifications</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">In-App Notifications</h2>
         <div className="space-y-4">
           {[
             { id: 'desktop_notifications', label: 'Desktop notifications', default: false },

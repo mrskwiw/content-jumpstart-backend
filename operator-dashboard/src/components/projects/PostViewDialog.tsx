@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { postsApi } from '@/api/posts';
+import { AccessibleOverlay } from '@/components/ui/AccessibleOverlay';
 import { PostEditor } from '@/components/deliverables/PostEditor';
 import { invalidatePostQueries } from '@/utils/postQueries';
 
@@ -42,23 +42,15 @@ export function PostViewDialog({ postId, index, total, onClose }: PostViewDialog
     },
   });
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   return (
-    <div
+    <AccessibleOverlay
+      open
+      onClose={onClose}
+      title="Post"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onClick={onClose}
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Post"
         className="flex h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg bg-white shadow-xl dark:bg-neutral-900"
         onClick={(e) => e.stopPropagation()}
       >
@@ -78,6 +70,6 @@ export function PostViewDialog({ postId, index, total, onClose }: PostViewDialog
           />
         )}
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }

@@ -199,6 +199,7 @@ export default function Projects() {
             <div className="flex flex-1 flex-col gap-2 sm:flex-row">
               <div className="flex flex-1 items-center gap-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-3 py-2">
                 <input
+                  aria-label="Search projects"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search projects, ids, or clients"
@@ -208,6 +209,7 @@ export default function Projects() {
               <div className="flex items-center gap-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2">
                 <Filter className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
                 <select
+                  aria-label="Filter by status"
                   className="bg-transparent text-sm text-neutral-800 dark:text-neutral-200 outline-none"
                   value={status}
                   onChange={(e) => setStatus(e.target.value as ProjectStatus | '')}

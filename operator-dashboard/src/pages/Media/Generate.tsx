@@ -79,6 +79,13 @@ export default function MediaGenerate() {
   // not swallowed by a disabled button. Set on a submit attempt, cleared as the user fixes them.
   const [submitted, setSubmitted] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
+  const estimateRef = useRef<HTMLDivElement>(null);
+
+  // Bug #305: once an estimate arrives, move focus to it so keyboard / screen-reader
+  // users land on the cost and the Confirm button instead of being left on "Estimate".
+  useEffect(() => {
+    if (estimate) estimateRef.current?.focus();
+  }, [estimate]);
 
   const isAudioOp = AUDIO_OPS.some((o) => o.id === choice);
 
@@ -319,7 +326,7 @@ export default function MediaGenerate() {
       </Card>
 
       {estimate && (
-        <Card>
+        <Card ref={estimateRef} tabIndex={-1} aria-label="Cost estimate" className="outline-none">
           <CardHeader>
             <CardTitle>Estimate — {usd(estimate.total_cost_cents)}</CardTitle>
           </CardHeader>

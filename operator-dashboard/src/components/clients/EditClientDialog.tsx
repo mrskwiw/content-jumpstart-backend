@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { X, Loader2, User, Save } from 'lucide-react';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { Client } from '@/types/domain';
 import type { UpdateClientInput } from '@/api/clients';
 
@@ -105,7 +106,7 @@ export function EditClientDialog({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
+    <AccessibleOverlay open={open} onClose={handleCancel} className="fixed inset-0 z-50 overflow-hidden">
       <div className="absolute inset-0 bg-black/50 transition-opacity" onClick={handleCancel} />
       <div className="absolute inset-y-0 right-0 flex max-w-full pl-10">
         <div className="w-screen max-w-2xl">
@@ -117,11 +118,11 @@ export function EditClientDialog({
                     <User className="h-5 w-5 text-primary-600 dark:text-primary-400" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Edit Client</h2>
+                    <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Edit Client</OverlayTitle>
                     <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">Update client information and profile details</p>
                   </div>
                 </div>
-                <button onClick={handleCancel} className="rounded-lg p-2 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
+                <button onClick={handleCancel} aria-label="Close" className="rounded-lg p-2 text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
                   <X className="h-5 w-5" />
                 </button>
               </div>
@@ -130,39 +131,39 @@ export function EditClientDialog({
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wide">Basic Information</h3>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Company Name <span className="text-red-500">*</span></label>
-                  <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Company name" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-1" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Company Name <span className="text-red-500">*</span></label>
+                  <input id="edit-client-field-1" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Company name" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Email</label>
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="contact@company.com" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-2" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Email</label>
+                  <input id="edit-client-field-2" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="contact@company.com" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Industry</label>
-                  <input type="text" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="e.g., SaaS, Healthcare, Finance" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-3" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Industry</label>
+                  <input id="edit-client-field-3" type="text" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="e.g., SaaS, Healthcare, Finance" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Location</label>
-                  <input type="text" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g., San Francisco, CA" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-4" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Location</label>
+                  <input id="edit-client-field-4" type="text" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g., San Francisco, CA" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
               </div>
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wide">Business Profile</h3>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Business Description</label>
-                  <textarea value={businessDescription} onChange={(e) => setBusinessDescription(e.target.value)} placeholder="What does this business do?" rows={3} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-5" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Business Description</label>
+                  <textarea id="edit-client-field-5" value={businessDescription} onChange={(e) => setBusinessDescription(e.target.value)} placeholder="What does this business do?" rows={3} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Ideal Customer</label>
-                  <textarea value={idealCustomer} onChange={(e) => setIdealCustomer(e.target.value)} placeholder="Who is the ideal customer?" rows={2} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-6" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Ideal Customer</label>
+                  <textarea id="edit-client-field-6" value={idealCustomer} onChange={(e) => setIdealCustomer(e.target.value)} placeholder="Who is the ideal customer?" rows={2} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Main Problem Solved</label>
-                  <textarea value={mainProblemSolved} onChange={(e) => setMainProblemSolved(e.target.value)} placeholder="What problem does this business solve?" rows={2} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-7" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Main Problem Solved</label>
+                  <textarea id="edit-client-field-7" value={mainProblemSolved} onChange={(e) => setMainProblemSolved(e.target.value)} placeholder="What problem does this business solve?" rows={2} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Tone Preference</label>
-                  <select value={tonePreference} onChange={(e) => setTonePreference(e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400">
+                  <label htmlFor="edit-client-field-8" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Tone Preference</label>
+                  <select id="edit-client-field-8" value={tonePreference} onChange={(e) => setTonePreference(e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400">
                     <option value="">Select tone...</option>
                     <option value="professional">Professional</option>
                     <option value="casual">Casual</option>
@@ -175,24 +176,24 @@ export function EditClientDialog({
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wide">Marketing Details</h3>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Platforms (comma-separated)</label>
-                  <input type="text" value={platforms.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setPlatforms)} placeholder="linkedin, twitter, blog" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-9" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Platforms (comma-separated)</label>
+                  <input id="edit-client-field-9" type="text" value={platforms.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setPlatforms)} placeholder="linkedin, twitter, blog" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Keywords (comma-separated)</label>
-                  <input type="text" value={keywords.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setKeywords)} placeholder="saas, productivity, automation" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-10" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Keywords (comma-separated)</label>
+                  <input id="edit-client-field-10" type="text" value={keywords.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setKeywords)} placeholder="saas, productivity, automation" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Competitors (comma-separated)</label>
-                  <input type="text" value={competitors.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setCompetitors)} placeholder="CompanyA, CompanyB, CompanyC" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-11" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Competitors (comma-separated)</label>
+                  <input id="edit-client-field-11" type="text" value={competitors.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setCompetitors)} placeholder="CompanyA, CompanyB, CompanyC" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Customer Pain Points (comma-separated)</label>
-                  <input type="text" value={customerPainPoints.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setCustomerPainPoints)} placeholder="high costs, slow process, poor support" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-12" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Customer Pain Points (comma-separated)</label>
+                  <input id="edit-client-field-12" type="text" value={customerPainPoints.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setCustomerPainPoints)} placeholder="high costs, slow process, poor support" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Customer Questions (comma-separated)</label>
-                  <input type="text" value={customerQuestions.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setCustomerQuestions)} placeholder="How much does it cost?, Is it easy to use?" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <label htmlFor="edit-client-field-13" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Customer Questions (comma-separated)</label>
+                  <input id="edit-client-field-13" type="text" value={customerQuestions.join(', ')} onChange={(e) => handleArrayInput(e.target.value, setCustomerQuestions)} placeholder="How much does it cost?, Is it easy to use?" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
                 </div>
               </div>
             </div>
@@ -217,6 +218,6 @@ export function EditClientDialog({
           </div>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }

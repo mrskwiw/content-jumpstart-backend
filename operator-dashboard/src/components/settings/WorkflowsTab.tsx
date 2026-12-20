@@ -55,7 +55,7 @@ export function WorkflowsTab() {
         <div key={rule.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{rule.name}</h3>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{rule.name}</h2>
               <label className="relative inline-flex cursor-pointer items-center">
                 <input type="checkbox" checked={rule.enabled} onChange={e => toggleWorkflowMutation.mutate({ id: rule.id, enabled: e.target.checked })} className="peer sr-only" />
                 <div className="peer h-6 w-11 rounded-full bg-neutral-200 dark:bg-neutral-700 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 dark:border-neutral-600 after:bg-white dark:after:bg-neutral-300 after:transition-all after:content-[''] peer-checked:bg-primary-600 dark:peer-checked:bg-primary-500 peer-checked:after:translate-x-full peer-checked:after:border-white"></div>
@@ -75,7 +75,7 @@ export function WorkflowsTab() {
 
             {rule.config && (
               <div className="space-y-4 pt-4 border-t border-neutral-200 dark:border-neutral-700">
-                <h4 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">Configuration</h4>
+                <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">Configuration</h3>
                 {rule.config.qualityThreshold !== undefined && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
