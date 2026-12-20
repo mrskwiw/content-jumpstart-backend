@@ -7,6 +7,7 @@ superuser-gated (called by a scheduled worker with an admin token).
 """
 
 import os
+import re
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -164,6 +165,24 @@ def list_platforms():
     }
 
 
+_BLUESKY_AUTH_ERROR = re.compile(r"^Bluesky auth (\d{3}):")
+
+
+def friendly_connect_error(platform: str, error: Optional[str], retryable: bool) -> str:
+    """User-facing text for a failed credential check, hiding raw upstream payloads (Bug #311)."""
+    if platform == "bluesky" and error:
+        m = _BLUESKY_AUTH_ERROR.match(error)
+        if m and not retryable:
+            return (
+                "Bluesky rejected that handle or app password. Use your full handle "
+                "(for example name.bsky.social) and an app password created in Bluesky "
+                "Settings, not your account password."
+            )
+        if m or retryable:
+            return "Bluesky could not be reached right now. Please try again in a few minutes."
+    return error or "Credential verification failed"
+
+
 @router.post("/credentials", response_model=CredentialOut, status_code=201)
 def connect_account(
     body: CredentialCreate,
@@ -186,7 +205,8 @@ def connect_account(
         # bad-credential error. Only a definitive rejection maps to 400.
         status = 502 if check.retryable else 400
         raise HTTPException(
-            status_code=status, detail=check.error or "Credential verification failed"
+            status_code=status,
+            detail=friendly_connect_error(body.platform, check.error, check.retryable),
         )
     try:
         cred = orchestrator.save_credential(

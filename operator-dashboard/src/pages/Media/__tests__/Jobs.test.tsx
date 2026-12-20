@@ -3,9 +3,12 @@ import MediaJobs from '@/pages/Media/Jobs';
 import { mediaApi, MediaJob } from '@/api/media';
 import { distributionApi } from '@/api/distribution';
 import { renderWithProviders } from '@/test-utils';
+import { toast } from 'sonner';
+
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 
 jest.mock('@/api/media', () => ({
-  mediaApi: { jobs: jest.fn(), cancelRun: jest.fn(), assetUrl: jest.fn() },
+  mediaApi: { jobs: jest.fn(), cancelRun: jest.fn(), retryRun: jest.fn(), assetUrl: jest.fn() },
 }));
 jest.mock('@/api/distribution', () => ({ distributionApi: { schedule: jest.fn() } }));
 
@@ -101,5 +104,46 @@ describe('MediaJobs: Send to queue saves a real draft (BUGS #308/#309)', () => {
     );
     expect(first).toBe(second);
     jest.useRealTimers();
+  });
+});
+
+describe('MediaJobs: Retry and dry-run downloads (Bug #311)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (mediaApi.retryRun as jest.Mock).mockResolvedValue({ run_id: 'run1', retried: 1 });
+  });
+
+  it.each(['failed', 'canceled'])('offers Retry on a %s run, once', async (status) => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ status })]);
+    renderPage();
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() => expect(mediaApi.retryRun).toHaveBeenCalledTimes(1));
+    expect(mediaApi.retryRun).toHaveBeenCalledWith('run1');
+  });
+
+  it('shows no Retry while a stage is still running or when everything is done', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed' }),
+      job({ id: 'b', stage_index: 1, status: 'processing' }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the dry-run explanation (not a generic error) when Download has no file', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ status: 'done', output_asset_id: 'asset-1', error_message: undefined }),
+    ]);
+    (mediaApi.assetUrl as jest.Mock).mockRejectedValue({
+      response: { status: 409, data: { detail: 'Dry run: no file was produced.' } },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /download/i }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/dry run: no file was produced/i)),
+    );
   });
 });

@@ -19,6 +19,12 @@ export function getPreferences(): Preferences {
   return loadSettings(PREFERENCES_SECTION, PREFERENCE_DEFAULTS);
 }
 
+/** The user's saved IANA timezone, or the browser's zone when none is saved (falls back to UTC). */
+export function getPreferredTimeZone(): string {
+  const saved = getPreferences().timezone;
+  return saved || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+
 /** Intl formatter wrapper: uses the saved timezone, falling back to the browser zone if unset/invalid. */
 function formatWithPreferredZone(value: string | number | Date, options: Intl.DateTimeFormatOptions): string {
   const date = value instanceof Date ? value : new Date(value);

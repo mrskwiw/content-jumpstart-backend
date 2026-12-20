@@ -30,6 +30,8 @@ const AUDIO_OPS = [
 // estimated or started from this page (the server refuses it here), so offering it only
 // produced a dead "Estimate cost" button. Images are made from posts in Content Review.
 const IMAGE_TYPE = 'gen_image';
+/** Used until the server reports its own limit (GET /api/media/pipelines `max_script_chars`). */
+const DEFAULT_MAX_SCRIPT = 5000;
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
@@ -53,6 +55,7 @@ export default function MediaGenerate() {
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
   const availability = pipelines.data?.availability ?? {};
   const dryRun = pipelines.data?.dry_run === true;
+  const maxScript = pipelines.data?.max_script_chars ?? DEFAULT_MAX_SCRIPT;
   const isAvailable = (id: string) => availability[id]?.available === true;
   // Images are charged per image and made from posts (VisualComposer → POST
   // /api/media/visuals); the server refuses them here, so they're never selectable.
@@ -158,8 +161,14 @@ export default function MediaGenerate() {
     } else if (!isAudioOp && choice !== 'cinematic' && script.trim().length === 0) {
       errs.push({ id: SCRIPT_ID, message: 'Script is required' });
     }
+    if (!isAudioOp && script.trim().length > maxScript && !errs.some((e) => e.id === SCRIPT_ID)) {
+      errs.push({
+        id: SCRIPT_ID,
+        message: `Script is too long (${script.trim().length.toLocaleString()} characters). The limit is ${maxScript.toLocaleString()}.`,
+      });
+    }
     return errs;
-  }, [choice, isAudioOp, scenes, sourceAssetId, script, SCENES_ID, SOURCE_ID, SCRIPT_ID]);
+  }, [choice, isAudioOp, scenes, sourceAssetId, script, maxScript, SCENES_ID, SOURCE_ID, SCRIPT_ID]);
 
   const errorFor = (id: string) => (submitted ? fieldErrors.find((e) => e.id === id)?.message : undefined);
   /** aria wiring for a field: invalid flag + a pointer to its inline message. */
@@ -332,14 +341,19 @@ export default function MediaGenerate() {
                   {choice === 'cinematic' ? 'Voiceover script (optional)' : 'Script'}
                 </span>
                 <Textarea
-                  {...(choice === 'cinematic' ? {} : a11y(SCRIPT_ID))}
+                  {...a11y(SCRIPT_ID)}
                   rows={4}
                   value={script}
                   onChange={(e) => setScript(e.target.value)}
                   placeholder="What should it say?"
                 />
               </label>
-              {choice !== 'cinematic' && <FieldError id={SCRIPT_ID} message={errorFor(SCRIPT_ID)} />}
+              <p
+                className={`mt-1 text-xs ${script.length > maxScript ? 'text-red-600' : 'text-slate-500'}`}
+              >
+                {script.length.toLocaleString()} / {maxScript.toLocaleString()}
+              </p>
+              <FieldError id={SCRIPT_ID} message={errorFor(SCRIPT_ID)} />
               </div>
             )}
 

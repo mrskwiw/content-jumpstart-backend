@@ -572,3 +572,41 @@ describe('Distribution Queue: cancel, edit and drafts (BUGS #309)', () => {
     expect(dist.updateScheduled).not.toHaveBeenCalled();
   });
 });
+
+describe('Distribution Queue: dry-run links (Bug #311)', () => {
+  const posted = (url: string | null) => ({
+    id: 'sp9',
+    platform: 'stub',
+    content: 'Published in dry run',
+    status: 'posted',
+    scheduled_for: '2026-02-10T00:00:00Z',
+    posted_at: '2026-02-10T00:00:05Z',
+    platform_url: url,
+    error_message: null,
+    retry_count: 0,
+    is_active: false,
+    will_disclose: false,
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([]);
+    dist.platformInfo.mockResolvedValue({ platforms: ['stub'], limits: { stub: 5000 } });
+  });
+
+  it('never links to the stub.local host; says it was a dry run instead', async () => {
+    dist.queue.mockResolvedValue([posted('https://stub.local/post/abc')] as never);
+    renderWithProviders(<Queue />);
+    await screen.findByText('Published in dry run');
+    expect(screen.queryByRole('link', { name: /view published post/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/dry run: nothing was published/i)).toBeInTheDocument();
+  });
+
+  it('still links real published posts', async () => {
+    dist.queue.mockResolvedValue([{ ...posted('https://x.com/a/1'), platform: 'twitter' }] as never);
+    renderWithProviders(<Queue />);
+    const link = await screen.findByRole('link', { name: /view published post/i });
+    expect(link).toHaveAttribute('href', 'https://x.com/a/1');
+  });
+});

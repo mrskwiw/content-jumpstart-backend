@@ -9,6 +9,8 @@ import { mediaApi, MediaJob } from '@/api/media';
 import { distributionApi } from '@/api/distribution';
 import { friendlyJobError, humanizeEnum } from '@/utils/researchFormat';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { formatDateTime } from '@/utils/preferences';
 
 const STATUS: Record<string, BadgeProps['variant']> = {
   queued: 'secondary',
@@ -42,7 +44,23 @@ export default function MediaJobs() {
   const download = useMutation({
     mutationFn: (assetId: string) => mediaApi.assetUrl(assetId),
     onSuccess: (url) => window.open(url, '_blank', 'noopener'),
-    onError: () => toast.error('Could not get the asset URL'),
+    // A dry-run workspace has no file to open: show the server's explanation, not a generic error.
+    onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Could not get the asset URL')),
+  });
+
+  // Same guard as the queue button: a mutation's isPending flips a tick after the click, so a
+  // double click is stopped here, and the server also refuses a second retry of a running run.
+  const retrying = useRef(new Set<string>());
+  const retryRun = useMutation({
+    mutationFn: (runId: string) => mediaApi.retryRun(runId),
+    onSuccess: () => {
+      toast.success('Retrying the failed stages.');
+      return qc.invalidateQueries({ queryKey: ['media', 'jobs'] });
+    },
+    onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Could not retry this run')),
+    onSettled: (_d, _e, runId) => {
+      retrying.current.delete(runId);
+    },
   });
 
   // One key per asset (BUGS #308): a double click or a retry on the same asset resends it,
@@ -117,6 +135,7 @@ export default function MediaJobs() {
         runs.map(({ runId, stages }) => {
           const pipeline = humanizeEnum(stages[0]?.pipeline ?? 'pipeline');
           const anyActive = stages.some((s) => ACTIVE.has(s.status));
+          const canRetry = !anyActive && stages.some((s) => s.status === 'failed' || s.status === 'canceled');
           const totalCents = stages.reduce((sum, s) => sum + (s.cost_cents ?? 0), 0);
           return (
             <Card key={runId}>
@@ -127,6 +146,19 @@ export default function MediaJobs() {
                     · {stages.length} stage{stages.length > 1 ? 's' : ''} · {usd(totalCents)}
                   </span>
                 </CardTitle>
+                {canRetry && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      if (retrying.current.has(runId)) return;
+                      retrying.current.add(runId);
+                      retryRun.mutate(runId);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                )}
                 {anyActive && (
                   <Button
                     size="sm"
@@ -149,7 +181,7 @@ export default function MediaJobs() {
                           <span className="text-xs text-slate-400">· {s.provider}</span>
                           {s.created_at && (
                             <span className="text-xs text-slate-400">
-                              · Created {new Date(s.created_at).toLocaleString()}
+                              · Created {formatDateTime(s.created_at)}
                             </span>
                           )}
                         </div>

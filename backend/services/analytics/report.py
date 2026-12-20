@@ -12,11 +12,29 @@ from __future__ import annotations
 import io
 from datetime import datetime, timezone
 from html import escape
-from typing import List
+from typing import List, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy.orm import Session
 
 from backend.services.analytics import engine
+
+
+def generated_label(now: datetime, tz: Optional[str] = None) -> str:
+    """The report's "Generated" stamp, always naming its zone (Bug #311).
+
+    ``tz`` is an IANA zone (the viewer's); an unknown/empty value falls back to labelled UTC
+    rather than showing a bare UTC date that can read a day ahead of the viewer's.
+    """
+    if tz:
+        try:
+            local = now.astimezone(ZoneInfo(tz))
+            hour12 = local.hour % 12 or 12
+            meridiem = "AM" if local.hour < 12 else "PM"
+            return f"{local:%Y-%m-%d} {hour12}:{local.minute:02d} {meridiem} {local.tzname()}"
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            pass
+    return f"{now.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
 
 
 def _pct(rate: float) -> str:
@@ -46,8 +64,8 @@ def _table(headers: List[str], rows: List[List[str]]):
     return t
 
 
-def build_pdf(db: Session, user_id: str) -> bytes:
-    """Build the engagement report PDF and return its bytes."""
+def build_pdf(db: Session, user_id: str, tz: Optional[str] = None) -> bytes:
+    """Build the engagement report PDF and return its bytes (``tz``: viewer's IANA zone)."""
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.units import inch
@@ -58,7 +76,7 @@ def build_pdf(db: Session, user_id: str) -> bytes:
     doc = SimpleDocTemplate(buf, pagesize=letter, title="Engagement Report")
     flow = []
 
-    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    generated = generated_label(datetime.now(timezone.utc), tz)
     flow.append(Paragraph("Engagement Report", styles["Title"]))
     flow.append(Paragraph(f"Generated {generated}", styles["Normal"]))
     flow.append(Spacer(1, 0.2 * inch))

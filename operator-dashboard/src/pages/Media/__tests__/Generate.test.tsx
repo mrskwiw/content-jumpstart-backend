@@ -303,3 +303,25 @@ describe('MediaGenerate: one confirm starts one run (BUGS #308)', () => {
     expect(keys[0]).toBe(keys[1]);
   });
 });
+
+describe('MediaGenerate: script length limit (Bug #311)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedGenerate.mockResolvedValue({
+      estimate: { pipeline: 'talking_head', stages: [], total_cost_cents: 5 },
+      confirmed: false,
+    });
+  });
+
+  it('blocks an over-long script with a message and a counter, without calling the API', async () => {
+    mockedPipelines.mockResolvedValue({ ...info(['talking_head']), max_script_chars: 5000 });
+    renderPage();
+    const script = await screen.findByPlaceholderText(/what should it say/i);
+    await waitFor(() => expect(script).not.toBeDisabled());
+    fireEvent.change(script, { target: { value: 'x'.repeat(5001) } });
+    expect(screen.getByText(/5,001 \/ 5,000/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /estimate cost/i }));
+    expect((await screen.findAllByText(/too long/i)).length).toBeGreaterThan(0);
+    expect(mockedGenerate).not.toHaveBeenCalled();
+  });
+});

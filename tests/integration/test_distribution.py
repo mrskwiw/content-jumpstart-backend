@@ -78,7 +78,7 @@ def test_connect_bluesky_rejects_bad_credential_before_persisting(client, db_ses
         headers=_hdr(u),
     )
     assert r.status_code == 400, r.text
-    assert "401" in r.json()["detail"]
+    assert "app password" in r.json()["detail"].lower()  # friendly, not the raw 401 payload
     # Nothing persisted.
     lst = client.get("/api/distribution/credentials", headers=_hdr(u)).json()
     assert all(c["platform"] != "bluesky" for c in lst)
@@ -142,7 +142,8 @@ def test_schedule_and_publish_now_via_stub(client, db_session):
     assert pub.status_code == 200, pub.text
     body = pub.json()
     assert body["status"] == "posted"
-    assert body["platform_url"].startswith("https://stub.local/")
+    # Bug #311: the stub never published anywhere, so it exposes no (dead) public link.
+    assert body["platform_url"] is None
 
 
 def test_process_due_publishes_pending(client, db_session):
@@ -744,3 +745,38 @@ def test_scheduling_an_edited_linked_post_records_not_ai(db_session):
         ai_generated=True,  # request value is ignored for linked posts
     )
     assert sp.ai_generated is False
+
+
+def test_connect_bluesky_bad_credential_gets_friendly_message(client, db_session, monkeypatch):
+    """Bug #311: the raw upstream JSON must not reach the user."""
+    import requests
+
+    monkeypatch.delenv("DISTRIBUTION_DRY_RUN", raising=False)
+    raw = '{"error":"AuthenticationRequired","message":"Invalid identifier or password"}'
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _FakeResp(401, text=raw))
+    u = _make_user(db_session, "bsky-friendly@example.com", "user-bskyfriendly")
+    r = client.post(
+        "/api/distribution/credentials",
+        json={"platform": "bluesky", "access_token": "wrong", "account_ref": "me.bsky.social"},
+        headers=_hdr(u),
+    )
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert "AuthenticationRequired" not in detail and "{" not in detail
+    assert "app password" in detail.lower()
+
+
+def test_connect_bluesky_outage_gets_friendly_message(client, db_session, monkeypatch):
+    import requests
+
+    monkeypatch.delenv("DISTRIBUTION_DRY_RUN", raising=False)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: _FakeResp(503, text="<html>oops</html>"))
+    u = _make_user(db_session, "bsky-outage@example.com", "user-bskyoutage")
+    r = client.post(
+        "/api/distribution/credentials",
+        json={"platform": "bluesky", "access_token": "x", "account_ref": "me.bsky.social"},
+        headers=_hdr(u),
+    )
+    assert r.status_code == 502, r.text
+    assert "<html>" not in r.json()["detail"]
+    assert "try again" in r.json()["detail"].lower()

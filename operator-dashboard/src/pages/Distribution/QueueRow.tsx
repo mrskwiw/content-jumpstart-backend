@@ -19,6 +19,15 @@ const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
   canceled: 'default',
 };
 
+/** True for the placeholder host older dry-run publishes recorded (it never resolves in a browser). */
+function isDryRunUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === 'stub.local';
+  } catch {
+    return false;
+  }
+}
+
 /** Statuses a post can still be cancelled from (mirrors the server's CANCELABLE_STATUSES). */
 const CANCELABLE = new Set(['pending', 'draft', 'failed']);
 
@@ -159,7 +168,12 @@ export function QueueRow({
               {getApiErrorMessage(cancel.error)}
             </p>
           )}
-          {post.platform_url && (
+          {post.platform_url && isDryRunUrl(post.platform_url) && (
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Dry run: nothing was published, so there is no live post to open.
+            </p>
+          )}
+          {post.platform_url && !isDryRunUrl(post.platform_url) && (
             <a
               href={post.platform_url}
               target="_blank"

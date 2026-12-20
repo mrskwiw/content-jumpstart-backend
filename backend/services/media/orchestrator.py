@@ -80,6 +80,33 @@ PIPELINES: dict[str, list[tuple[MediaKind, str]]] = {
     ],
 }
 
+#: Longest voiceover / talking-head script accepted, in characters (about five minutes read aloud).
+MAX_SCRIPT_CHARS = 5000
+#: Spoken characters per second (~150 words a minute at ~5 characters a word) for estimating length.
+_SPOKEN_CHARS_PER_SECOND = 12.5
+# Stage kinds whose runtime follows the script length.
+_SCRIPT_TIMED_KINDS = (MediaKind.TTS, MediaKind.AVATAR_VIDEO, MediaKind.LIPSYNC)
+
+
+def validate_script_length(spec: dict) -> None:
+    """Raise ``ValueError`` (with a user-facing message) when a script/voiceover is too long."""
+    for field in ("script", "voiceover"):
+        text = spec.get(field)
+        if isinstance(text, str) and len(text) > MAX_SCRIPT_CHARS:
+            raise ValueError(
+                f"The {field} is too long ({len(text):,} characters). "
+                f"The limit is {MAX_SCRIPT_CHARS:,} characters; shorten it and try again."
+            )
+
+
+def _script_seconds(spec: dict) -> Optional[float]:
+    """Spoken length implied by the script, so the estimate scales with it (None if no script)."""
+    text = spec.get("script") or spec.get("voiceover")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return max(1.0, len(text) / _SPOKEN_CHARS_PER_SECOND)
+
+
 # Pipelines whose single op consumes an existing source asset (not a script).
 STANDALONE_AUDIO = ("audio_clean", "audio_master", "dub")
 
@@ -249,6 +276,7 @@ def estimate_pipeline(pipeline: str, spec: dict) -> dict:
 
     Handles the cinematic DAG's dynamic clip count (one estimate per scene)."""
     stages = _pipeline_stages(pipeline, spec)
+    spoken = _script_seconds(spec)
     breakdown = [
         {
             "kind": s.kind.value,
@@ -256,7 +284,11 @@ def estimate_pipeline(pipeline: str, spec: dict) -> dict:
             "cost_cents": cost.estimate_cost(
                 s.kind,
                 s.provider,
-                seconds=s.extra.get("seconds") or spec.get("seconds"),
+                seconds=(
+                    spoken
+                    if spoken is not None and s.kind in _SCRIPT_TIMED_KINDS
+                    else s.extra.get("seconds") or spec.get("seconds")
+                ),
             ),
         }
         for s in stages
@@ -1065,6 +1097,81 @@ def cancel_run(db: Session, run_id: str, user_id: str) -> int:
     canceled = _cancel_where(db, MediaJob.pipeline_run_id == run_id, MediaJob.user_id == user_id)
     _refund_sweep(db)
     return canceled
+
+
+def retry_run(db: Session, run_id: str, user_id: str) -> int:
+    """Re-run the failed/canceled stages of a pipeline run, keeping finished stages.
+
+    Raises ``LookupError`` (unknown/foreign run), ``RuntimeError`` (a stage is still active),
+    ``ValueError`` (credit-charged image run, or nothing to retry) and
+    ``cost.BudgetExceededError``. The reset is one conditional UPDATE per stage, so a double
+    click cannot start the run twice. Returns how many stages were reset.
+    """
+    q = db.query(MediaJob).filter(MediaJob.user_id == user_id)
+    jobs = (
+        q.filter(MediaJob.pipeline_run_id == run_id).all()
+        or q.filter(MediaJob.id == run_id, MediaJob.pipeline_run_id.is_(None)).all()
+    )
+    if not jobs:
+        raise LookupError("Run not found")
+    if any((j.credits_charged or 0) > 0 or j.post_id for j in jobs):
+        raise ValueError("Image jobs are billed per post; start a new one instead of retrying.")
+    if any(j.status not in ("done", "failed", "canceled") for j in jobs):
+        raise RuntimeError("This run is still in progress.")
+    todo = [j for j in jobs if j.status in ("failed", "canceled")]
+    if not todo:
+        raise ValueError("Nothing to retry: every stage already finished.")
+
+    by_id: dict[str, MediaJob] = {str(j.id): j for j in jobs}
+    est = 0
+    for j in todo:
+        est += cost.estimate_cost(
+            MediaKind(str(j.kind)), str(j.provider), seconds=_stage_seconds(j)
+        )
+    client_id = str(todo[0].client_id) if todo[0].client_id else None
+    cost.enforce_budget(db, user_id, client_id, est)
+
+    reset: List[MediaJob] = []
+    for job in todo:
+        parent_id = str(job.parent_job_id) if job.parent_job_id else None
+        deps = _depends_on_of(job) or ([parent_id] if parent_id else [])
+        target = "queued" if not deps else "awaiting_dependency"
+        res = db.execute(
+            update(MediaJob)
+            .where(MediaJob.id == job.id, MediaJob.status.in_(("failed", "canceled")))
+            .values(
+                status=target,
+                error_message=None,
+                external_id=None,
+                retry_count=0,
+                output_asset_id=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if getattr(res, "rowcount", 0) == 1:
+            reset.append(job)
+    db.commit()
+    for job in reset:
+        db.refresh(job)
+
+    # A linear child whose parent already finished is unblocked here (the parent's
+    # completion hook already ran). Fan-in stages are promoted by the process_due sweep.
+    for job in reset:
+        parent = by_id.get(str(job.parent_job_id)) if job.parent_job_id else None
+        if (
+            job.status == "awaiting_dependency"
+            and parent is not None
+            and parent.status == "done"
+            and not _depends_on_of(job)
+        ):
+            asset = db.query(MediaAsset).filter(MediaAsset.job_id == parent.id).first()
+            if asset is not None:
+                _unblock_child(db, parent, asset)
+    for job in reset:
+        db.refresh(job)
+        if job.status == "queued":
+            _submit_job(db, job)
+    return len(reset)
 
 
 def assemble(

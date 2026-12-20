@@ -6892,8 +6892,34 @@
           "Analytics & Engagement"
         ],
         "summary": "Report Pdf",
-        "description": "Download a one-page PDF engagement report.",
+        "description": "Download a one-page PDF engagement report (dated in ``tz``, else labelled UTC).",
         "operationId": "report_pdf_api_analytics_report_pdf_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Viewer's IANA time zone",
+              "title": "Tz"
+            },
+            "description": "Viewer's IANA time zone"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6902,13 +6928,18 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearerWith401": []
-          }
-        ]
+        }
       }
     },
     "/api/media/pipelines": {
@@ -7363,6 +7394,53 @@
         "summary": "Cancel Run",
         "description": "Cancel every non-terminal stage of a pipeline run (the explicit stop-the-run\naction). Owner-scoped; 404 if the run has no jobs owned by the caller.",
         "operationId": "cancel_run_api_media_runs__run_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/media/runs/{run_id}/retry": {
+      "post": {
+        "tags": [
+          "Media Generation",
+          "Media Generation"
+        ],
+        "summary": "Retry Run",
+        "description": "Re-run the failed or canceled stages of a pipeline run (owner only).\n\nStages that finished are kept. 404 for an unknown/foreign run, 409 while any stage is\nstill active (so a double click can't start a second copy), 400 for runs that charged\ncredits (images) or have nothing to retry, 402 when over budget.",
+        "operationId": "retry_run_api_media_runs__run_id__retry_post",
         "security": [
           {
             "HTTPBearerWith401": []

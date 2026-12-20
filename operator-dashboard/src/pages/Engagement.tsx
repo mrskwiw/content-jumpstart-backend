@@ -3,6 +3,8 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { engagementApi } from '@/api/engagement';
+import { getPreferredTimeZone } from '@/utils/preferences';
+import { humanizeEnum } from '@/utils/researchFormat';
 
 const TIER_VARIANT: Record<string, 'success' | 'warning' | 'danger' | 'secondary'> = {
   excellent: 'success',
@@ -33,7 +35,8 @@ export default function Engagement() {
   });
 
   const downloadReport = useMutation({
-    mutationFn: engagementApi.reportPdf,
+    // The server dates the PDF in the viewer's zone (it would otherwise stamp a UTC date).
+    mutationFn: () => engagementApi.reportPdf(getPreferredTimeZone()),
     onSuccess: (blob) => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -148,8 +151,7 @@ export default function Engagement() {
                 {(topPosts.data ?? []).slice(0, 5).map((p, i) => (
                   <li key={i} className="flex items-center justify-between text-sm">
                     <span className="min-w-0 truncate">
-                      <span className="mr-2 text-xs uppercase text-slate-400">{p.platform}</span>
-                      {p.template ?? 'untagged'}
+                      {humanizeEnum(p.platform)} · {p.template ?? 'untagged'}
                     </span>
                     <span className="text-slate-500">{pct(p.engagement_rate)}</span>
                   </li>

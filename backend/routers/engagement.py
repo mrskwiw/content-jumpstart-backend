@@ -7,7 +7,9 @@ by-template / top-posts. Distinct from the app-observability `/api/metrics`
 router and the internal-ops mock `Analytics.tsx` page.
 """
 
-from fastapi import APIRouter, Depends, Response
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -110,11 +112,12 @@ def insights(
 
 @router.get("/report.pdf")
 def report_pdf(
+    tz: Optional[str] = Query(None, max_length=64, description="Viewer's IANA time zone"),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """Download a one-page PDF engagement report."""
-    pdf = report.build_pdf(db, current_user.id)
+    """Download a one-page PDF engagement report (dated in ``tz``, else labelled UTC)."""
+    pdf = report.build_pdf(db, current_user.id, tz)
     return Response(
         content=pdf,
         media_type="application/pdf",

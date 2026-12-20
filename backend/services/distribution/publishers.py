@@ -163,7 +163,8 @@ class StubPublisher(BasePublisher):
         return PublishResult(
             success=True,
             platform_post_id=f"stub_{digest}",
-            platform_url=f"https://stub.local/post/{digest}",
+            # Nothing was published anywhere, so there is no public post to link to.
+            platform_url=None,
         )
 
 

@@ -2981,7 +2981,7 @@ export interface paths {
         };
         /**
          * Report Pdf
-         * @description Download a one-page PDF engagement report.
+         * @description Download a one-page PDF engagement report (dated in ``tz``, else labelled UTC).
          */
         get: operations["report_pdf_api_analytics_report_pdf_get"];
         put?: never;
@@ -3184,6 +3184,30 @@ export interface paths {
          *     action). Owner-scoped; 404 if the run has no jobs owned by the caller.
          */
         post: operations["cancel_run_api_media_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/runs/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Run
+         * @description Re-run the failed or canceled stages of a pipeline run (owner only).
+         *
+         *     Stages that finished are kept. 404 for an unknown/foreign run, 409 while any stage is
+         *     still active (so a double click can't start a second copy), 400 for runs that charged
+         *     credits (images) or have nothing to retry, 402 when over budget.
+         */
+        post: operations["retry_run_api_media_runs__run_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13382,7 +13406,10 @@ export interface operations {
     };
     report_pdf_api_analytics_report_pdf_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Viewer's IANA time zone */
+                tz?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13396,6 +13423,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -13679,6 +13715,37 @@ export interface operations {
         };
     };
     cancel_run_api_media_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_run_api_media_runs__run_id__retry_post: {
         parameters: {
             query?: never;
             header?: never;
