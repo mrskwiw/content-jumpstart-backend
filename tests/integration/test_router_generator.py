@@ -1158,6 +1158,53 @@ class TestProjectStatusLifecycleBug273:
         db_session.expire_all()
         assert db_session.get(Project, project_with_brief.id).status == "qa"
 
+    @pytest.mark.parametrize("prior", ["exported", "delivered"])
+    def test_successful_regeneration_keeps_exported_and_delivered(
+        self, prior, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        """BUGS #302: new posts don't erase the export/delivery record."""
+        project_with_brief.status = "generating"
+        run = Run(id=f"run-302-{prior}", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 2, "placeholder_count": 0, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+            prior_status=prior,
+        )
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == prior
+
+    def test_finished_run_records_completed_at(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        """BUGS #302: 'Last successful run' reads completed_at, which was never written."""
+        project_with_brief.status = "generating"
+        run = Run(id="run-302-done", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 2, "placeholder_count": 0, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+            prior_status="draft",
+        )
+        db_session.expire_all()
+        finished = db_session.get(Run, run.id)
+        assert finished.status == "succeeded"
+        assert finished.completed_at is not None
+
     def test_failed_run_restores_prior_status(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
     ):

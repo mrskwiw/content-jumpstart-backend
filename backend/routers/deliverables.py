@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
 from backend.middleware.auth_dependency import get_current_user
+from backend.services.project_status import advance_project_status
 from backend.services.export_service import generate_export_file
 from backend.utils.logger import logger
 from backend.middleware.authorization import (
@@ -120,6 +121,8 @@ async def mark_delivered(
     )
     if not updated_deliverable:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deliverable not found")
+    # BUGS #302: the project is delivered once any of its deliverables is (idempotent on retry).
+    advance_project_status(db, str(updated_deliverable.project_id), "delivered")
     return updated_deliverable
 
 

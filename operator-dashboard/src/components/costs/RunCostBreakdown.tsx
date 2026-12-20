@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { costsApi } from '../../api/costs';
 import { retryUpTo } from '@/providers/queryClient';
+import { cacheHitPercent } from '@/utils/cacheRatio';
 
 interface RunCostBreakdownProps {
   runId: string;
@@ -150,8 +151,12 @@ export function RunCostBreakdown({ runId }: RunCostBreakdownProps) {
               </div>
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-500 mt-1">
-              {((costs.totalCacheReadTokens / (costs.totalInputTokens + costs.totalOutputTokens)) * 100).toFixed(1)}%
-              of tokens from cache (10x cost reduction)
+              {cacheHitPercent(
+                costs.totalInputTokens,
+                costs.totalCacheCreationTokens ?? 0,
+                costs.totalCacheReadTokens
+              ).toFixed(1)}%
+              of input tokens from cache (10x cost reduction)
             </div>
           </div>
         )}

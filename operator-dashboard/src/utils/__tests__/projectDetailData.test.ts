@@ -46,10 +46,34 @@ describe('summarizePostQuality', () => {
   it('counts flagged, missing-CTA and placeholder posts from saved flags', () => {
     const s = summarizePostQuality([
       post({ status: 'approved', wordCount: 100 }),
-      post({ status: 'flagged', flags: ['no_cta'], wordCount: 200 }),
-      post({ status: 'flagged', flags: ['placeholder'] }),
+      post({ status: 'flagged', hasCta: false, flags: ['no_cta'], wordCount: 200 }),
+      post({ status: 'flagged', hasCta: true, flags: ['placeholder'] }),
     ]);
-    expect(s).toEqual({ total: 3, flagged: 2, missingCta: 1, placeholders: 1, averageWords: 150 });
+    expect(s).toEqual({
+      total: 3,
+      flagged: 2,
+      missingCta: 2, // the approved post has no hasCta, so it counts as not having one
+      ctaPercentage: (1 / 3) * 100,
+      placeholders: 1,
+      averageWords: 150,
+    });
+  });
+
+  // BUGS #302: the deliverable Quality tab shows 62.5% of posts with a CTA
+  // (calculate_qa_summary: 5 of 8 posts have has_cta). The project's Quality Report must
+  // report the matching 3 missing, not 0 from an unrelated flag.
+  it('agrees with the deliverable Quality tab on the same 8-post fixture', () => {
+    const posts = [
+      ...Array.from({ length: 5 }, () => post({ hasCta: true })),
+      ...Array.from({ length: 3 }, () => post({ hasCta: false })), // no `no_cta` flag saved
+    ];
+    const s = summarizePostQuality(posts);
+    expect(s.missingCta).toBe(3);
+    expect(s.ctaPercentage).toBe(62.5);
+  });
+
+  it('has no CTA percentage without posts', () => {
+    expect(summarizePostQuality([]).ctaPercentage).toBeNull();
   });
 
   it('has no average when no post has a word count', () => {
@@ -73,6 +97,24 @@ describe('buildTimeline', () => {
       lastCompletedRun: '2026-12-02T01:00:00Z',
       delivered: null,
     });
+  });
+});
+
+describe('buildTimeline last successful run (BUGS #302)', () => {
+  it('counts a succeeded run that has no completedAt, by its start time', () => {
+    const t = buildTimeline(
+      { createdAt: '2026-11-30T00:00:00Z' },
+      [
+        run({ startedAt: '2026-12-01T00:00:00Z', status: 'succeeded', completedAt: null }),
+        run({ startedAt: '2026-12-03T00:00:00Z', status: 'failed' }),
+      ],
+      []
+    );
+    expect(t.lastCompletedRun).toBe('2026-12-01T00:00:00Z');
+  });
+
+  it('is null when no run succeeded', () => {
+    expect(buildTimeline({ createdAt: null }, [run({ status: 'failed' })], []).lastCompletedRun).toBeNull();
   });
 });
 

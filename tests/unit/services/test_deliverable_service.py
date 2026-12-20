@@ -102,3 +102,13 @@ def test_preview_binary_file_returns_a_message_not_a_crash(tmp_path):
     content, truncated = get_file_preview(f)
     assert content is not None and "Unable to preview" in content
     assert truncated is False
+
+
+def test_qa_summary_cta_percentage_matches_the_project_quality_report():
+    """BUGS #302: 5 of 8 posts with has_cta is 62.5%; the project's Quality Report
+    (summarizePostQuality in the dashboard) counts the other 3 as missing a CTA from the
+    same has_cta field, with no `no_cta` flag required."""
+    posts = [_p(has_cta=True) for _ in range(5)] + [_p(has_cta=False) for _ in range(3)]
+    summary = calculate_qa_summary(posts)
+    assert summary.cta_percentage == 62.5
+    assert summary.total_posts - round(summary.cta_percentage / 100 * summary.total_posts) == 3
