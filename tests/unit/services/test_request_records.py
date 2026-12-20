@@ -247,7 +247,7 @@ def test_schema_mapping_v11_lists_the_table():
 
     path = Path(migrations.__file__).parent / "schema_mapping.json"
     mapping = json.loads(path.read_text(encoding="utf-8"))
-    assert mapping["current_version"] == 11
+    assert mapping["current_version"] >= 11  # later versions build on it
     assert "request_records" in json.dumps(mapping["version_migrations"]["11"])
 
 

@@ -170,7 +170,8 @@ RUN_REFUND_UNIQUE_INDEX_DDL = (
 )
 
 
-# MEDIA-WIZARD-01: additive, nullable (or defaulted) columns for post visuals.
+# MEDIA-WIZARD-01: additive, nullable (or defaulted) columns for post visuals, plus
+# later additive columns that reuse the same helper (e.g. the BUGS #293 publish lease).
 # Kept as data + one helper so it is testable without a full init_db run.
 MEDIA_VISUAL_COLUMNS = (
     ("posts", "media_asset_id", "VARCHAR"),
@@ -179,6 +180,7 @@ MEDIA_VISUAL_COLUMNS = (
     ("posts", "image_alt_text", "TEXT"),  # MEDIA-FOLLOWUPS
     ("media_jobs", "post_id", "VARCHAR"),
     ("media_jobs", "credits_charged", "INTEGER NOT NULL DEFAULT 0"),
+    ("scheduled_posts", "claimed_at", "TIMESTAMP WITH TIME ZONE"),  # BUGS #293 publish lease
 )
 
 

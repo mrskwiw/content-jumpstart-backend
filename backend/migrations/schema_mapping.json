@@ -1,5 +1,5 @@
 {
-  "current_version": 11,
+  "current_version": 12,
   "version_migrations": {
     "1": {
       "description": "Add file_size_bytes to deliverables table",
@@ -229,6 +229,19 @@
       "request_records": {
         "create_table": "Base.metadata.create_all (init_db); see scripts/schema.sql",
         "add_columns": []
+      }
+    },
+    "12": {
+      "description": "BUGS #293: scheduled_posts.claimed_at is the publish-claim lease, stamped when a publish moves the row to 'posting'; process_due fails rows still 'posting' past the lease instead of leaving them stranded. Nullable.",
+      "scheduled_posts": {
+        "add_columns": [
+          {
+            "name": "claimed_at",
+            "type": "TIMESTAMP WITH TIME ZONE",
+            "nullable": true,
+            "default": null
+          }
+        ]
       }
     }
   }

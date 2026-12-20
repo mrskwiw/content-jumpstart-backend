@@ -64,7 +64,7 @@ def _tick() -> None:
                 db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_LOCK_KEY})
         else:
             summary = orchestrator.process_due(db)
-        if summary and summary.get("processed"):
+        if summary and (summary.get("processed") or summary.get("recovered")):
             logger.info("scheduler tick: %s", summary)
     finally:
         db.close()

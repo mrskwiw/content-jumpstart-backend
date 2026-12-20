@@ -686,7 +686,8 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     error_message     TEXT,
     retry_count       INTEGER NOT NULL DEFAULT 0,
     created_at        TIMESTAMP WITH TIME ZONE DEFAULT now(),
-    ai_generated      BOOLEAN                     -- COMPLIANCE-01 (app schema v10): free-text AI checkbox
+    ai_generated      BOOLEAN,                    -- COMPLIANCE-01 (app schema v10): free-text AI checkbox
+    claimed_at        TIMESTAMP WITH TIME ZONE    -- BUGS #293 (app schema v12): publish-claim lease
 );
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user_id       ON scheduled_posts(user_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_project_id    ON scheduled_posts(project_id);

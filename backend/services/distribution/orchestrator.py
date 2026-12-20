@@ -569,7 +569,10 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     claimed = (
         db.query(ScheduledPost)
         .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected_status)
-        .update({ScheduledPost.status: "posting"}, synchronize_session=False)
+        .update(
+            {ScheduledPost.status: "posting", ScheduledPost.claimed_at: _now()},
+            synchronize_session=False,
+        )
     )
     db.commit()
     db.refresh(sp)
@@ -643,6 +646,65 @@ def _due_query(db: Session, statuses):
 #: How long after its scheduled time a failed post remains eligible for retry.
 RETRY_WINDOW = timedelta(hours=24)
 
+#: How long a publish may hold its claim before the row counts as stranded (BUGS #293).
+#: Far above a real publish (a few 30-60s HTTP calls plus LinkedIn's 14s of image retries),
+#: so a slow publish is never swept while it is still running.
+POSTING_LEASE = timedelta(minutes=15)
+
+
+def _platform_label(platform: str) -> str:
+    """The platform's user-facing name ("X", not "twitter")."""
+    from backend.services.distribution.image_payload import PLATFORM_LABELS
+
+    return PLATFORM_LABELS.get(platform, platform.capitalize())
+
+
+def fail_stale_posting(db: Session, now: Optional[datetime] = None) -> int:
+    """Fail every post stuck in ``posting`` past its lease; return how many (BUGS #293).
+
+    A worker that died mid-publish, or an error while recording the outcome, leaves the row
+    ``posting``, which nothing selects again. The post may have gone out before that, so it
+    is never re-published: it becomes ``failed`` with the retry budget exhausted, and the
+    user checks the platform before retrying by hand. Rows claimed before the lease column
+    existed have no ``claimed_at``; their scheduled time stands in for it.
+
+    Conditional UPDATEs (one per platform, for the reason text), so it is safe against a
+    concurrent sweep or a late outcome: a publish that finishes after the sweep still
+    records its real result.
+    """
+    from sqlalchemy import case, func
+
+    cutoff = (now or _now()) - POSTING_LEASE
+    is_stale = (
+        ScheduledPost.status == "posting",
+        func.coalesce(ScheduledPost.claimed_at, ScheduledPost.scheduled_for) < cutoff,
+    )
+    recovered = 0
+    for (platform,) in db.query(ScheduledPost.platform).filter(*is_stale).distinct().all():
+        reason = (
+            "Publishing was interrupted and its outcome is unknown — "
+            f"check {_platform_label(platform)} before retrying."
+        )
+        recovered += (
+            db.query(ScheduledPost)
+            .filter(*is_stale, ScheduledPost.platform == platform)
+            .update(
+                {
+                    ScheduledPost.status: "failed",
+                    ScheduledPost.error_message: reason,
+                    ScheduledPost.retry_count: case(
+                        (ScheduledPost.retry_count < MAX_RETRIES, MAX_RETRIES),
+                        else_=ScheduledPost.retry_count,
+                    ),
+                },
+                synchronize_session=False,
+            )
+        )
+    db.commit()
+    if recovered:
+        logger.warning("Failed %d scheduled post(s) stuck in 'posting'", recovered)
+    return recovered
+
 
 def scheduled_post_is_active(sp: ScheduledPost, now: Optional[datetime] = None) -> bool:
     """Whether the worker will still act on this scheduled post (Decision #220).
@@ -680,6 +742,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
     """
     now = _now()
     summary = {"published": 0, "failed": 0, "retried": 0, "processed": 0}
+    summary["recovered"] = fail_stale_posting(db, now)
 
     pending: List[ScheduledPost] = (
         _due_query(db, ["pending"])
