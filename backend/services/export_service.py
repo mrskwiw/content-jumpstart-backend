@@ -11,6 +11,7 @@ project/CLAUDE.md → "Export means three unrelated things".
 
 import json
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, List, Optional, Tuple, cast
@@ -846,35 +847,49 @@ _PDF_FONT_BODY = "DejaVuSans"
 _PDF_FONT_BOLD = "DejaVuSans-Bold"
 _PDF_FONT_EMOJI = "NotoEmoji"
 # Joiners/selectors the emoji font cannot render on their own: dropped, never boxed.
-_PDF_STRIP_CHARS = re.compile("[\u200b-\u200d\u2060\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+# ZWNJ (U+200C) is kept: it is meaningful in some scripts.
+_PDF_STRIP_CHARS = re.compile("[\u200b\u200d\u2060\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 _pdf_glyph_sets: Optional[Tuple[frozenset, frozenset]] = None
+# Serialises first-use registration: exports run in worker threads via asyncio.to_thread.
+_pdf_fonts_lock = threading.Lock()
 
 
 def _pdf_register_fonts() -> Tuple[frozenset, frozenset]:
     """Register the bundled TrueType fonts once; return (body, emoji) codepoint sets."""
     global _pdf_glyph_sets
-    if _pdf_glyph_sets is None:
-        from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
-        from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
-
-        body = TTFont(_PDF_FONT_BODY, str(_PDF_FONT_DIR / "DejaVuSans.ttf"))
-        bold = TTFont(_PDF_FONT_BOLD, str(_PDF_FONT_DIR / "DejaVuSans-Bold.ttf"))
-        emoji = TTFont(_PDF_FONT_EMOJI, str(_PDF_FONT_DIR / "NotoEmoji.ttf"))
-        for font in (body, bold, emoji):
-            pdfmetrics.registerFont(font)
-        # No italic face is bundled: *italic* renders upright rather than faking a slant.
-        pdfmetrics.registerFontFamily(
-            _PDF_FONT_BODY,
-            normal=_PDF_FONT_BODY,
-            bold=_PDF_FONT_BOLD,
-            italic=_PDF_FONT_BODY,
-            boldItalic=_PDF_FONT_BOLD,
-        )
-        _pdf_glyph_sets = (
-            frozenset(body.face.charToGlyph),
-            frozenset(emoji.face.charToGlyph),
-        )
+    if _pdf_glyph_sets is not None:
+        return _pdf_glyph_sets
+    with _pdf_fonts_lock:
+        if _pdf_glyph_sets is None:
+            _pdf_glyph_sets = _pdf_load_fonts()
     return _pdf_glyph_sets
+
+
+def _pdf_load_fonts() -> Tuple[frozenset, frozenset]:
+    """Register the three bundled faces and the family; return (body, emoji) codepoint sets.
+
+    Callers must hold ``_pdf_fonts_lock``.
+    """
+    from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
+    from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
+
+    body = TTFont(_PDF_FONT_BODY, str(_PDF_FONT_DIR / "DejaVuSans.ttf"))
+    bold = TTFont(_PDF_FONT_BOLD, str(_PDF_FONT_DIR / "DejaVuSans-Bold.ttf"))
+    emoji = TTFont(_PDF_FONT_EMOJI, str(_PDF_FONT_DIR / "NotoEmoji.ttf"))
+    for font in (body, bold, emoji):
+        pdfmetrics.registerFont(font)
+    # No italic face is bundled: *italic* renders upright rather than faking a slant.
+    pdfmetrics.registerFontFamily(
+        _PDF_FONT_BODY,
+        normal=_PDF_FONT_BODY,
+        bold=_PDF_FONT_BOLD,
+        italic=_PDF_FONT_BODY,
+        boldItalic=_PDF_FONT_BOLD,
+    )
+    return (
+        frozenset(body.face.charToGlyph),
+        frozenset(emoji.face.charToGlyph),
+    )
 
 
 def _pdf_safe_text(text: str) -> str:

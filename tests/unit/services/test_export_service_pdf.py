@@ -13,6 +13,8 @@ with embedded TrueType subset fonts (DejaVu Sans + Noto Emoji, Bug #318), so the
 
 import asyncio
 import re
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -127,6 +129,7 @@ def test_research_report_pdf_is_real_pdf_without_raw_markdown(monkeypatch):
         assert path.suffix == ".pdf"
         assert data.startswith(b"%PDF")
         assert size == len(data)  # reported size is the real generated file
+        assert size == path.stat().st_size
         text = _pdf_text(data)
         for expected in ("Research Report", "Pdf Test Co", "Voice Analysis", "confident and warm"):
             assert expected in text
@@ -270,3 +273,53 @@ def test_inline_markup_wraps_only_emoji_runs():
     assert "<b>x</b>" in inline
     plain = export_service._pdf_plain("\U0001f680 ok")
     assert plain.startswith('<font name="NotoEmoji">\U0001f680</font>')
+
+
+def test_concurrent_first_use_registers_fonts_once(monkeypatch):
+    """Review finding (Bug #318): concurrent first exports must not double-register fonts."""
+    from reportlab.pdfbase import pdfmetrics, ttfonts
+
+    registered: list = []
+    real_register = pdfmetrics.registerFont
+    real_ttfont = ttfonts.TTFont
+
+    def counting_register(font):
+        registered.append(font.fontName)
+        real_register(font)
+
+    def slow_ttfont(*args, **kwargs):
+        time.sleep(0.05)  # widen the first-use race window
+        return real_ttfont(*args, **kwargs)
+
+    monkeypatch.setattr(pdfmetrics, "registerFont", counting_register)
+    monkeypatch.setattr(ttfonts, "TTFont", slow_ttfont)
+    monkeypatch.setattr(export_service, "_pdf_glyph_sets", None)
+
+    n = 8
+    barrier = threading.Barrier(n)
+    results: list = []
+    errors: list = []
+
+    def worker() -> None:
+        try:
+            barrier.wait()
+            results.append(export_service._pdf_register_fonts())
+        except Exception as exc:  # pragma: no cover - surfaced by the assert below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    assert sorted(registered) == ["DejaVuSans", "DejaVuSans-Bold", "NotoEmoji"]
+    assert len(results) == n
+    assert all(r is results[0] for r in results)  # one cached glyph-set tuple
+
+
+def test_pdf_keeps_zwnj_but_strips_zwj_and_selectors():
+    """ZWNJ is meaningful in some scripts; only ZWJ, word joiner and selectors are dropped."""
+    assert export_service._pdf_safe_text("a\u200cb") == "a\u200cb"
+    assert export_service._pdf_safe_text("a\u200db\ufe0f\u2060") == "ab"
