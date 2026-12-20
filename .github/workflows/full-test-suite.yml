@@ -15,7 +15,24 @@ jobs:
   full-suite:
     name: Full Python Test Suite
     runs-on: ubuntu-latest
+    # A scratch Postgres for the tests that need real row locking (request_records,
+    # image-posts confirm, stale-posting sweep); they skip when TEST_POSTGRES_URL is
+    # unset (BUGS #289). The app itself still runs on in-memory SQLite below.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-scratch  # pragma: allowlist secret
+          POSTGRES_DB: ci_scratch
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
+      TEST_POSTGRES_URL: "postgresql://postgres:ci-scratch@localhost:5432/ci_scratch"  # pragma: allowlist secret
       DATABASE_URL: "sqlite:///:memory:"
       SECRET_KEY: "Xq7Kp2Lm9Rt4Vz8Nw1Yb6Hc3Dj0Sg5Ae2Ui9Oo3Pl"  # pragma: allowlist secret
       ANTHROPIC_API_KEY: "sk-ant-api03-ci-test-key-0000000000000000000000000"  # pragma: allowlist secret
@@ -35,6 +52,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
+
+      - name: Apply the provisioning schema to the scratch Postgres
+        run: psql "$TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 -q -f backend/schema/schema.sql
 
       - name: Run full suite
         continue-on-error: true  # report-only until reds cleared (BUGS #179)
