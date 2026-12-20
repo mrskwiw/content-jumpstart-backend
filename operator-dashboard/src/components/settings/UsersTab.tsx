@@ -11,6 +11,8 @@ import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import { usersApi } from '@/api/users';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { SystemUser, CreateUserRequest } from '@/types/user';
 import {
   Users,
@@ -55,15 +57,20 @@ function StatsCard({
   );
 }
 
-// Add User Modal
+/**
+ * Add User dialog. Shows client-side validation per field and the server's own
+ * refusal (duplicate email, weak password...) in `serverError` (Bug #312).
+ */
 function AddUserModal({
   onClose,
   onSubmit,
   isSubmitting,
+  serverError,
 }: {
   onClose: () => void;
   onSubmit: (data: CreateUserRequest) => void;
   isSubmitting: boolean;
+  serverError?: string | null;
 }) {
   const [formData, setFormData] = useState({
     email: '',
@@ -99,10 +106,14 @@ function AddUserModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay
+      open
+      onClose={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4"
+    >
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Add New User</h2>
+          <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Add New User</OverlayTitle>
           <button
             aria-label="Close dialog"
             onClick={onClose}
@@ -113,6 +124,11 @@ function AddUserModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {serverError && (
+            <div role="alert" className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md text-sm text-red-700 dark:text-red-300">
+              {serverError}
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
               Email
@@ -198,7 +214,7 @@ function AddUserModal({
           </div>
         </form>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 
@@ -238,15 +254,15 @@ function UserActionsMenu({
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
 
           <div className="absolute right-0 mt-1 w-48 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg z-20">
-            {/* Activate/Deactivate */}
-            {user.isActive ? (
+            {/* Activate/Deactivate. Never offered on your own row (the backend refuses it
+                too), so an admin cannot lock themselves out (Bug #317). */}
+            {isCurrentUser ? null : user.isActive ? (
               <button
                 className="w-full px-4 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 onClick={() => {
                   onDeactivate(user.id);
                   setOpen(false);
                 }}
-                disabled={isCurrentUser}
               >
                 <UserX className="h-4 w-4" />
                 Deactivate
@@ -264,17 +280,16 @@ function UserActionsMenu({
               </button>
             )}
 
-            <div className="border-t border-neutral-200 dark:border-neutral-700" />
+            {!isCurrentUser && <div className="border-t border-neutral-200 dark:border-neutral-700" />}
 
-            {/* Promote/Demote */}
-            {user.isSuperuser ? (
+            {/* Promote/Demote: not on your own row (self-demotion is refused server-side). */}
+            {isCurrentUser ? null : user.isSuperuser ? (
               <button
                 className="w-full px-4 py-2 text-left text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 onClick={() => {
                   onDemote(user.id);
                   setOpen(false);
                 }}
-                disabled={isCurrentUser}
               >
                 <ShieldOff className="h-4 w-4" />
                 Remove Admin
@@ -440,7 +455,10 @@ export default function UsersTab() {
           </p>
         </div>
         <button
-          onClick={() => setShowAddModal(true)}
+          onClick={() => {
+            createMutation.reset();
+            setShowAddModal(true);
+          }}
           className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 rounded-md"
         >
           <UserPlus className="h-4 w-4" />
@@ -642,6 +660,11 @@ export default function UsersTab() {
           onClose={() => setShowAddModal(false)}
           onSubmit={(data) => createMutation.mutate(data)}
           isSubmitting={createMutation.isPending}
+          serverError={
+            createMutation.isError
+              ? getApiErrorMessage(createMutation.error, 'Could not create the user.')
+              : null
+          }
         />
       )}
 

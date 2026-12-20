@@ -1,18 +1,20 @@
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { creditsApi } from '@/api/credits';
 import { stripeApi } from '@/api/stripe';
 import { adminApi } from '@/api/admin';
 import type { User as AdminUser } from '@/api/admin';
 import type { ApiError } from '@/types/api-types';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { createCreditCheckout, createBillingPortalUrl } from '@/utils/checkout';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import {
   Coins, CreditCard, CheckCircle, AlertCircle, RefreshCw,
   ArrowUpRight, ArrowDownRight, Gift, X,
 } from 'lucide-react';
 
-// Version of the Terms/Refund copy the buyer is accepting at checkout. Bump when
-// the legal pages' "Last updated" date changes so consent records stay meaningful.
-const LEGAL_CONSENT_VERSION = '2026-07-27';
+/** Page size for the transaction history ("Load more" pages by this many rows). */
+const TRANSACTIONS_PAGE_SIZE = 50;
 
 function GrantCreditsModal({
   isOpen, onClose, users, form, onFormChange, onSubmit, isSubmitting, error,
@@ -26,18 +28,19 @@ function GrantCreditsModal({
   isSubmitting: boolean;
   error: string | null;
 }) {
-  if (!isOpen) return null;
-  const selectedUser = users.find(u => u.id === form.user_id);
+  // Bug #313: `users` must be an array; never let a bad response crash the page.
+  const userList = Array.isArray(users) ? users : [];
+  const selectedUser = userList.find(u => u.id === form.user_id);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay open={isOpen} onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <Gift className="h-5 w-5 text-primary-600 dark:text-primary-400" />
               Grant Free Credits
-            </h2>
+            </OverlayTitle>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">🔒 Super Admin Only - Logged for audit</p>
           </div>
           <button onClick={onClose} disabled={isSubmitting} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300 disabled:opacity-50"><X className="h-5 w-5" /></button>
@@ -57,7 +60,7 @@ function GrantCreditsModal({
             <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Select User *</label>
             <select value={form.user_id} onChange={e => onFormChange('user_id', e.target.value)} disabled={isSubmitting} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:focus:ring-primary-400/20 disabled:opacity-50">
               <option value="">-- Select a user --</option>
-              {users.map(u => <option key={u.id} value={u.id}>{u.email} - {u.fullName}</option>)}
+              {userList.map(u => <option key={u.id} value={u.id}>{u.email} - {u.fullName}</option>)}
             </select>
             {selectedUser && <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">Active: {selectedUser.isActive ? '✅ Yes' : '❌ No'} • Admin: {selectedUser.isSuperuser ? '👑 Yes' : 'No'}</p>}
           </div>
@@ -91,7 +94,7 @@ function GrantCreditsModal({
           </button>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 
@@ -110,7 +113,17 @@ export function CreditsTab({ isSuperAdmin }: Props) {
 
   const { data: creditBalance } = useQuery({ queryKey: ['credits', 'balance'], queryFn: () => creditsApi.getBalance() });
   const { data: creditPackages = [] } = useQuery({ queryKey: ['credits', 'packages'], queryFn: () => creditsApi.getPackages() });
-  const { data: creditTransactions = [] } = useQuery({ queryKey: ['credits', 'transactions'], queryFn: () => creditsApi.getTransactions(50, 0) });
+  // Bug #316: history pages (Load more) instead of silently stopping at 50 rows.
+  const transactionsQuery = useInfiniteQuery({
+    queryKey: ['credits', 'transactions'],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => creditsApi.getTransactions(TRANSACTIONS_PAGE_SIZE, pageParam),
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length < TRANSACTIONS_PAGE_SIZE ? undefined : allPages.length * TRANSACTIONS_PAGE_SIZE,
+  });
+  const creditTransactions = transactionsQuery.data?.pages.flat() ?? [];
+  // Bug #315: every checkout/portal failure is shown, never swallowed.
+  const [billingError, setBillingError] = useState<string | null>(null);
   const { data: paymentHistory = [] } = useQuery({ queryKey: ['stripe', 'payments'], queryFn: () => stripeApi.getPayments() });
   const { data: allUsers = [] } = useQuery({ queryKey: ['admin', 'users'], queryFn: () => adminApi.listUsers({ limit: 100 }), enabled: isSuperAdmin && showGrantCreditsModal });
 
@@ -141,7 +154,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                 <div className="rounded-full bg-yellow-100 dark:bg-yellow-900/20 p-4"><Coins className="h-8 w-8 text-yellow-600 dark:text-yellow-400" /></div>
                 <div>
                   <p className="text-3xl font-bold text-neutral-900 dark:text-neutral-100">{creditBalance.balance.toLocaleString()}</p>
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400">Available Credits</p>
+                  <p className="text-sm text-neutral-600 dark:text-neutral-400">Available Credits (shared by everyone on this instance)</p>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4 pt-4 border-t border-neutral-200 dark:border-neutral-700">
@@ -176,6 +189,9 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         {/* Credit Packages */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h2>
+          {billingError && (
+            <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-300">{billingError}</div>
+          )}
 
           {/* Refund notice + required acknowledgement (gates checkout) */}
           <div className="mb-4 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-900/10 p-3">
@@ -211,7 +227,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                   <p className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">{pkg.credits.toLocaleString()} credits</p>
                   <p className="text-sm text-neutral-600 dark:text-neutral-400">${pkg.price_usd.toFixed(2)} (${pkg.rate_per_credit.toFixed(3)}/credit)</p>
                 </div>
-                <button disabled={!refundAck} title={!refundAck ? 'Please acknowledge the Refund Policy above to continue' : undefined} onClick={async () => { if (!refundAck) return; try { const origin = window.location.origin; const result = await stripeApi.createCheckoutSession({ package_id: pkg.id, success_url: `${origin}/payment-success?session_id={CHECKOUT_SESSION_ID}`, cancel_url: `${origin}/dashboard/settings?tab=credits`, accepted_terms: refundAck, consent_version: LEGAL_CONSENT_VERSION }); window.location.href = result.checkout_url; } catch { alert('Failed to start checkout. Please try again.'); } }} className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed">
+                <button disabled={!refundAck} title={!refundAck ? 'Please acknowledge the Refund Policy above to continue' : undefined} onClick={async () => { if (!refundAck) return; setBillingError(null); try { window.location.href = await createCreditCheckout(pkg.id, '/dashboard/settings?tab=credits'); } catch (err) { setBillingError(getApiErrorMessage(err, 'Failed to start checkout. Please try again.')); } }} className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed">
                   <CreditCard className="h-4 w-4" />Purchase
                 </button>
               </div>
@@ -224,7 +240,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Payment History</h2>
-            <button onClick={async () => { try { const url = await stripeApi.getBillingPortalUrl(`${window.location.origin}/dashboard/settings?tab=credits`); window.location.href = url; } catch { alert('Unable to open billing portal. Please try again.'); } }} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+            <button onClick={async () => { setBillingError(null); try { window.location.href = await createBillingPortalUrl('/dashboard/settings?tab=credits'); } catch (err) { setBillingError(getApiErrorMessage(err, 'Unable to open the billing portal. Please try again.')); } }} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
               <CreditCard className="h-4 w-4" />Manage Billing
             </button>
           </div>
@@ -265,6 +281,13 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                   ))}
                 </tbody>
               </table>
+              {transactionsQuery.hasNextPage && (
+                <div className="mt-4 text-center">
+                  <button onClick={() => transactionsQuery.fetchNextPage()} disabled={transactionsQuery.isFetchingNextPage} className="rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50">
+                    {transactionsQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                  </button>
+                </div>
+              )}
             </div>
           ) : <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">No transactions yet. Purchase credits to get started.</div>}
         </div>

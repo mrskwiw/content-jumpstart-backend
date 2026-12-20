@@ -14,6 +14,8 @@ import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import apiClient from '@/api/client';
 import { retryUpTo } from '@/providers/queryClient';
+import { createCreditCheckout } from '@/utils/checkout';
+import { getApiErrorMessage } from '@/utils/apiError';
 // AppProviders wraps the whole router, so useAuth works here even though this page
 // sits outside ProtectedRoute.
 import { useAuth } from '@/contexts/AuthContext';
@@ -131,20 +133,17 @@ export default function Subscribe() {
     mutationFn: async (packageId: string) => {
       setBuying(packageId);
       setBuyError(null);
-      const { data: session } = await apiClient.post('/api/stripe/checkout', {
-        package_id: packageId,
-        accepted_terms: true,
-      });
-      return session as { checkout_url: string };
+      // Same helper as Settings -> Credits: sends success_url / cancel_url (Bug #315).
+      return createCreditCheckout(packageId, '/subscribe');
     },
-    onSuccess: ({ checkout_url }) => {
-      window.location.href = checkout_url;
+    onSuccess: (checkoutUrl) => {
+      window.location.href = checkoutUrl;
     },
-    onError: () => {
+    onError: (err: unknown) => {
       setBuying(null);
-      // Stripe may not be configured on this instance yet. Say so and offer the
-      // manual route rather than leaving a dead button.
-      setBuyError('Card checkout is not available right now.');
+      // Stripe may not be configured on this instance yet. Say why (the server's own
+      // message) and offer the manual route rather than leaving a dead button.
+      setBuyError(getApiErrorMessage(err, 'Card checkout is not available right now.'));
     },
   });
 
@@ -332,7 +331,7 @@ export default function Subscribe() {
               </label>
 
               {buyError && (
-                <p className="mt-4 text-center text-sm text-error-600">
+                <p role="alert" className="mt-4 text-center text-sm text-error-600">
                   {buyError}{' '}
                   <a className="underline" href={`mailto:${SUPPORT_EMAIL}?subject=Buy%20credits`}>
                     Email us instead
@@ -445,7 +444,7 @@ export default function Subscribe() {
             </div>
           )}
           {!confirmDelete && dataError && (
-            <p className="mt-4 text-center text-sm text-error-600">{dataError}</p>
+            <p role="alert" className="mt-4 text-center text-sm text-error-600">{dataError}</p>
           )}
         </section>
 
