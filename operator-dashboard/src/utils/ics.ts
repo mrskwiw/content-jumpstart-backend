@@ -20,12 +20,38 @@ export function escapeIcsText(value: string): string {
     .replace(/\r\n|\r|\n/g, '\\n');
 }
 
-/** Folds a content line to 75 characters per RFC 5545 section 3.1 (continuations start with a space). */
+/** UTF-8 octet length of a single Unicode code point (1 to 4 octets). */
+function utf8Octets(codePoint: string): number {
+  const cp = codePoint.codePointAt(0) ?? 0;
+  if (cp < 0x80) return 1;
+  if (cp < 0x800) return 2;
+  if (cp < 0x10000) return 3;
+  return 4;
+}
+
+/**
+ * Folds a content line per RFC 5545 section 3.1: lines are at most 75 UTF-8 octets, and
+ * continuation lines start with a single space that counts toward the 75. Folding happens
+ * between code points, so surrogate pairs and multibyte characters are never split.
+ */
 export function foldIcsLine(line: string): string {
-  if (line.length <= 75) return line;
-  const parts: string[] = [line.slice(0, 75)];
-  for (let i = 75; i < line.length; i += 74) parts.push(' ' + line.slice(i, i + 74));
-  return parts.join(CRLF);
+  const parts: string[] = [];
+  let current = '';
+  let octets = 0;
+  let limit = 75;
+  for (const codePoint of line) {
+    const size = utf8Octets(codePoint);
+    if (octets + size > limit) {
+      parts.push(current);
+      current = '';
+      octets = 0;
+      limit = 74;
+    }
+    current += codePoint;
+    octets += size;
+  }
+  parts.push(current);
+  return parts.map((part, i) => (i === 0 ? part : ' ' + part)).join(CRLF);
 }
 
 /** Formats a Date as an iCalendar UTC date-time (e.g. 20261220T153000Z). */

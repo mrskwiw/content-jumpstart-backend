@@ -52,13 +52,15 @@ describe('Calendar Page', () => {
   });
 
   it('shows pending + failed posts (retrying vs gave up) but hides terminal posted rows', async () => {
+    // Actionable rows are dated now (inside the current week) so the This Week stat sees them.
+    const nowIso = new Date().toISOString();
     mockedQueue.mockResolvedValue([
       {
         id: 'sp1',
         platform: 'linkedin',
         content: 'Launch announcement for the new feature',
         status: 'pending',
-        scheduled_for: '2026-02-10T14:30:00Z',
+        scheduled_for: nowIso,
         posted_at: null,
         platform_url: null,
         error_message: null,
@@ -82,7 +84,7 @@ describe('Calendar Page', () => {
         platform: 'facebook',
         content: 'Post that hit an outage',
         status: 'failed',
-        scheduled_for: '2026-02-12T12:00:00Z',
+        scheduled_for: nowIso,
         posted_at: null,
         platform_url: null,
         error_message: 'rate limited',
@@ -94,7 +96,7 @@ describe('Calendar Page', () => {
         platform: 'instagram',
         content: 'Post that exhausted its retries',
         status: 'failed',
-        scheduled_for: '2026-02-13T12:00:00Z',
+        scheduled_for: nowIso,
         posted_at: null,
         platform_url: null,
         error_message: 'still failing',
@@ -120,13 +122,15 @@ describe('Calendar Page', () => {
     expect(screen.getByText('Post that exhausted its retries')).toBeInTheDocument();
     expect(screen.getAllByText(/failed — gave up/i).length).toBeGreaterThanOrEqual(1);
     // …but the already-posted row is NOT shown as an upcoming schedule entry.
-        expect(screen.queryByText(/already published/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Twitter post')).not.toBeInTheDocument();
+    expect(screen.queryByText(/already published/i)).not.toBeInTheDocument();
     expect(mockedQueue).toHaveBeenCalled();
 
-    // The "Scheduled Posts" stat is scoped to the current week (these rows are in Feb, so 0)
-    // and never counts the exhausted "gave up" failure as live work.
+    // The "Scheduled Posts" stat counts only ACTIONABLE posts in the current week (pending +
+    // retrying), not the exhausted "gave up" failure. Actionable = sp1 (pending) + sp3 (retrying) = 2;
+    // counting sp4 too would make it 3, so this fails if gave-up posts leak into the stat.
     const statRow = screen.getByText('Scheduled Posts').closest('div.justify-between') as HTMLElement;
-    expect(within(statRow).getByText('0')).toBeInTheDocument();
+    expect(within(statRow).getByText('2')).toBeInTheDocument();
 
     // …but the exhausted failure is NOT hidden — it surfaces as its own "gave up" bucket so
     // the abandoned publish state stays visible for cleanup (count = 1, the instagram row).

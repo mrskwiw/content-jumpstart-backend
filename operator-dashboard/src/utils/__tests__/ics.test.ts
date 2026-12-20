@@ -27,6 +27,48 @@ describe('foldIcsLine', () => {
   });
 });
 
+/** Independent UTF-8 octet count (encodeURIComponent yields %XX per octet). */
+const octets = (s: string): number => encodeURIComponent(s).replace(/%[0-9A-F]{2}/g, 'x').length;
+
+describe('foldIcsLine multibyte handling (RFC 5545 octets, never split a code point)', () => {
+  const samples: Array<[string, string]> = [
+    ['emoji', '🚀 Launch ✅ '.repeat(12)],
+    ['accented', 'café naïve résumé '.repeat(12)],
+    ['CJK', '日本語のテキスト投稿 '.repeat(12)],
+    ['ZWJ sequence', '👩‍👩‍👧‍👦 family '.repeat(12)],
+  ];
+
+  it.each(samples)('folds %s text so every physical line is at most 75 octets and no code point is split', (_name, text) => {
+    const folded = foldIcsLine(text);
+    const lines = folded.split('\r\n');
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) {
+      expect(octets(line)).toBeLessThanOrEqual(75);
+    }
+    expect(folded).not.toContain('�');
+    const unfolded = lines.map((l, i) => (i ? l.slice(1) : l)).join('');
+    expect(unfolded).toBe(text);
+    for (const line of lines.slice(1)) expect(line.startsWith(' ')).toBe(true);
+  });
+
+  it('does not split a surrogate pair at the fold boundary', () => {
+    // 74 ASCII chars put the emoji's two UTF-16 units across the 75-unit cut a slice would make.
+    // The 4-octet emoji does not fit in the remaining octet, so it moves whole to the continuation.
+    const text = 'a'.repeat(74) + '🚀' + 'b'.repeat(20);
+    const lines = foldIcsLine(text).split('\r\n');
+    expect(lines[0]).toBe('a'.repeat(74));
+    expect(lines[1]).toBe(' 🚀' + 'b'.repeat(20));
+  });
+
+  it('fills a first line exactly to 75 octets when a multibyte character ends on the boundary', () => {
+    const text = 'a'.repeat(71) + '🚀' + 'b'.repeat(10);
+    const lines = foldIcsLine(text).split('\r\n');
+    expect(lines[0]).toBe('a'.repeat(71) + '🚀');
+    expect(octets(lines[0])).toBe(75);
+    expect(lines[1]).toBe(' ' + 'b'.repeat(10));
+  });
+});
+
 describe('buildIcs', () => {
   it('wraps output in VCALENDAR with CRLF line endings', () => {
     const out = buildIcs([item()], new Date('2026-12-19T00:00:00Z'));

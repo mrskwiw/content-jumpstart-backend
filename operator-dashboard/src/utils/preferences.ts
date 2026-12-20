@@ -50,3 +50,8 @@ export function formatDate(value: string | number | Date, withYear = true): stri
 export function formatDateTime(value: string | number | Date): string {
   return formatWithPreferredZone(value, { dateStyle: 'medium', timeStyle: 'short' });
 }
+
+/** Formats only the time of day (e.g. "9:30 PM") in the user's saved timezone. */
+export function formatTime(value: string | number | Date): string {
+  return formatWithPreferredZone(value, { timeStyle: 'short' });
+}

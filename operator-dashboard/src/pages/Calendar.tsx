@@ -18,7 +18,7 @@ import { AddVisualDialog } from '@/components/calendar/AddVisualDialog';
 import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
 import { downloadIcs } from '@/utils/ics';
-import { formatDateTime } from '@/utils/preferences';
+import { formatDateTime, formatTime } from '@/utils/preferences';
 import {
   format,
   startOfMonth,
@@ -673,7 +673,7 @@ export default function Calendar() {
                           key={event.id}
                           className={`rounded border px-1.5 py-1 text-xs ${getEventTypeBadge(event.type)}`}
                         >
-                          <div className="font-medium">{formatDateTime(event.date).split(', ').pop()}</div>
+                          <div className="font-medium">{formatTime(event.date)}</div>
                           <div className="break-words">{event.title}</div>
                           {statusBadge(event.status, event.isActive) && (
                             <div className="mt-0.5 font-semibold">

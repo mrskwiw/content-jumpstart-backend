@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from '@jest/globals';
-import { formatDate, formatDateTime, getPreferences } from '../preferences';
+import { formatDate, formatDateTime, formatTime, getPreferences } from '../preferences';
 
 const save = (prefs: Record<string, unknown>) =>
   localStorage.setItem('cj:settings:preferences', JSON.stringify(prefs));
@@ -20,6 +20,18 @@ describe('preferences consumers (#299)', () => {
       save({ timezone: 'Asia/Tokyo', compactView: false, autoRefresh: true });
       expect(formatDate(instant)).toBe('Dec 19, 2026');
       expect(formatDateTime(instant)).toContain('12:30 PM');
+    });
+    it('formatTime shows only the time of day in the saved timezone', () => {
+      save({ timezone: 'America/Chicago', compactView: false, autoRefresh: true });
+      expect(formatTime(instant)).toBe('9:30 PM');
+      save({ timezone: 'Asia/Tokyo', compactView: false, autoRefresh: true });
+      expect(formatTime(instant)).toBe('12:30 PM');
+    });
+    it('formatTime falls back to the browser zone when unset or invalid', () => {
+      const browser = formatTime(instant);
+      expect(browser).not.toMatch(/,/);
+      save({ timezone: 'Not/AZone', compactView: false, autoRefresh: true });
+      expect(formatTime(instant)).toBe(browser);
     });
     it('falls back to the browser zone when unset or invalid', () => {
       const browser = formatDate(instant);
