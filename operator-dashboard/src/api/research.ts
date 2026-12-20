@@ -146,6 +146,72 @@ export interface ResearchAnalytics {
 }
 
 
+/** Wire (snake_case) shape of one `top_tools` entry from GET /api/research/analytics. */
+interface ToolStatsWire {
+  tool_name?: string;
+  tool_label?: string;
+  execution_count?: number;
+  total_revenue?: number;
+  total_api_cost?: number;
+}
+
+/** Wire (snake_case) shape of GET /api/research/analytics. */
+interface ResearchAnalyticsWire {
+  total_revenue?: number;
+  total_api_cost?: number;
+  profit_margin?: number;
+  total_executions?: number;
+  cache_hit_rate?: number;
+  cache_savings?: number;
+  avg_cost_per_tool?: number;
+  top_tools?: ToolStatsWire[];
+  date_range?: number;
+}
+
+/** Turns `competitive_analysis` into `Competitive Analysis` (backend sends no label). */
+function humanizeToolName(name: string): string {
+  return name
+    .split('_')
+    .filter((w) => w.length > 0)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+/**
+ * Maps the snake_case analytics payload from the backend to the camelCase
+ * `ResearchAnalytics` the UI reads. Missing fields default to zero / empty.
+ *
+ * @param wire - Raw response body from GET /api/research/analytics.
+ * @param fallbackDays - Date range used when the response omits `date_range`.
+ */
+export function mapResearchAnalytics(
+  wire: ResearchAnalyticsWire | null | undefined,
+  fallbackDays = 90
+): ResearchAnalytics {
+  const w = wire ?? {};
+  return {
+    totalRevenue: w.total_revenue ?? 0,
+    totalApiCost: w.total_api_cost ?? 0,
+    profitMargin: w.profit_margin ?? 0,
+    totalExecutions: w.total_executions ?? 0,
+    cacheHitRate: w.cache_hit_rate ?? 0,
+    cacheSavings: w.cache_savings ?? 0,
+    avgCostPerTool: w.avg_cost_per_tool ?? 0,
+    topTools: (w.top_tools ?? []).map((t): ToolStats => {
+      const toolName = t.tool_name ?? '';
+      return {
+        toolName,
+        toolLabel: t.tool_label ?? humanizeToolName(toolName),
+        executionCount: t.execution_count ?? 0,
+        totalRevenue: t.total_revenue ?? 0,
+        totalApiCost: t.total_api_cost ?? 0,
+      };
+    }),
+    dateRange: w.date_range ?? fallbackDays,
+  };
+}
+
+
 // Client prerequisite checking
 export interface ClientToolStatus {
   toolName: string;
@@ -295,8 +361,7 @@ export const researchApi = {
     const { data } = await apiClient.get('/api/research/analytics', {
       params: { days }
     });
-    // Analytics schema is complex, will add if needed
-    return data;
+    return mapResearchAnalytics(data, days);
   },
 
   /**
