@@ -44,7 +44,9 @@ const mockApiKeys: ApiKey[] = [
 ];
 
 const mockIntegrations: Integration[] = [
-  { id: '1', name: 'Anthropic Claude API', type: 'anthropic', status: 'connected', configured: true, lastSync: '2025-12-17T14:30:00', isMock: true },
+  // Anthropic is the live generation engine, but its key is platform-managed (an
+  // environment variable), so the card shows real status and no key form (Bug #317).
+  { id: '1', name: 'Anthropic Claude API', type: 'anthropic', status: 'disconnected', configured: false },
   // Status comes from GET /api/health/pytrends; until it answers, don't claim a connection
   // (BUGS #279: this was hardcoded "connected" with a fake "synced 0m ago").
   { id: '2', name: 'Google Trends (Pytrends)', type: 'pytrends', status: 'disconnected', configured: false },
@@ -136,11 +138,13 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
   const isWebSearch = ['brave', 'tavily', 'serpapi'].includes(integration.type);
 
   const handleTest = async () => {
-    if (!apiKey.trim()) { setTestResult({ success: false, message: 'Please enter an API key first' }); return; }
+    // Bug #317: with nothing typed, test the key already saved on the server.
+    if (!apiKey.trim() && !integration.configured) { setTestResult({ success: false, message: 'Please enter an API key first' }); return; }
     setTesting(true); setTestResult(null);
     try {
       const { settingsApi: api } = await import('@/api/settings');
-      const result = await api.testConnection({ provider: integration.type as 'brave' | 'tavily' | 'serpapi', api_key: apiKey });
+      const provider = integration.type as 'brave' | 'tavily' | 'serpapi';
+      const result = await api.testConnection(apiKey.trim() ? { provider, api_key: apiKey } : { provider });
       setTestResult(result);
     } catch (error: unknown) {
       setTestResult({ success: false, message: (error as ApiError).response?.data?.detail || 'Connection test failed' });
@@ -203,6 +207,16 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
               </div>
             )}
           </div>
+        ) : integration.type === 'anthropic' ? (
+          <div className="rounded-lg border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 p-4 mb-6">
+            <div className="flex gap-2">
+              <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-blue-900 dark:text-blue-100">{integration.configured ? 'Connected' : 'Not configured'}</p>
+                <p className="text-sm text-blue-700 dark:text-blue-300 mt-1">Anthropic Claude generates your content. Its key is managed by the platform (set when your instance is provisioned), so there is nothing to enter here.{integration.configured ? '' : ' Contact support to have it configured.'}</p>
+              </div>
+            </div>
+          </div>
         ) : integration.type === 'pytrends' ? (
           <div className="rounded-lg border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 p-4 mb-6">
             <div className="flex gap-2">
@@ -229,9 +243,9 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
           {isWebSearch ? (
             <>
               <button onClick={onClose} disabled={testing || saving} className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50">Cancel</button>
-              <button onClick={handleTest} disabled={!apiKey.trim() || testing || saving} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50">
+              <button onClick={handleTest} disabled={(!apiKey.trim() && !integration.configured) || testing || saving} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50">
                 {testing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
-                {testing ? 'Testing...' : 'Test Connection'}
+                {testing ? 'Testing...' : apiKey.trim() || !integration.configured ? 'Test Connection' : 'Test saved key'}
               </button>
               <button onClick={handleSave} disabled={!apiKey.trim() || saving} className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50">
                 {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -272,12 +286,21 @@ export function IntegrationsTab() {
     queryFn: () => settingsApi.getWebSearchConfig(),
   });
 
+  const { data: integrationStatus } = useQuery({
+    queryKey: ['settings', 'integration-status'],
+    queryFn: () => settingsApi.getIntegrationStatus(),
+  });
+
   const { data: integrations = mockIntegrations } = useQuery({
-    queryKey: ['integrations', pytrendsHealth, webSearchConfig],
+    queryKey: ['integrations', pytrendsHealth, webSearchConfig, integrationStatus],
     queryFn: async (): Promise<Integration[]> => mockIntegrations.map(integration => {
       if (integration.type === 'pytrends' && pytrendsHealth) {
         const available = pytrendsHealth.status === 'available';
         return { ...integration, status: available ? 'connected' : 'error', configured: available };
+      }
+      if (integration.type === 'anthropic' && integrationStatus) {
+        const ok = integrationStatus.anthropic === true;
+        return { ...integration, status: ok ? 'connected' : 'disconnected', configured: ok };
       }
       if (webSearchConfig) {
         if (integration.type === 'brave') return { ...integration, status: webSearchConfig.brave_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.brave_api_key_configured };
@@ -349,7 +372,7 @@ export function IntegrationsTab() {
                     title={integration.isMock ? 'Configuration for this integration is not available yet' : undefined}
                     className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white dark:disabled:hover:bg-neutral-800"
                   >
-                    {integration.isMock ? 'Coming Soon' : integration.configured ? 'Configure' : 'Connect'}
+                    {integration.isMock ? 'Coming Soon' : integration.type === 'anthropic' ? 'Details' : integration.configured ? 'Configure' : 'Connect'}
                   </button>
                 </div>
               </div>

@@ -129,7 +129,7 @@ def pool_available(db: Session, now: datetime | None = None) -> int:
     """Sum of ``remaining`` across every user's live lots (the instance pool)."""
     at = _now(now)
     lots = db.query(CreditLot).filter(CreditLot.remaining > 0).all()
-    return sum(lot.remaining for lot in lots if _is_live(lot, at))
+    return sum(int(lot.remaining) for lot in lots if _is_live(lot, at))
 
 
 def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
@@ -158,7 +158,7 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
             .all()
             if _is_live(lot, at)
         ]
-        available = sum(lot.remaining for lot in lots)
+        available = sum(int(lot.remaining) for lot in lots)
         if available < amount:
             raise InsufficientCreditsError(f"insufficient credits: need {amount}, have {available}")
         applied: list[tuple[str, int]] = []
@@ -167,7 +167,7 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
         for lot in lots:
             if outstanding <= 0:
                 break
-            take = min(lot.remaining, outstanding)
+            take = min(int(lot.remaining), outstanding)
             res = db.execute(
                 update(CreditLot)
                 .where(CreditLot.id == lot.id, CreditLot.remaining >= take)
@@ -177,7 +177,7 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
             if res.rowcount != 1:
                 lost_race = True
                 break
-            applied.append((lot.id, take))
+            applied.append((str(lot.id), take))
             outstanding -= take
         if not lost_race:
             db.flush()

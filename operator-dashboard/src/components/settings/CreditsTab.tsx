@@ -121,7 +121,11 @@ export function CreditsTab({ isSuperAdmin }: Props) {
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length < TRANSACTIONS_PAGE_SIZE ? undefined : allPages.length * TRANSACTIONS_PAGE_SIZE,
   });
-  const creditTransactions = transactionsQuery.data?.pages.flat() ?? [];
+  // Offset paging can repeat a row when a new transaction lands between page loads;
+  // keep each id once so the list (and its React keys) stay unique.
+  const creditTransactions = [
+    ...new Map((transactionsQuery.data?.pages.flat() ?? []).map(t => [t.id, t])).values(),
+  ];
   // Bug #315: every checkout/portal failure is shown, never swallowed.
   const [billingError, setBillingError] = useState<string | null>(null);
   const { data: paymentHistory = [] } = useQuery({ queryKey: ['stripe', 'payments'], queryFn: () => stripeApi.getPayments() });

@@ -5,8 +5,10 @@
  */
 import { describe, it, expect, jest } from '@jest/globals';
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import { IntegrationsTab } from '../IntegrationsTab';
+import { settingsApi } from '@/api/settings';
 
 jest.mock('@/api/client', () => ({
   __esModule: true,
@@ -18,6 +20,8 @@ jest.mock('@/api/client', () => ({
 jest.mock('@/api/settings', () => ({
   settingsApi: {
     getWebSearchConfig: jest.fn().mockResolvedValue({}),
+    getIntegrationStatus: jest.fn().mockResolvedValue({ anthropic: true }),
+    testConnection: jest.fn(),
   },
 }));
 
@@ -67,5 +71,28 @@ describe('IntegrationsTab heading order (#305)', () => {
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Anthropic Claude API' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 3, name: 'Anthropic Claude API' })).toBeNull();
+  });
+});
+
+describe('IntegrationsTab (Bug #317)', () => {
+  it('shows Anthropic as connected, not Coming Soon', async () => {
+    render(<IntegrationsTab />);
+    const card = (await screen.findByRole('heading', { name: 'Anthropic Claude API' })).closest('div.rounded-lg') as HTMLElement;
+    expect(await within(card).findByText('Connected')).toBeInTheDocument();
+    expect(within(card).queryByText(/coming soon/i)).toBeNull();
+  });
+
+  it('tests a saved web-search key without retyping it', async () => {
+    (settingsApi.getWebSearchConfig as jest.Mock).mockResolvedValue({
+      provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false,
+    });
+    (settingsApi.testConnection as jest.Mock).mockResolvedValue({ success: true, message: 'Successfully connected', provider: 'brave', results_count: 3 });
+    const user = userEvent.setup();
+    render(<IntegrationsTab />);
+    const card = (await screen.findByRole('heading', { name: 'Brave Search' })).closest('div.rounded-lg') as HTMLElement;
+    await user.click(await within(card).findByRole('button', { name: 'Configure' }));
+    await user.click(await screen.findByRole('button', { name: /test saved key/i }));
+    expect(await screen.findByText('Successfully connected')).toBeInTheDocument();
+    expect((settingsApi.testConnection as jest.Mock).mock.calls[0][0]).toEqual({ provider: 'brave' });
   });
 });

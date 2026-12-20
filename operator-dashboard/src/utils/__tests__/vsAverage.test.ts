@@ -6,6 +6,11 @@ describe('vsAverageLabel (BUGS #280)', () => {
     expect(vsAverageLabel(3, NaN)).toBe('No daily average yet');
   });
 
+  it('does not print absurd percentages from a tiny baseline (Bug #314)', () => {
+    expect(vsAverageLabel(29, 1)).toBe('>+500% vs avg');
+    expect(vsAverageLabel(60, 10)).toBe('+500% vs avg');
+  });
+
   it('signs the percentage correctly', () => {
     expect(vsAverageLabel(12, 10)).toBe('+20% vs avg');
     expect(vsAverageLabel(5, 10)).toBe('-50% vs avg');

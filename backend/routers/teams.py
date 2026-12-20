@@ -15,7 +15,7 @@ from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.models.team import ROLE_OWNER
-from backend.services import crud, team_service
+from backend.services import audit_service, crud, team_service
 
 router = APIRouter()
 
@@ -130,6 +130,15 @@ def create_team_endpoint(
         team = team_service.create_team(db, current_user, body.name)
     except team_service.TeamError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    audit_service.record(
+        db,
+        current_user,
+        action="Created team",
+        action_type="create",
+        resource_type="team",
+        resource_id=team.id,
+        resource_name=team.name,
+    )
     membership = team_service.get_membership(db, current_user.id)
     return _members_response(db, team.id, membership.role, team.name)
 
@@ -140,18 +149,24 @@ def add_member(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Add an existing, registered user to the caller's team (owner/admin only)."""
+    """Add a registered user to the caller's team (owner/admin only).
+
+    Always answers the same way for a valid request whether or not the address is registered
+    or free (Bug #317), so it cannot be used to probe who has an account.
+    """
     team_id = _require_manager(db, current_user)
+    # Reject a bad role up front so the answer cannot depend on who the email belongs to.
+    if body.role not in team_service.TEAM_ROLES or body.role == ROLE_OWNER:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role")
+    # Bug #317: the response must not reveal whether an address is registered (or already
+    # on a team). Every valid request gets the same 201 with the current team; a person who
+    # is registered and free simply appears in the member list.
     target = crud.get_user_by_email(db, body.email)
-    if target is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No registered user with that email",
-        )
-    try:
-        team_service.add_member(db, team_id, target, body.role)
-    except team_service.TeamError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if target is not None:
+        try:
+            team_service.add_member(db, team_id, target, body.role)
+        except team_service.TeamError:
+            pass
     membership = team_service.get_membership(db, current_user.id)
     from backend.models import Team
 
@@ -241,10 +256,23 @@ def delete_team_endpoint(
     server-side for visibility (Decision #214).
     """
     team_id = _require_owner(db, current_user)
+    from backend.models import Team
+
+    doomed = db.query(Team).filter(Team.id == team_id).first()
+    team_name = doomed.name if doomed else None
     try:
         team_service.delete_team(db, team_id)
     except team_service.TeamError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    audit_service.record(
+        db,
+        current_user,
+        action="Deleted team",
+        action_type="delete",
+        resource_type="team",
+        resource_id=team_id,
+        resource_name=team_name,
+    )
     return {"status": "success", "message": "Team deleted"}
 
 

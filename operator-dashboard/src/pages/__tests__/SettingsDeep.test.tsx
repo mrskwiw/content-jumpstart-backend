@@ -273,15 +273,15 @@ describe('Settings Page', () => {
     it('discloses Coming Soon upfront for mock integrations instead of a misleading live status (Bug fix 2026-09-19)', () => {
       renderWithProviders(<Settings />);
 
-      // Anthropic Claude / Email / Storage / Analytics have no real configuration
+      // Email / Storage / Analytics have no real configuration
       // UI behind them — they must show "Coming Soon" on the card itself, not a
       // "Connected"/"Error" badge that only reveals the truth after a click.
       const comingSoonBadges = screen.getAllByText(/coming soon/i);
-      expect(comingSoonBadges.length).toBeGreaterThanOrEqual(4);
+      expect(comingSoonBadges.length).toBeGreaterThanOrEqual(3);
 
       // The corresponding buttons must be disabled, not a clickable "Configure".
       const comingSoonButtons = screen.getAllByRole('button', { name: /coming soon/i });
-      expect(comingSoonButtons.length).toBeGreaterThanOrEqual(4);
+      expect(comingSoonButtons.length).toBeGreaterThanOrEqual(3); // email, storage, analytics: Anthropic is live (Bug #317)
       comingSoonButtons.forEach((btn) => expect(btn).toBeDisabled());
     });
 

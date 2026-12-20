@@ -83,7 +83,7 @@ jest.mock('@/api/audit', () => {
     auditApi: {
       list: jest.fn().mockResolvedValue(auditLogs),
       stats: jest.fn().mockResolvedValue(stats),
-      exportUrl: jest.fn(() => '/api/audit/export.csv'),
+      download: jest.fn(async () => new Blob(['x'])),
     },
   };
 });

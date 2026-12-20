@@ -142,6 +142,15 @@ async def activate_user(
     db.refresh(user)
 
     logger.info(f"User {user.email} activated by admin {admin.email}")
+    audit_service.record(
+        db,
+        admin,
+        action="Activated user",
+        action_type="update",
+        resource_type="user",
+        resource_id=user.id,
+        resource_name=user.email,
+    )
 
     return UserResponse(
         id=user.id,
@@ -198,6 +207,15 @@ async def deactivate_user(
     db.refresh(user)
 
     logger.info(f"User {user.email} deactivated by admin {admin.email}")
+    audit_service.record(
+        db,
+        admin,
+        action="Deactivated user",
+        action_type="update",
+        resource_type="user",
+        resource_id=user.id,
+        resource_name=user.email,
+    )
 
     return UserResponse(
         id=user.id,
@@ -255,6 +273,15 @@ async def promote_to_admin(
     db.refresh(user)
 
     logger.info(f"User {user.email} promoted to admin by {admin.email}")
+    audit_service.record(
+        db,
+        admin,
+        action="Granted admin role",
+        action_type="security",
+        resource_type="user",
+        resource_id=user.id,
+        resource_name=user.email,
+    )
 
     return UserResponse(
         id=user.id,
@@ -315,6 +342,15 @@ async def demote_from_admin(
     db.refresh(user)
 
     logger.info(f"User {user.email} demoted from admin by {admin.email}")
+    audit_service.record(
+        db,
+        admin,
+        action="Removed admin role",
+        action_type="security",
+        resource_type="user",
+        resource_id=user.id,
+        resource_name=user.email,
+    )
 
     return UserResponse(
         id=user.id,
@@ -370,6 +406,15 @@ def reset_user_password(
     db.refresh(user)
 
     logger.info(f"Admin {admin.email} reset password for user {user.email}")
+    audit_service.record(
+        db,
+        admin,
+        action="Reset user password",
+        action_type="security",
+        resource_type="user",
+        resource_id=user.id,
+        resource_name=user.email,
+    )
 
     return UserResponse(
         id=user.id,
@@ -702,6 +747,15 @@ async def create_user(
     logger.info(
         f"User {new_user.email} created by admin {admin.email} "
         f"(superuser={new_user.is_superuser})"
+    )
+    audit_service.record(
+        db,
+        admin,
+        action="Created user",
+        action_type="create",
+        resource_type="user",
+        resource_id=new_user.id,
+        resource_name=new_user.email,
     )
 
     return UserResponse(

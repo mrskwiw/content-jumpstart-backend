@@ -1425,7 +1425,7 @@
           "Teams"
         ],
         "summary": "Add Member",
-        "description": "Add an existing, registered user to the caller's team (owner/admin only).",
+        "description": "Add a registered user to the caller's team (owner/admin only).\n\nAlways answers the same way for a valid request whether or not the address is registered\nor free (Bug #317), so it cannot be used to probe who has an account.",
         "operationId": "add_member_api_teams_members_post",
         "requestBody": {
           "content": {
@@ -10824,7 +10824,7 @@
           "settings"
         ],
         "summary": "Test Web Search Connection",
-        "description": "Test web search API connection.\n\nMakes a test query to verify the API key works.\nDoes not save the key - use update endpoint to save.",
+        "description": "Test web search API connection.\n\nMakes a test query to verify the API key works. The key is the one in the request\nor, when omitted, the one already saved for this account (Bug #317), so a saved key\ncan be tested without retyping it. Never saves anything - use the update endpoint.",
         "operationId": "test_web_search_connection_api_settings_web_search_test_post",
         "requestBody": {
           "content": {
@@ -15704,6 +15704,12 @@
             "type": "boolean",
             "title": "Dataforseo",
             "description": "Whether DataForSEO Trends fallback is configured"
+          },
+          "anthropic": {
+            "type": "boolean",
+            "title": "Anthropic",
+            "description": "Whether the platform's Anthropic key (the generation engine) is configured",
+            "default": false
           }
         },
         "type": "object",
@@ -20680,15 +20686,21 @@
             "description": "Provider to test: brave, tavily, or serpapi"
           },
           "api_key": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Api Key",
-            "description": "API key to test"
+            "description": "API key to test. Omit to test the key already saved for this account."
           }
         },
         "type": "object",
         "required": [
-          "provider",
-          "api_key"
+          "provider"
         ],
         "title": "TestConnectionRequest",
         "description": "Test web search connection",

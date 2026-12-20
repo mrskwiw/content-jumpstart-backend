@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import Request
@@ -10,6 +11,10 @@ from sqlalchemy.orm import Session
 from backend.models.audit_log import AuditLog
 
 logger = logging.getLogger(__name__)
+
+# An identical event (same actor, action, resource, status) inside this window is the
+# same event reported twice (a double-submit or a route that logs on two paths): keep one.
+_DEDUPE_WINDOW = timedelta(seconds=2)
 
 
 def get_client_ip(request: Request) -> str:
@@ -20,6 +25,64 @@ def get_client_ip(request: Request) -> str:
     if request.client:
         return request.client.host
     return ""
+
+
+def _is_duplicate(
+    db: Session,
+    user_id: Optional[str],
+    action: str,
+    resource_type: str,
+    resource_id: Optional[str],
+    status: str,
+) -> bool:
+    """True when the same event was already written within ``_DEDUPE_WINDOW`` (Bug #314)."""
+    since = datetime.now(tz=timezone.utc) - _DEDUPE_WINDOW
+    q = db.query(AuditLog.id).filter(
+        AuditLog.action == action,
+        AuditLog.resource_type == resource_type,
+        AuditLog.status == status,
+        AuditLog.created_at >= since,
+    )
+    q = q.filter(AuditLog.user_id == user_id) if user_id else q.filter(AuditLog.user_id.is_(None))
+    q = (
+        q.filter(AuditLog.resource_id == resource_id)
+        if resource_id
+        else q.filter(AuditLog.resource_id.is_(None))
+    )
+    return q.first() is not None
+
+
+def record(
+    db: Session,
+    actor: Any,
+    *,
+    action: str,
+    action_type: str,
+    resource_type: str,
+    resource_id: object = None,
+    resource_name: object = None,
+    details: Optional[str] = None,
+    request: Optional[Request] = None,
+    status: str = "success",
+) -> None:
+    """Fire-and-forget audit entry for ``actor`` (a User), filling the user fields and IP.
+
+    ``resource_id`` / ``resource_name`` accept ORM column values and are stringified.
+    """
+    log_action(
+        db,
+        user_id=getattr(actor, "id", None),
+        user_email=getattr(actor, "email", None),
+        user_name=getattr(actor, "full_name", None) or getattr(actor, "email", None),
+        action=action,
+        action_type=action_type,
+        resource_type=resource_type,
+        resource_id=None if resource_id is None else str(resource_id),
+        resource_name=None if resource_name is None else str(resource_name),
+        details=details,
+        ip_address=get_client_ip(request) if request is not None else None,
+        status=status,
+    )
 
 
 def log_action(
@@ -65,6 +128,8 @@ def log_action(
         metadata: Arbitrary JSON (before/after diffs, counts, reasons, etc.).
     """
     try:
+        if _is_duplicate(db, user_id, action, resource_type, resource_id, status):
+            return
         entry = AuditLog(
             id=f"al-{uuid.uuid4().hex[:12]}",
             user_id=user_id,

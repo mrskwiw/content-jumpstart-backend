@@ -41,6 +41,7 @@ export function DataTab() {
   const plan = useQuery({ queryKey: ['workspace-close-plan'], queryFn: getWorkspaceClosePlan });
   const [dataId, setDataId] = useState<string | null>(null);
   const [filesId, setFilesId] = useState<string | null>(null);
+  const [filesNote, setFilesNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<'data' | 'files' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,13 +71,19 @@ export function DataTab() {
     setBusy('files');
     setError(null);
     try {
-      const { body, exportId } = await exportInstanceFiles();
+      const { body, exportId, included, missing } = await exportInstanceFiles();
       downloadBlob(body, `workspace_files_${today()}.zip`);
       if (!exportId) {
         setError('The files download did not finish. Please try again.');
         return;
       }
       setFilesId(exportId);
+      setFilesNote(
+        included !== undefined
+          ? `The zip contains ${included} file${included === 1 ? '' : 's'}.` +
+              (missing ? ` ${missing} referenced file${missing === 1 ? ' was' : 's were'} already gone from storage and ${missing === 1 ? 'is' : 'are'} listed in manifest.json.` : '')
+          : null
+      );
     } catch (err) {
       setError(detailOf(err, 'The files download failed. Please try again.'));
     } finally {
@@ -113,13 +120,14 @@ export function DataTab() {
           {filesCount > 0 && (
             <button type="button" onClick={downloadFiles} disabled={busy !== null} className={stepButton}>
               <Download className="h-4 w-4" />
-              {busy === 'files' ? 'Preparing…' : filesId ? '✓ Files downloaded' : `Download files (${filesCount}, zip)`}
+              {busy === 'files' ? 'Preparing…' : filesId ? '✓ Files downloaded' : `Download files (${filesCount} referenced, zip)`}
             </button>
           )}
         </div>
         {plan.data && filesCount === 0 && (
           <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">This workspace has no media or export files.</p>
         )}
+        {filesNote && <p className="mt-2 text-xs text-neutral-600 dark:text-neutral-400">{filesNote}</p>}
         {error && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
       </div>
 

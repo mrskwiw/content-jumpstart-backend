@@ -60,7 +60,7 @@ export default function Team() {
     onSuccess: () => {
       invalidate();
       setInviteEmail('');
-      toast.success('Member added');
+      toast.success('Invite processed. If that address belongs to a registered user who is free to join, they now appear in the list.');
     },
     onError: (err: unknown) => toast.error(errorDetail(err, 'Failed to add member')),
   });

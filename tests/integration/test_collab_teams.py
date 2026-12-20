@@ -388,5 +388,9 @@ def test_add_member_rejects_user_already_on_a_team(db_session):
         json={"email": other_owner.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    assert r.status_code == 400
-    assert "already belongs" in r.json()["detail"]
+    # Bug #317: indistinguishable from a successful invite (no registration probing),
+    # but the other team's owner is NOT moved.
+    assert r.status_code == 201
+    assert team_service.user_team_id(db_session, other_owner.id) != team_service.user_team_id(
+        db_session, owner.id
+    )

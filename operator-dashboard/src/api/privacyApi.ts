@@ -122,6 +122,16 @@ export interface WorkspaceExportStatus {
 export interface ReceivedExport<T> {
   body: T;
   exportId: string | null;
+  /** Files archive only: files actually in the zip (X-Files-Included). */
+  included?: number;
+  /** Files archive only: referenced files already gone from storage (X-Files-Missing). */
+  missing?: number;
+}
+
+function countHeader(headers: unknown, name: string): number | undefined {
+  const raw = (headers as Record<string, unknown> | undefined)?.[name];
+  const n = typeof raw === 'string' ? Number.parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) ? n : undefined;
 }
 
 function exportIdOf(headers: unknown): string | null {
@@ -141,7 +151,12 @@ export async function exportInstanceForExit(): Promise<ReceivedExport<unknown>> 
  */
 export async function exportInstanceFiles(): Promise<ReceivedExport<Blob>> {
   const response = await apiClient.get('/api/privacy/instance/files', { responseType: 'blob' });
-  return { body: response.data as Blob, exportId: exportIdOf(response.headers) };
+  return {
+    body: response.data as Blob,
+    exportId: exportIdOf(response.headers),
+    included: countHeader(response.headers, 'x-files-included'),
+    missing: countHeader(response.headers, 'x-files-missing'),
+  };
 }
 
 /** GET /api/privacy/instance/close: what closing the workspace would erase. */

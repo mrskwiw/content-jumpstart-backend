@@ -454,7 +454,10 @@ def get_transactions(
         query = query.filter(CreditTransaction.transaction_type == transaction_type)
 
     transactions = (
-        query.order_by(desc(CreditTransaction.created_at)).limit(limit).offset(offset).all()
+        query.order_by(desc(CreditTransaction.created_at), desc(CreditTransaction.id))
+        .limit(limit)
+        .offset(offset)
+        .all()
     )
 
     return transactions

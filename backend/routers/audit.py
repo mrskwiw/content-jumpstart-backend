@@ -94,9 +94,14 @@ async def get_audit_stats(
         .count()
     )
 
-    # Average events per day over the last 30 days
-    events_30d = base.filter(AuditLog.created_at >= thirty_days_ago).count()
-    avg_events_per_day = round(events_30d / 30, 1)
+    # Baseline for "today vs average": the daily average of the 29 days BEFORE today.
+    # Including today in its own baseline made a first busy day read "+2900% vs avg".
+    prior = (
+        base.filter(AuditLog.created_at >= thirty_days_ago)
+        .filter(AuditLog.created_at < today_start)
+        .count()
+    )
+    avg_events_per_day = round(prior / 29, 1)
 
     return {
         "totalEvents": total_events,

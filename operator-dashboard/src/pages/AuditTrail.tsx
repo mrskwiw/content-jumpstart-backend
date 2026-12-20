@@ -3,6 +3,8 @@ import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { auditApi } from '@/api/audit';
+import { downloadBlob } from '@/api/privacyApi';
+import { getApiErrorMessage } from '@/utils/apiError';
 import type { AuditEntry, ComplianceStats } from '@/api/audit';
 import {
   FileText,
@@ -130,6 +132,7 @@ export default function AuditTrail() {
   const [selectedUser, setSelectedUser] = useState<string>('all');
   const [dateRange, setDateRange] = useState<string>('all');
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   // Fetch audit logs from real API
@@ -211,20 +214,24 @@ export default function AuditTrail() {
     return Array.from(users.values());
   }, [auditLogs]);
 
-  const handleExport = (format: 'csv' | 'json') => {
+  /**
+   * Fetch the export with the user's token and save it (Bug #314). Failures are shown in
+   * the dialog instead of being swallowed.
+   */
+  const handleExport = async (format: 'csv' | 'json') => {
     const filters = {
       action_type: selectedActionType !== 'all' ? selectedActionType : undefined,
       resource_type: selectedResourceType !== 'all' ? selectedResourceType : undefined,
       status: selectedStatus !== 'all' ? selectedStatus : undefined,
     };
-    const url = auditApi.exportUrl(format, filters);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `audit_log.${format}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setShowExportModal(false);
+    setExportError(null);
+    try {
+      const blob = await auditApi.download(format, filters);
+      downloadBlob(blob, `audit_log.${format}`);
+      setShowExportModal(false);
+    } catch (err) {
+      setExportError(getApiErrorMessage(err, 'The export failed. Please try again.'));
+    }
   };
 
   if (!complianceStats) {
@@ -348,6 +355,8 @@ export default function AuditTrail() {
                 <option value="user">Users</option>
                 <option value="settings">Settings</option>
                 <option value="template">Templates</option>
+                <option value="team">Teams</option>
+                <option value="data">Data exports</option>
                 <option value="client">Clients</option>
               </select>
             </div>
@@ -405,7 +414,10 @@ export default function AuditTrail() {
               <span className="font-semibold text-neutral-900 dark:text-neutral-100">{auditLogs.length}</span> events
             </p>
             <button
-              onClick={() => setShowExportModal(true)}
+              onClick={() => {
+                setExportError(null);
+                setShowExportModal(true);
+              }}
               className="flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
             >
               <Download className="h-4 w-4" />
@@ -526,6 +538,12 @@ export default function AuditTrail() {
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
               Export {filteredLogs.length} filtered events for compliance reporting
             </p>
+
+            {exportError && (
+              <p role="alert" className="mt-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-300">
+                {exportError}
+              </p>
+            )}
 
             <div className="mt-6 space-y-3">
               <button

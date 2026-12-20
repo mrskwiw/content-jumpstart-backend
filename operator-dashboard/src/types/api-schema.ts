@@ -916,7 +916,10 @@ export interface paths {
         put?: never;
         /**
          * Add Member
-         * @description Add an existing, registered user to the caller's team (owner/admin only).
+         * @description Add a registered user to the caller's team (owner/admin only).
+         *
+         *     Always answers the same way for a valid request whether or not the address is registered
+         *     or free (Bug #317), so it cannot be used to probe who has an account.
          */
         post: operations["add_member_api_teams_members_post"];
         delete?: never;
@@ -4977,8 +4980,9 @@ export interface paths {
          * Test Web Search Connection
          * @description Test web search API connection.
          *
-         *     Makes a test query to verify the API key works.
-         *     Does not save the key - use update endpoint to save.
+         *     Makes a test query to verify the API key works. The key is the one in the request
+         *     or, when omitted, the one already saved for this account (Bug #317), so a saved key
+         *     can be tested without retyping it. Never saves anything - use the update endpoint.
          */
         post: operations["test_web_search_connection_api_settings_web_search_test_post"];
         delete?: never;
@@ -6936,6 +6940,12 @@ export interface components {
              * @description Whether DataForSEO Trends fallback is configured
              */
             dataforseo: boolean;
+            /**
+             * Anthropic
+             * @description Whether the platform's Anthropic key (the generation engine) is configured
+             * @default false
+             */
+            anthropic: boolean;
         };
         /** JobDetail */
         JobDetail: {
@@ -8777,9 +8787,9 @@ export interface components {
             provider: string;
             /**
              * Api Key
-             * @description API key to test
+             * @description API key to test. Omit to test the key already saved for this account.
              */
-            api_key: string;
+            api_key?: string | null;
         };
         /**
          * TestConnectionResponse
