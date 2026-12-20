@@ -23,6 +23,7 @@ from backend.middleware.auth_dependency import get_current_user, require_superus
 from backend.models.media import MediaAsset, MediaJob
 from backend.services import request_records
 from backend.services.media import availability, cost, image_posts, orchestrator, visuals
+from backend.services.media.providers import dry_run_enabled
 from backend.services.media.storage import StorageError, signed_url_for
 
 router = APIRouter(prefix="/api/media", tags=["Media Generation"])
@@ -139,6 +140,8 @@ def list_pipelines(current_user=Depends(get_current_user)):
         "pipelines": pipelines,
         "availability": availability.availability_for(bool(current_user.is_superuser)),
         "image_credits": availability.IMAGE_CREDITS,
+        # True when MEDIA_DRY_RUN stubs every provider: nothing real is rendered or billed.
+        "dry_run": dry_run_enabled(),
     }
 
 
