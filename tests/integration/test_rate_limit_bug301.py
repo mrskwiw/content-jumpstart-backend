@@ -393,3 +393,57 @@ class TestHandlerSurvivesStorageErrors:
         assert response.status_code == 429
         reset = int(response.headers["X-RateLimit-Reset"])
         assert before + 3600 <= reset <= int(time.time()) + 3600
+
+
+class TestLoginSecondFactorBudget:
+    """Codex review of a86a775: the 50/hour per-email cap must not widen TOTP guessing.
+
+    With a stolen password, login also checks the second factor. Failed second-factor
+    attempts get their own per-account budget (10/hour), shared across client IPs.
+    """
+
+    def test_failed_mfa_codes_are_capped_per_account_across_ips(self, client, db_session):
+        import pyotp
+
+        from backend.models import User
+        from backend.services.mfa_service import MFAService
+
+        secret = MFAService.generate_secret()
+        _, hashed = MFAService.generate_backup_codes()
+        db_session.add(
+            User(
+                id="mfa-login-301",
+                email="mfa-login-301@example.com",
+                hashed_password=get_password_hash(MFA_PASSWORD),
+                full_name="MFA login",
+                is_active=True,
+                is_superuser=False,
+                email_verified=True,
+                mfa_secret=secret,
+                mfa_backup_codes=hashed,
+                mfa_enabled=True,
+            )
+        )
+        db_session.commit()
+        live = pyotp.TOTP(secret).now()
+        wrong = "000000" if live != "000000" else "111111"
+
+        def attempt(code, i):
+            return client.post(
+                "/api/auth/login",
+                json={
+                    "email": "mfa-login-301@example.com",
+                    "password": MFA_PASSWORD,
+                    "totp_code": code,
+                },
+                headers={"CF-Connecting-IP": f"198.51.100.{i}"},
+            )
+
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            statuses = [attempt(wrong, i).status_code for i in range(11)]
+            assert statuses[:-1] == [401] * 10
+            assert statuses[-1] == 429
+            # Once exhausted, even the right code is refused: otherwise guessing goes on.
+            refused = attempt(pyotp.TOTP(secret).now(), 50)
+        assert refused.status_code == 429
+        assert int(refused.headers["Retry-After"]) > 0

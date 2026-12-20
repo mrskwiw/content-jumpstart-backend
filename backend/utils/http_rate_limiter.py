@@ -20,7 +20,7 @@ import math
 import time
 from urllib.parse import urlparse
 
-from limits import RateLimitItem
+from limits import RateLimitItem, parse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from fastapi import Request
@@ -254,6 +254,43 @@ lenient_limiter = Limiter(
     storage_uri=_storage_uri,
     strategy="fixed-window",
 )
+
+
+LOGIN_MFA_FAILURE_LIMIT: RateLimitItem = parse("10/hour")
+"""Failed second-factor codes at login, per account across all client IPs."""
+
+
+def login_mfa_retry_after(user_id: str) -> int | None:
+    """
+    Check the per-account budget for failed second-factor codes at login.
+
+    The login route's 50/hour per-email cap is loose on purpose (one IP must not lock
+    the owner out), but an attacker holding the password could spend it guessing TOTP
+    codes from several IPs. Failed second-factor attempts therefore get their own
+    10/hour budget keyed by account, in the shared limiter storage. Only a caller who
+    already passed the password check reaches it, so it is no enumeration oracle.
+
+    Args:
+        user_id: The account whose second factor is being checked.
+
+    Returns:
+        ``None`` while codes may still be tried, else seconds until the window resets.
+    """
+    backend = strict_limiter.limiter
+    if backend.test(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id):
+        return None
+    stats = backend.get_window_stats(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id)
+    return max(int(math.ceil(stats.reset_time - time.time())), 1)
+
+
+def record_login_mfa_failure(user_id: str) -> None:
+    """
+    Count one failed second-factor code at login against the account's budget.
+
+    Args:
+        user_id: The account whose code was rejected.
+    """
+    strict_limiter.limiter.hit(LOGIN_MFA_FAILURE_LIMIT, "login-mfa", user_id)
 
 
 def _window_reset(request: Request, item: RateLimitItem) -> int:
