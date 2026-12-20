@@ -29,7 +29,12 @@ def _hdr(user):
 def _publish_stub(client, hdr, content):
     sp = client.post(
         "/api/distribution/schedule",
-        json={"platform": "stub", "content": content, "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "stub",
+            "content": content,
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=hdr,
     ).json()
     r = client.post(f"/api/distribution/publish/{sp['id']}", headers=hdr)

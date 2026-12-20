@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -8,6 +8,7 @@ import { Badge, BadgeProps } from '@/components/ui/Badge';
 import { mediaApi, MediaJob } from '@/api/media';
 import { distributionApi } from '@/api/distribution';
 import { friendlyJobError, humanizeEnum } from '@/utils/researchFormat';
+import { newIdempotencyKey } from '@/utils/idempotency';
 
 const STATUS: Record<string, BadgeProps['variant']> = {
   queued: 'secondary',
@@ -44,19 +45,39 @@ export default function MediaJobs() {
     onError: () => toast.error('Could not get the asset URL'),
   });
 
+  // One key per asset (BUGS #308): a double click or a retry on the same asset resends it,
+  // so the queue gets one draft. `queueing` is set synchronously because a mutation's
+  // isPending flips a tick after the click.
+  const queueKeys = useRef(new Map<string, string>());
+  const queueing = useRef(new Set<string>());
+
   const sendToQueue = useMutation({
-    // Hand off a DURABLE reference (media-asset://<id>); the publisher signs a fresh
-    // URL at publish time, so a scheduled post never carries an expired link.
-    mutationFn: (assetId: string) =>
-      distributionApi.schedule({
+    // Save a DRAFT holding a DURABLE reference (media-asset://<id>); the publisher signs a
+    // fresh URL at publish time, so a scheduled post never carries an expired link. A draft
+    // is never published by the scheduler: the user sets the platform and time in the queue.
+    mutationFn: (assetId: string) => {
+      const key = queueKeys.current.get(assetId) ?? newIdempotencyKey();
+      queueKeys.current.set(assetId, key);
+      return distributionApi.schedule({
         platform: 'stub',
         content: 'Media from generation pipeline',
         scheduled_for: new Date().toISOString(),
         media_url: `media-asset://${assetId}`,
-      }),
-    onSuccess: () =>
-      toast.success('Added to the publishing queue (draft on the stub target — set the platform there)'),
+        draft: true,
+        idempotency_key: key,
+      });
+    },
+    onSuccess: (_created, assetId) => {
+      queueKeys.current.delete(assetId);
+      toast.success(
+        'Saved as a draft in the publishing queue. It will not publish until you choose a platform and time there.',
+      );
+      void qc.invalidateQueries({ queryKey: ['queue'] });
+    },
     onError: () => toast.error('Could not add to the queue'),
+    onSettled: (_data, _err, assetId) => {
+      queueing.current.delete(assetId);
+    },
   });
 
   // Group stages by pipeline run, newest first.
@@ -142,7 +163,16 @@ export default function MediaJobs() {
                           >
                             Download
                           </Button>
-                          <Button size="sm" onClick={() => sendToQueue.mutate(s.output_asset_id!)}>
+                          <Button
+                            size="sm"
+                            disabled={sendToQueue.isPending && sendToQueue.variables === s.output_asset_id}
+                            onClick={() => {
+                              const assetId = s.output_asset_id!;
+                              if (queueing.current.has(assetId)) return;
+                              queueing.current.add(assetId);
+                              sendToQueue.mutate(assetId);
+                            }}
+                          >
                             Send to queue
                           </Button>
                         </div>

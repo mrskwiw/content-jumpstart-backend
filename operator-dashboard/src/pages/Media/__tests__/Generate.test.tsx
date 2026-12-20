@@ -216,3 +216,90 @@ describe('MediaGenerate — dry-run instance (Bug #307)', () => {
     expect(panel).not.toHaveTextContent(/credit cost/i);
   });
 });
+
+describe('MediaGenerate: one confirm starts one run (BUGS #308)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedPipelines.mockResolvedValue(info(['talking_head']));
+    mockedGenerate.mockImplementation(async (body: { confirm: boolean }) =>
+      body.confirm
+        ? {
+            estimate: { pipeline: 'talking_head', stages: [], total_cost_cents: 250 },
+            confirmed: true,
+            root_job: { id: 'j1', pipeline_run_id: 'run1' },
+          }
+        : {
+            estimate: {
+              pipeline: 'talking_head',
+              stages: [{ kind: 'talking_head', provider: 'heygen', cost_cents: 250 }],
+              total_cost_cents: 250,
+            },
+            confirmed: false,
+          },
+    );
+  });
+
+  async function toConfirm() {
+    renderPage();
+    const script = await screen.findByPlaceholderText(/what should it say/i);
+    await waitFor(() => expect(script).not.toBeDisabled());
+    fireEvent.change(script, { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByRole('button', { name: /estimate cost/i }));
+    return screen.findByRole('button', { name: /confirm & start/i });
+  }
+
+  const confirmCalls = () =>
+    mockedGenerate.mock.calls.filter(([b]) => (b as { confirm: boolean }).confirm);
+
+  it('sends one request with an idempotency key when the button is double-clicked', async () => {
+    const confirm = await toConfirm();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirmCalls()).toHaveLength(1));
+    expect((confirmCalls()[0][0] as { idempotency_key?: string }).idempotency_key).toMatch(
+      /^[A-Za-z0-9_-]{8,64}$/,
+    );
+  });
+
+  it('disables the button while the request is in flight', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    mockedGenerate.mockImplementation(
+      (body: { confirm: boolean }) =>
+        new Promise((resolve) => {
+          if (!body.confirm) {
+            resolve({
+              estimate: { pipeline: 'talking_head', stages: [], total_cost_cents: 250 },
+              confirmed: false,
+            });
+          } else {
+            release = resolve;
+          }
+        }),
+    );
+    const confirm = await toConfirm();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm).toBeDisabled());
+    release({ estimate: {}, confirmed: true, root_job: { id: 'j1', pipeline_run_id: 'r' } });
+  });
+
+  it('reuses the key when a failed confirm is retried', async () => {
+    mockedGenerate.mockImplementation(async (body: { confirm: boolean }) => {
+      if (!body.confirm) {
+        return {
+          estimate: { pipeline: 'talking_head', stages: [], total_cost_cents: 250 },
+          confirmed: false,
+        };
+      }
+      throw { response: { status: 502, data: { detail: 'try again' } } };
+    });
+    const confirm = await toConfirm();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirmCalls()).toHaveLength(1));
+    await waitFor(() => expect(confirm).not.toBeDisabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirmCalls()).toHaveLength(2));
+    const keys = confirmCalls().map(([b]) => (b as { idempotency_key?: string }).idempotency_key);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+  });
+});

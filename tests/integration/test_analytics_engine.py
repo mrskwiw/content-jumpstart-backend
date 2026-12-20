@@ -136,6 +136,7 @@ def test_benchmarks_and_insights_endpoints(client, db_session):
             "platform": "stub",
             "content": "hello widgets",
             "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
         },
         headers=hdr,
     ).json()
@@ -155,7 +156,12 @@ def test_report_pdf_endpoint(client, db_session):
     hdr = _hdr(u)
     sp = client.post(
         "/api/distribution/schedule",
-        json={"platform": "stub", "content": "pdf post", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "stub",
+            "content": "pdf post",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=hdr,
     ).json()
     client.post(f"/api/distribution/publish/{sp['id']}", headers=hdr)

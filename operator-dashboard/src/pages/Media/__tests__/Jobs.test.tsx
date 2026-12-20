@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import MediaJobs from '@/pages/Media/Jobs';
 import { mediaApi, MediaJob } from '@/api/media';
+import { distributionApi } from '@/api/distribution';
 import { renderWithProviders } from '@/test-utils';
 
 jest.mock('@/api/media', () => ({
@@ -56,5 +57,30 @@ describe('MediaJobs display (Bug #307)', () => {
     (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ error_message: 'Render timed out' })]);
     renderPage();
     expect(await screen.findByText('Render timed out')).toBeInTheDocument();
+  });
+});
+
+describe('MediaJobs: Send to queue saves a real draft (BUGS #308/#309)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ status: 'done', output_asset_id: 'asset-1', error_message: undefined }),
+    ]);
+    (distributionApi.schedule as jest.Mock).mockResolvedValue({ id: 'sp1', status: 'draft' });
+  });
+
+  it('schedules a draft with an idempotency key, once, on a double click', async () => {
+    renderPage();
+    const button = await screen.findByRole('button', { name: /send to queue/i });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(distributionApi.schedule).toHaveBeenCalledTimes(1));
+    expect(distributionApi.schedule).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draft: true,
+        media_url: 'media-asset://asset-1',
+        idempotency_key: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/),
+      }),
+    );
   });
 });

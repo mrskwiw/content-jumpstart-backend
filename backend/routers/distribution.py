@@ -12,7 +12,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -22,7 +22,9 @@ from backend.models.distribution import (
     PlatformCredential,
     ScheduledPost,
 )
+from backend.services import request_records
 from backend.services.distribution import oauth, orchestrator
+from backend.services.platform_compliance import api_char_limit
 from backend.services.runtime_config import resolved_oauth_redirect_base
 from backend.utils.auth import create_access_token, decode_token
 
@@ -69,7 +71,41 @@ class ScheduleCreate(BaseModel):
     # Omitted/None is treated as AI-generated. Ignored when post_id is set — those are
     # decided by comparing the text to the post's AI draft.
     ai_generated: Optional[bool] = None
+    # BUGS #308: reuse the same key when retrying (or double-clicking) one create; the first
+    # post comes back and nothing is queued twice. Scoped per user.
+    idempotency_key: Optional[str] = Field(
+        None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    # BUGS #309: a time that has passed is refused (422) unless the caller confirms it should
+    # publish as soon as possible.
+    allow_past: bool = False
+    # Save without queueing: the scheduler never publishes a draft. Edit it, then queue it.
+    draft: bool = False
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("scheduled_for")
+    @classmethod
+    def _utc(cls, v: datetime) -> datetime:
+        """A zone-less timestamp is UTC, never the server's local time."""
+        return orchestrator.as_utc(v)
+
+
+class ScheduleUpdate(BaseModel):
+    """Edit or reschedule a pending or draft post; every field is optional."""
+
+    content: Optional[str] = Field(None, min_length=1)
+    platform: Optional[str] = None
+    scheduled_for: Optional[datetime] = None
+    ai_generated: Optional[bool] = None
+    # Move a draft into the queue (it then needs a platform and a time that isn't past).
+    queue: bool = False
+    allow_past: bool = False
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("scheduled_for")
+    @classmethod
+    def _utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+        return orchestrator.as_utc(v) if v is not None else None
 
 
 class ScheduledPostOut(BaseModel):
@@ -121,7 +157,11 @@ def _post_out(
 @router.get("/platforms")
 def list_platforms():
     """Platforms the distribution layer supports."""
-    return {"platforms": list(SUPPORTED_PLATFORMS)}
+    return {
+        "platforms": list(SUPPORTED_PLATFORMS),
+        # The longest post the queue accepts per platform (shown as a live counter).
+        "limits": {p: api_char_limit(p) for p in SUPPORTED_PLATFORMS},
+    }
 
 
 @router.post("/credentials", response_model=CredentialOut, status_code=201)
@@ -374,6 +414,13 @@ def schedule(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
+    """Queue a post (or save a draft). 422 for a time that has passed unless ``allow_past``;
+    400 for invalid input; 409 while a request with the same idempotency key is running."""
+    if not body.draft:
+        try:
+            orchestrator.ensure_not_past(body.scheduled_for, allow_past=body.allow_past)
+        except orchestrator.ScheduledInPast as e:
+            raise HTTPException(status_code=422, detail=str(e))
     try:
         sp = orchestrator.schedule_post(
             db,
@@ -386,9 +433,60 @@ def schedule(
             post_id=body.post_id,
             media_url=body.media_url,
             ai_generated=body.ai_generated,
+            draft=body.draft,
+            idempotency_key=body.idempotency_key,
         )
+    except request_records.InProgress as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    return _post_out(sp, db)
+
+
+@router.patch("/scheduled/{scheduled_post_id}", response_model=ScheduledPostOut)
+def update_scheduled(
+    scheduled_post_id: str,
+    body: ScheduleUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Edit or reschedule a pending or draft post, or queue a draft (404 / 409 / 422 / 400)."""
+    try:
+        sp = orchestrator.update_scheduled_post(
+            db,
+            current_user.id,
+            scheduled_post_id,
+            content=body.content,
+            platform=body.platform,
+            scheduled_for=body.scheduled_for,
+            ai_generated=body.ai_generated,
+            queue=body.queue,
+            allow_past=body.allow_past,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except orchestrator.ScheduledInPast as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _post_out(sp, db)
+
+
+@router.post("/scheduled/{scheduled_post_id}/cancel", response_model=ScheduledPostOut)
+def cancel_scheduled(
+    scheduled_post_id: str,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Cancel a pending, draft or failed post so the scheduler skips it (404 / 409)."""
+    try:
+        sp = orchestrator.cancel_scheduled_post(db, current_user.id, scheduled_post_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     return _post_out(sp, db)
 
 

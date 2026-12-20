@@ -37,6 +37,20 @@ _HASHTAG_RE = re.compile(r"(?<!\w)#\w*[^\W\d_]\w*")
 # blocked. Twitter/X's 280 is the one commonly-hit real limit.
 _API_HARD_CHAR_LIMITS: dict[Platform, int] = {Platform.TWITTER: 280, Platform.LINKEDIN: 3000}
 
+#: Ceiling for a queued post on a platform with no limit above (including the stub).
+#: Nothing we publish is longer, and an unbounded caption is almost always a paste mistake
+#: (BUGS #309); the queue refuses it instead of storing and later failing it.
+GENERIC_MAX_CHARS = 5000
+
+
+def api_char_limit(platform: str) -> int:
+    """The longest post the queue accepts for ``platform``: the platform's API limit when it
+    has one above, else ``GENERIC_MAX_CHARS``. Shown live in the Queue's character counter."""
+    try:
+        return _API_HARD_CHAR_LIMITS.get(Platform(platform), GENERIC_MAX_CHARS)
+    except ValueError:  # stub and any platform with no compliance spec
+        return GENERIC_MAX_CHARS
+
 
 def count_hashtags(text: str) -> int:
     """Number of ``#tag`` tokens (word-boundary anchored; ignores ``a#b``)."""

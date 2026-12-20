@@ -15,7 +15,8 @@ import logging
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Optional
+from typing import Any, List, Optional, cast
+from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
@@ -33,7 +34,8 @@ from backend.services.distribution.publishers import (
     escape_little_text,
     get_publisher,
 )
-from backend.services.platform_compliance import check_compliance
+from backend.services import request_records
+from backend.services.platform_compliance import GENERIC_MAX_CHARS, check_compliance
 from backend.services.settings_service import encrypt_value
 from backend.services.tracking import tag_urls_in_text
 from src.models.client_brief import Platform
@@ -254,6 +256,74 @@ def _load_credential(
 # ── Scheduling ────────────────────────────────────────────────────────────────
 
 
+#: ``request_records`` scope for an idempotent queue create.
+SCHEDULE_SCOPE = "schedule_post"
+
+#: How far in the past a scheduled time may be before it counts as "in the past". Absorbs
+#: clock skew between the browser and the server and the seconds a form takes to submit.
+PAST_GRACE = timedelta(seconds=60)
+
+#: Statuses whose post can still be edited, and the ones that can be cancelled.
+EDITABLE_STATUSES = frozenset({"pending", "draft"})
+CANCELABLE_STATUSES = frozenset({"pending", "draft", "failed"})
+
+_MEDIA_URL_SCHEMES = ("http://", "https://")
+
+
+class ScheduledInPast(ValueError):
+    """The scheduled time has already passed; the caller must confirm to publish it at once
+    (routers answer 422, BUGS #309)."""
+
+
+def as_utc(value: datetime) -> datetime:
+    """``value`` as an aware UTC datetime; a zone-less value is taken to be UTC."""
+    return (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
+
+
+def ensure_not_past(scheduled_for: datetime, *, allow_past: bool = False) -> None:
+    """Raise :class:`ScheduledInPast` when ``scheduled_for`` is already past (BUGS #309).
+
+    A queued post whose time has passed is published on the scheduler's next tick, so a
+    mistyped date would post immediately and without warning. ``allow_past`` is the
+    caller's explicit "publish it as soon as possible" confirmation.
+    """
+    if allow_past:
+        return
+    if as_utc(scheduled_for) < _now() - PAST_GRACE:
+        raise ScheduledInPast(
+            "That time is in the past, so the post would publish immediately. "
+            "Pick a future time, or confirm to publish it now."
+        )
+
+
+def _validate_media_url(media_url: Optional[str]) -> None:
+    """A media reference is an http(s) URL or a ``media-asset://`` id (BUGS #309).
+
+    Anything else (``javascript:``, a bare phrase, other schemes) is refused here instead of
+    failing at publish time or reaching a browser as a link.
+    """
+    if not media_url:
+        return
+    if len(media_url) > 500:
+        raise ValueError("The media URL is too long (500 characters at most)")
+    if media_url != media_url.strip() or any(ch.isspace() for ch in media_url):
+        raise ValueError("The media URL must be a single http(s) link with no spaces")
+    if media_url.startswith(_MEDIA_REF_PREFIX):
+        return
+    if not media_url.lower().startswith(_MEDIA_URL_SCHEMES) or not urlparse(media_url).hostname:
+        raise ValueError("The media URL must be an http:// or https:// link")
+
+
+def _check_content_size(content: str) -> None:
+    """Refuse a caption past the ceiling every platform shares (BUGS #309)."""
+    if len(content) > GENERIC_MAX_CHARS:
+        raise ValueError(f"Content is {len(content)} characters; the limit is {GENERIC_MAX_CHARS}.")
+
+
 def schedule_post(
     db: Session,
     user_id: str,
@@ -266,9 +336,105 @@ def schedule_post(
     post_id: Optional[str] = None,
     media_url: Optional[str] = None,
     ai_generated: Optional[bool] = None,
+    draft: bool = False,
+    idempotency_key: Optional[str] = None,
+) -> ScheduledPost:
+    """Queue a post (``pending``), or save it as a ``draft`` the scheduler never publishes.
+
+    With an ``idempotency_key`` the create is claimed first (``request_records``): a retry
+    or a double click with the same key returns the post the first request made, so one
+    key is never queued twice (BUGS #308). Raises ``request_records.InProgress`` while the
+    first request is still running.
+    """
+    if idempotency_key is None:
+        return _create_scheduled_post(
+            db,
+            user_id,
+            platform,
+            content,
+            scheduled_for,
+            project_id=project_id,
+            client_id=client_id,
+            post_id=post_id,
+            media_url=media_url,
+            ai_generated=ai_generated,
+            draft=draft,
+        )
+    req_hash = request_records.request_hash(
+        {
+            "platform": platform,
+            "content": content,
+            "scheduled_for": as_utc(scheduled_for).isoformat(),
+            "project_id": project_id,
+            "client_id": client_id,
+            "post_id": post_id,
+            "media_url": media_url,
+            "ai_generated": ai_generated,
+            "draft": draft,
+        }
+    )
+    rid = request_records.record_id(user_id, SCHEDULE_SCOPE, idempotency_key)
+    for _ in range(2):  # the second pass is after releasing a record whose post is gone
+        existing, attempt = request_records.claim_attempt(
+            db, user_id=user_id, scope=SCHEDULE_SCOPE, key=idempotency_key, req_hash=req_hash
+        )
+        if existing is None:
+            break
+        if existing.request_hash != req_hash:
+            raise ValueError("That idempotency key was already used for a different post")
+        replay = (
+            db.query(ScheduledPost)
+            .filter(ScheduledPost.id == existing.result_ref, ScheduledPost.user_id == user_id)
+            .first()
+        )
+        if replay is not None:
+            replay.schedule_warnings = []  # type: ignore[attr-defined]
+            return replay
+        request_records.release_completed(db, rid, observed=existing.created_at)  # type: ignore[arg-type]
+    else:
+        raise request_records.InProgress()
+    try:
+        return _create_scheduled_post(
+            db,
+            user_id,
+            platform,
+            content,
+            scheduled_for,
+            project_id=project_id,
+            client_id=client_id,
+            post_id=post_id,
+            media_url=media_url,
+            ai_generated=ai_generated,
+            draft=draft,
+            claim=(rid, attempt),
+        )
+    except Exception:
+        try:
+            request_records.fail(db, rid, attempt=attempt)
+        except Exception:  # the original error is re-raised; the claim turns stale on its own
+            logger.exception("Could not release schedule claim %s", rid)
+        raise
+
+
+def _create_scheduled_post(
+    db: Session,
+    user_id: str,
+    platform: str,
+    content: str,
+    scheduled_for: datetime,
+    *,
+    project_id: Optional[str] = None,
+    client_id: Optional[str] = None,
+    post_id: Optional[str] = None,
+    media_url: Optional[str] = None,
+    ai_generated: Optional[bool] = None,
+    draft: bool = False,
+    claim: Optional[tuple[str, Optional[datetime]]] = None,
 ) -> ScheduledPost:
     if platform not in SUPPORTED_PLATFORMS:
         raise ValueError(f"Unsupported platform: {platform}")
+    _check_content_size(content)
+    _validate_media_url(media_url)
     warnings: list[str] = []
     if media_url is None and post_id:
         media_url, dropped = _default_media_from_post(db, user_id, post_id)
@@ -282,9 +448,8 @@ def schedule_post(
         linked = _accessible_post(db, user_id, post_id)
         if linked is None:
             raise ValueError(f"Post {post_id} not found or not accessible")
-        # Record the verdict NOW: content is immutable once scheduled, but regenerating
-        # the post later moves its draft snapshot. For linked posts this replaces the
-        # request's checkbox (which only applies to free text).
+        # Record the verdict NOW: regenerating the post later moves its draft snapshot.
+        # For linked posts this replaces the request's checkbox (free text only).
         ai_generated = disclosure.is_unedited_draft(content, linked.ai_draft_content)
         _check_image_post(linked, platform, media_url)
     sp = ScheduledPost(
@@ -296,8 +461,8 @@ def schedule_post(
         platform=platform,
         content=content,
         media_url=media_url,
-        scheduled_for=scheduled_for,
-        status="pending",
+        scheduled_for=as_utc(scheduled_for),
+        status="draft" if draft else "pending",
         retry_count=0,
         ai_generated=ai_generated,
     )
@@ -307,10 +472,141 @@ def schedule_post(
     # valid scheduled post into a silent publish-time failure.
     _gate_compliance(platform, _publishable_content(sp, disclose=_disclose(db, sp)))
     db.add(sp)
+    if claim is not None:
+        # The record turns completed in the same commit as the post it covers.
+        request_records.complete(db, claim[0], sp.id, attempt=claim[1])  # type: ignore[arg-type]
     db.commit()
     db.refresh(sp)
     # Not a column: told to the scheduling caller once, never stored (BUGS #291).
     sp.schedule_warnings = warnings  # type: ignore[attr-defined]
+    return sp
+
+
+def update_scheduled_post(
+    db: Session,
+    user_id: str,
+    scheduled_post_id: str,
+    *,
+    content: Optional[str] = None,
+    platform: Optional[str] = None,
+    scheduled_for: Optional[datetime] = None,
+    ai_generated: Optional[bool] = None,
+    queue: bool = False,
+    allow_past: bool = False,
+) -> ScheduledPost:
+    """Edit or reschedule a ``pending`` or ``draft`` post; ``queue`` moves a draft to pending.
+
+    Raises LookupError (not the caller's post), PermissionError (no longer editable: posted,
+    publishing, failed, cancelled), ScheduledInPast (the resulting time is past and
+    ``allow_past`` is unset, only checked for a post that will be pending) and ValueError
+    (invalid platform or content). The change is a conditional UPDATE on the status that was
+    read, so a scheduler claim that wins the race is never overwritten.
+    """
+    sp = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == scheduled_post_id, ScheduledPost.user_id == user_id)
+        .first()
+    )
+    if sp is None:
+        raise LookupError("Scheduled post not found")
+    expected = str(sp.status)
+    if expected not in EDITABLE_STATUSES:
+        raise PermissionError(
+            "Already posted"
+            if expected == "posted"
+            else (
+                "Already publishing"
+                if expected == "posting"
+                else f"A {expected} post can't be edited"
+            )
+        )
+    new_status = "pending" if (expected == "pending" or queue) else "draft"
+    new_content = str(sp.content) if content is None else content
+    new_platform = str(sp.platform) if platform is None else platform
+    new_time = as_utc(cast(datetime, sp.scheduled_for) if scheduled_for is None else scheduled_for)
+    if new_platform not in SUPPORTED_PLATFORMS:
+        raise ValueError(f"Unsupported platform: {new_platform}")
+    _check_content_size(new_content)
+    if new_status == "pending" and (scheduled_for is not None or expected == "draft"):
+        ensure_not_past(new_time, allow_past=allow_past)
+    new_ai = cast(Optional[bool], sp.ai_generated) if ai_generated is None else ai_generated
+    if sp.post_id:
+        linked = _accessible_post(db, user_id, str(sp.post_id))
+        if linked is not None:
+            new_ai = disclosure.is_unedited_draft(
+                new_content, cast(Optional[str], linked.ai_draft_content)
+            )
+            _check_image_post(linked, new_platform, sp.media_url)  # type: ignore[arg-type]
+    # Gate the payload as it will be sent, on a transient copy (never added to the session).
+    probe = ScheduledPost(
+        id=sp.id,
+        user_id=user_id,
+        post_id=sp.post_id,
+        platform=new_platform,
+        content=new_content,
+        media_url=sp.media_url,
+        ai_generated=new_ai,
+    )
+    _gate_compliance(new_platform, _publishable_content(probe, disclose=_disclose(db, probe)))
+    changed = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected)
+        .update(
+            {
+                ScheduledPost.content: new_content,
+                ScheduledPost.platform: new_platform,
+                ScheduledPost.scheduled_for: new_time,
+                ScheduledPost.ai_generated: new_ai,
+                ScheduledPost.status: new_status,
+                ScheduledPost.error_message: None,
+            },
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    db.refresh(sp)
+    if changed != 1:
+        raise PermissionError("This post just changed; reload and try again")
+    sp.schedule_warnings = []  # type: ignore[attr-defined]
+    return sp
+
+
+def cancel_scheduled_post(db: Session, user_id: str, scheduled_post_id: str) -> ScheduledPost:
+    """Cancel a ``pending``, ``draft`` or ``failed`` post: the scheduler skips it from now on.
+
+    A soft delete: the row stays (``canceled``) so the queue keeps its history. Raises
+    LookupError (not the caller's post) or PermissionError (posted, publishing, or already
+    cancelled). Conditional on the status read, so a publish that claims the row first wins
+    and the caller is told it already went out.
+    """
+    sp = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == scheduled_post_id, ScheduledPost.user_id == user_id)
+        .first()
+    )
+    if sp is None:
+        raise LookupError("Scheduled post not found")
+    expected = str(sp.status)
+    if expected not in CANCELABLE_STATUSES:
+        raise PermissionError(
+            "Already posted"
+            if expected == "posted"
+            else (
+                "Already publishing"
+                if expected == "posting"
+                else f"A {expected} post can't be cancelled"
+            )
+        )
+    changed = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected)
+        .update({ScheduledPost.status: "canceled"}, synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(sp)
+    if changed != 1:
+        raise PermissionError(_lost_claim_message(sp))
+    sp.schedule_warnings = []  # type: ignore[attr-defined]
     return sp
 
 

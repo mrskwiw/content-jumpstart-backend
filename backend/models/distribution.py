@@ -76,7 +76,7 @@ class ScheduledPost(Base):
     content = Column(Text, nullable=False)
     media_url = Column(String, nullable=True)
     scheduled_for = Column(DateTime(timezone=True), nullable=False, index=True)
-    # pending | posting | posted | failed | canceled
+    # pending | posting | posted | failed | canceled | draft (a draft is never published by the scheduler)
     status = Column(String, nullable=False, default="pending", index=True)
     posted_at = Column(DateTime(timezone=True), nullable=True)
     platform_post_id = Column(String, nullable=True)

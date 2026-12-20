@@ -1,5 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
 import Queue from '../Queue';
 import { distributionApi } from '@/api/distribution';
@@ -11,12 +11,23 @@ jest.mock('@/api/distribution', () => ({
     queue: jest.fn(),
     schedule: jest.fn(),
     publishNow: jest.fn(),
+    platformInfo: jest.fn(),
+    updateScheduled: jest.fn(),
+    cancelScheduled: jest.fn(),
   },
 }));
 jest.mock('@/api/clients', () => ({ clientsApi: { list: jest.fn() } }));
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 
 const dist = distributionApi as jest.Mocked<typeof distributionApi>;
 const clients = clientsApi as jest.Mocked<typeof clientsApi>;
+
+beforeEach(() => {
+  dist.platformInfo.mockResolvedValue({
+    platforms: ['stub', 'twitter', 'linkedin'],
+    limits: { stub: 5000, twitter: 280, linkedin: 3000 },
+  });
+});
 
 describe('Distribution Queue — per-client attribution', () => {
   beforeEach(() => {
@@ -265,5 +276,283 @@ describe('Distribution Queue — publish now conflicts', () => {
     renderWithProviders(<Queue />);
     fireEvent.click(await screen.findByRole('button', { name: /publish now/i }));
     expect(await screen.findByText(/outcome unknown - check linkedin/i)).toBeInTheDocument();
+  });
+});
+
+const pendingPost = (over: Record<string, unknown> = {}) => ({
+  id: 'sp1',
+  platform: 'stub',
+  content: 'queued text',
+  status: 'pending',
+  scheduled_for: '2099-02-10T10:00:00Z',
+  retry_count: 0,
+  is_active: true,
+  will_disclose: false,
+  ...over,
+});
+
+const typeContent = (text: string) =>
+  fireEvent.change(screen.getByPlaceholderText(/what do you want to post/i), {
+    target: { value: text },
+  });
+
+describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.platformInfo.mockResolvedValue({ platforms: ['stub'], limits: { stub: 5000 } });
+    dist.listCredentials.mockResolvedValue([]);
+    dist.queue.mockResolvedValue([]);
+    dist.schedule.mockResolvedValue(pendingPost());
+    clients.list.mockResolvedValue([] as never);
+  });
+
+  it('sends one request, with an idempotency key, when Add to queue is double-clicked', async () => {
+    renderWithProviders(<Queue />);
+    typeContent('Launch post');
+    const add = screen.getByRole('button', { name: /add to queue/i });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    await waitFor(() => expect(dist.schedule).toHaveBeenCalledTimes(1));
+    expect(dist.schedule).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotency_key: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) }),
+    );
+  });
+
+  it('reuses the key when the same post is retried after a failure', async () => {
+    dist.schedule.mockRejectedValueOnce({ response: { status: 502, data: { detail: 'down' } } });
+    renderWithProviders(<Queue />);
+    typeContent('Retry me');
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await screen.findByText(/down/i);
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(dist.schedule).toHaveBeenCalledTimes(2));
+    const [first, second] = dist.schedule.mock.calls.map(([b]) => b.idempotency_key);
+    expect(first).toBe(second);
+  });
+
+  it('uses a new key for the next post', async () => {
+    renderWithProviders(<Queue />);
+    typeContent('One');
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(dist.schedule).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByPlaceholderText(/what do you want to post/i)).toHaveValue(''));
+    typeContent('Two');
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(dist.schedule).toHaveBeenCalledTimes(2));
+    const [first, second] = dist.schedule.mock.calls.map(([b]) => b.idempotency_key);
+    expect(first).not.toBe(second);
+  });
+
+  it('sends one publish-now request on a double click', async () => {
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    dist.publishNow.mockResolvedValue(pendingPost({ status: 'posted' }) as never);
+    renderWithProviders(<Queue />);
+    const publish = await screen.findByRole('button', { name: /publish now/i });
+    fireEvent.click(publish);
+    fireEvent.click(publish);
+    await waitFor(() => expect(dist.publishNow).toHaveBeenCalledTimes(1));
+  });
+
+  it('disables Publish now while its request is in flight', async () => {
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    dist.publishNow.mockReturnValue(new Promise(() => undefined) as never);
+    renderWithProviders(<Queue />);
+    const publish = await screen.findByRole('button', { name: /publish now/i });
+    fireEvent.click(publish);
+    await waitFor(() => expect(publish).toBeDisabled());
+  });
+
+  it('shows a success toast after adding to the queue', async () => {
+    const { toast } = jest.requireMock('sonner') as { toast: { success: jest.Mock } };
+    renderWithProviders(<Queue />);
+    typeContent('Toast me');
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/queue/i)));
+  });
+});
+
+describe('Distribution Queue: input validation (BUGS #309)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.platformInfo.mockResolvedValue({
+      platforms: ['stub', 'twitter'],
+      limits: { stub: 5000, twitter: 280 },
+    });
+    dist.listCredentials.mockResolvedValue([{ id: 'c', platform: 'twitter', is_active: true }]);
+    dist.queue.mockResolvedValue([]);
+    dist.schedule.mockResolvedValue(pendingPost());
+    clients.list.mockResolvedValue([] as never);
+  });
+
+  it('shows a live character counter against the platform limit and blocks an over-limit post', async () => {
+    renderWithProviders(<Queue />);
+    await screen.findByRole('option', { name: 'twitter' });
+    fireEvent.change(screen.getByDisplayValue(/demo \(test only/i), { target: { value: 'twitter' } });
+    typeContent('x'.repeat(281));
+    expect(await screen.findByText('281 / 280 characters')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add to queue/i })).toBeDisabled();
+    typeContent('x'.repeat(280));
+    await waitFor(() => expect(screen.getByRole('button', { name: /add to queue/i })).toBeEnabled());
+  });
+
+  it('refuses a media URL that is not http(s)', async () => {
+    renderWithProviders(<Queue />);
+    typeContent('Has media');
+    fireEvent.change(screen.getByPlaceholderText('https://…'), {
+      target: { value: 'not a url javascript:alert(1)' },
+    });
+    expect(await screen.findByText(/starts with http/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add to queue/i })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('https://…'), {
+      target: { value: 'https://example.com/pic.png' },
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: /add to queue/i })).toBeEnabled());
+  });
+
+  it('asks before publishing a time in the past, and sends allow_past only once confirmed', async () => {
+    renderWithProviders(<Queue />);
+    typeContent('Late post');
+    fireEvent.change(document.querySelector('input[type="datetime-local"]') as HTMLElement, {
+      target: { value: '2020-01-01T10:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    expect(await screen.findByText(/that time has passed/i)).toBeInTheDocument();
+    expect(dist.schedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /publish it now/i }));
+    await waitFor(() =>
+      expect(dist.schedule).toHaveBeenCalledWith(expect.objectContaining({ allow_past: true })),
+    );
+  });
+
+  it('lets the user back out of a past time without sending anything', async () => {
+    renderWithProviders(<Queue />);
+    typeContent('Late post');
+    fireEvent.change(document.querySelector('input[type="datetime-local"]') as HTMLElement, {
+      target: { value: '2020-01-01T10:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /change time/i }));
+    expect(screen.queryByText(/that time has passed/i)).not.toBeInTheDocument();
+    expect(dist.schedule).not.toHaveBeenCalled();
+  });
+});
+
+describe('Distribution Queue: cancel, edit and drafts (BUGS #309)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.platformInfo.mockResolvedValue({
+      platforms: ['stub', 'twitter'],
+      limits: { stub: 5000, twitter: 280 },
+    });
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+  });
+
+  it('cancels a pending post after confirmation', async () => {
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    dist.cancelScheduled.mockResolvedValue(pendingPost({ status: 'canceled' }) as never);
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /cancel post/i }));
+    expect(dist.cancelScheduled).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /yes, cancel it/i }));
+    await waitFor(() => expect(dist.cancelScheduled).toHaveBeenCalledWith('sp1'));
+  });
+
+  it('keeps the post when the user backs out of cancelling', async () => {
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /cancel post/i }));
+    fireEvent.click(screen.getByRole('button', { name: /keep it/i }));
+    expect(dist.cancelScheduled).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /cancel post/i })).toBeInTheDocument();
+  });
+
+  it('shows no actions on a posted or cancelled post', async () => {
+    dist.queue.mockResolvedValue([
+      pendingPost({ id: 'a', status: 'posted' }),
+      pendingPost({ id: 'b', status: 'canceled' }),
+    ] as never);
+    renderWithProviders(<Queue />);
+    await screen.findByText('posted');
+    expect(screen.queryByRole('button', { name: /cancel post|edit|publish now/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the server message when cancelling loses the race to a publish', async () => {
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    dist.cancelScheduled.mockRejectedValue({ response: { status: 409, data: { detail: 'Already posted' } } });
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /cancel post/i }));
+    fireEvent.click(screen.getByRole('button', { name: /yes, cancel it/i }));
+    expect(await screen.findByText(/already posted/i)).toBeInTheDocument();
+  });
+
+  it('edits the content and time of a pending post', async () => {
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    dist.updateScheduled.mockResolvedValue(pendingPost({ content: 'new text' }) as never);
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /^edit$/i }));
+    const form = screen.getByRole('form', { name: /edit post sp1/i });
+    const text = form.querySelector('textarea') as HTMLElement;
+    fireEvent.change(text, { target: { value: 'new text' } });
+    fireEvent.change(form.querySelector('input[type="datetime-local"]') as HTMLElement, {
+      target: { value: '2099-03-01T09:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() =>
+      expect(dist.updateScheduled).toHaveBeenCalledWith(
+        'sp1',
+        expect.objectContaining({ content: 'new text', scheduled_for: expect.any(String) }),
+      ),
+    );
+  });
+
+  it('counts characters in the edit form against the platform limit', async () => {
+    dist.queue.mockResolvedValue([pendingPost({ platform: 'twitter' })] as never);
+    renderWithProviders(<Queue />);
+    await waitFor(() => expect(dist.platformInfo).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: /^edit$/i }));
+    const form = screen.getByRole('form', { name: /edit post sp1/i });
+    fireEvent.change(form.querySelector('textarea') as HTMLElement, { target: { value: 'x'.repeat(300) } });
+    expect(await screen.findByText('300 / 280 characters')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled();
+  });
+
+  it('labels a draft as not scheduled, offers no Publish now, and queues it with a platform', async () => {
+    dist.queue.mockResolvedValue([pendingPost({ status: 'draft' })] as never);
+    dist.updateScheduled.mockResolvedValue(pendingPost() as never);
+    dist.listCredentials.mockResolvedValue([
+      { id: 'c', platform: 'twitter', is_active: true },
+    ] as never);
+    renderWithProviders(<Queue />);
+    await screen.findByText('draft');
+    await screen.findByRole('option', { name: 'twitter' });
+    expect(screen.getByText(/not scheduled/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /publish now/i })).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('list')).getByRole('button', { name: /^add to queue$/i }));
+    const form = screen.getByRole('form', { name: /edit post sp1/i });
+    fireEvent.change(form.querySelector('select') as HTMLElement, { target: { value: 'twitter' } });
+    fireEvent.change(form.querySelector('input[type="datetime-local"]') as HTMLElement, {
+      target: { value: '2099-03-01T09:00' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: /^add to queue$/i }));
+    await waitFor(() =>
+      expect(dist.updateScheduled).toHaveBeenCalledWith(
+        'sp1',
+        expect.objectContaining({ queue: true, platform: 'twitter' }),
+      ),
+    );
+  });
+
+  it('asks before queueing a draft at a time that has passed', async () => {
+    dist.queue.mockResolvedValue([
+      pendingPost({ status: 'draft', scheduled_for: '2020-01-01T00:00:00Z' }),
+    ] as never);
+    renderWithProviders(<Queue />);
+    await screen.findByText('draft');
+    fireEvent.click(within(screen.getByRole('list')).getByRole('button', { name: /^add to queue$/i }));
+    const form = screen.getByRole('form', { name: /edit post sp1/i });
+    fireEvent.submit(form);
+    expect(await screen.findByText(/that time has passed/i)).toBeInTheDocument();
+    expect(dist.updateScheduled).not.toHaveBeenCalled();
   });
 });

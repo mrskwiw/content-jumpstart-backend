@@ -2648,8 +2648,52 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Schedule */
+        /**
+         * Schedule
+         * @description Queue a post (or save a draft). 422 for a time that has passed unless ``allow_past``;
+         *     400 for invalid input; 409 while a request with the same idempotency key is running.
+         */
         post: operations["schedule_api_distribution_schedule_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distribution/scheduled/{scheduled_post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Scheduled
+         * @description Edit or reschedule a pending or draft post, or queue a draft (404 / 409 / 422 / 400).
+         */
+        patch: operations["update_scheduled_api_distribution_scheduled__scheduled_post_id__patch"];
+        trace?: never;
+    };
+    "/api/distribution/scheduled/{scheduled_post_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Scheduled
+         * @description Cancel a pending, draft or failed post so the scheduler skips it (404 / 409).
+         */
+        post: operations["cancel_scheduled_api_distribution_scheduled__scheduled_post_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6745,6 +6789,8 @@ export interface components {
              * @default false
              */
             confirm: boolean;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
         };
         /**
          * GrantCreditsRequest
@@ -8298,6 +8344,42 @@ export interface components {
             media_url?: string | null;
             /** Ai Generated */
             ai_generated?: boolean | null;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /**
+             * Allow Past
+             * @default false
+             */
+            allow_past: boolean;
+            /**
+             * Draft
+             * @default false
+             */
+            draft: boolean;
+        };
+        /**
+         * ScheduleUpdate
+         * @description Edit or reschedule a pending or draft post; every field is optional.
+         */
+        ScheduleUpdate: {
+            /** Content */
+            content?: string | null;
+            /** Platform */
+            platform?: string | null;
+            /** Scheduled For */
+            scheduled_for?: string | null;
+            /** Ai Generated */
+            ai_generated?: boolean | null;
+            /**
+             * Queue
+             * @default false
+             */
+            queue: boolean;
+            /**
+             * Allow Past
+             * @default false
+             */
+            allow_past: boolean;
         };
         /** ScheduledPostOut */
         ScheduledPostOut: {
@@ -12852,6 +12934,72 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledPostOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scheduled_api_distribution_scheduled__scheduled_post_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheduled_post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledPostOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_scheduled_api_distribution_scheduled__scheduled_post_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheduled_post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

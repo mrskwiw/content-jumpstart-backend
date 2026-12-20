@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { mediaApi, Estimate, GenerateBody } from '@/api/media';
+import { newIdempotencyKey } from '@/utils/idempotency';
 
 // MEDIA-WIZARD-01 step 9: which types this instance can run comes from the server
 // (GET /api/media/pipelines → availability), per type. Unavailable types stay listed
@@ -106,15 +107,37 @@ export default function MediaGenerate() {
 
   const estimateMut = useMutation({
     mutationFn: () => mediaApi.generate({ ...body, confirm: false }),
-    onSuccess: (r) => setEstimate(r.estimate),
+    onSuccess: (r) => {
+      confirmKey.current = null;
+      setEstimate(r.estimate);
+    },
     onError: (e: unknown) => toast.error(detailOf(e) ?? 'Estimate failed'),
   });
 
+  // One idempotency key per confirmed estimate (#308): a double click or a retry resends the
+  // same key, so the server starts one run. A new estimate is a new decision, so a new key.
+  const confirmKey = useRef<string | null>(null);
+  // Set synchronously on click: React Query's isPending flips a tick later, which is long
+  // enough for a fast double click to send two requests.
+  const confirmInFlight = useRef(false);
+
+  // Editing the request after the estimate makes it a different request: a different key.
+  useEffect(() => {
+    confirmKey.current = null;
+  }, [body]);
+
   const confirmMut = useMutation({
-    mutationFn: () => mediaApi.generate({ ...body, confirm: true }),
+    mutationFn: () => {
+      confirmKey.current ??= newIdempotencyKey();
+      return mediaApi.generate({ ...body, confirm: true, idempotency_key: confirmKey.current });
+    },
+    onSettled: () => {
+      confirmInFlight.current = false;
+    },
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['media', 'jobs'] });
       toast.success('Media job started');
+      confirmKey.current = null;
       setEstimate(null);
       if (r.root_job?.pipeline_run_id) navigate(`/dashboard/media/jobs?run=${r.root_job.pipeline_run_id}`);
       else navigate('/dashboard/media/jobs');
@@ -369,7 +392,14 @@ export default function MediaGenerate() {
                 : 'Estimated maximum; actual spend is billed per provider and shown on each job.'}
             </p>
             <div className="flex gap-2">
-              <Button loading={confirmMut.isPending} onClick={() => confirmMut.mutate()}>
+              <Button
+                loading={confirmMut.isPending}
+                onClick={() => {
+                  if (confirmInFlight.current) return;
+                  confirmInFlight.current = true;
+                  confirmMut.mutate();
+                }}
+              >
                 {dryRun ? 'Confirm & start (dry run)' : <>Confirm &amp; start ({usd(estimate.total_cost_cents)})</>}
               </Button>
               <Button variant="secondary" onClick={() => setEstimate(null)}>

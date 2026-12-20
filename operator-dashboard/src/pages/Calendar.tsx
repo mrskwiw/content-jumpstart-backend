@@ -59,7 +59,8 @@ interface CalendarEvent {
 // failed row is still actionable and stays on the calendar, flagged distinctly (see
 // statusBadge) rather than silently vanishing. Excluding by known-terminal state (not
 // include-only-known-active) means any new pending-like status still surfaces.
-const TERMINAL_POST_STATUSES = new Set(['posted', 'canceled', 'cancelled']);
+// A draft is not scheduled to publish at all (BUGS #309), so it is hidden here too; the Queue lists it.
+const TERMINAL_POST_STATUSES = new Set(['posted', 'canceled', 'cancelled', 'draft']);
 
 // A short, distinct label for a non-routine post status so failed/in-flight rows don't
 // look like ordinary healthy upcoming posts. `pending` is the normal case → no badge.

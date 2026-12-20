@@ -54,6 +54,8 @@ export interface GenerateBody {
   client_id?: string;
   project_id?: string;
   confirm: boolean;
+  /** Reuse on a retry or double click of one confirm: the server starts the run once (#308). */
+  idempotency_key?: string;
 }
 
 export interface PipelineShape {

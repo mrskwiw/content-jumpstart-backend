@@ -130,6 +130,7 @@ def test_schedule_and_publish_now_via_stub(client, db_session):
             "platform": "stub",
             "content": "Hello world",
             "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
         },
         headers=_hdr(u),
     )
@@ -149,7 +150,12 @@ def test_process_due_publishes_pending(client, db_session):
     # A past-due stub post owned by the admin.
     client.post(
         "/api/distribution/schedule",
-        json={"platform": "stub", "content": "due post", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "stub",
+            "content": "due post",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=_hdr(admin),
     )
     res = client.post("/api/distribution/process-due", headers=_hdr(admin))
@@ -174,7 +180,12 @@ def test_video_platform_without_media_fails_closed(client, db_session):
     )
     sp = client.post(
         "/api/distribution/schedule",
-        json={"platform": "tiktok", "content": "vid", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "tiktok",
+            "content": "vid",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=_hdr(u),
     ).json()
     pub = client.post(f"/api/distribution/publish/{sp['id']}", headers=_hdr(u))
@@ -189,7 +200,12 @@ def test_no_credential_fails_closed(client, db_session):
     # A real platform with NO connected account must fail closed (not publish).
     sp = client.post(
         "/api/distribution/schedule",
-        json={"platform": "twitter", "content": "hi", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "twitter",
+            "content": "hi",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=_hdr(u),
     ).json()
     pub = client.post(f"/api/distribution/publish/{sp['id']}", headers=_hdr(u))
@@ -232,7 +248,12 @@ def test_queue_exposes_is_active_and_reflects_exhaustion(client, db_session):
     u = _make_user(db_session, "dist-active@example.com", "user-distactive")
     client.post(
         "/api/distribution/schedule",
-        json={"platform": "stub", "content": "soon", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "stub",
+            "content": "soon",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=_hdr(u),
     )
     q = client.get("/api/distribution/queue", headers=_hdr(u)).json()
@@ -253,7 +274,12 @@ def test_queue_and_publish_scoped_to_owner(client, db_session):
     b = _make_user(db_session, "dist-b@example.com", "user-distb")
     sp = client.post(
         "/api/distribution/schedule",
-        json={"platform": "stub", "content": "a's post", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "stub",
+            "content": "a's post",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=_hdr(a),
     ).json()
     # B cannot see A's queue…

@@ -11,8 +11,9 @@ Everything runs in `MEDIA_DRY_RUN` for the backbone: no real provider spend.
 """
 
 import json
+import logging
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -26,6 +27,8 @@ from backend.services import request_records
 from backend.services.media import availability, cost, image_posts, orchestrator, visuals
 from backend.services.media.providers import dry_run_enabled
 from backend.services.media.storage import StorageError, signed_url_for
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/media", tags=["Media Generation"])
 
@@ -49,6 +52,11 @@ class GenerateRequest(BaseModel):
     # A pipeline is only submitted (spend committed) when confirm=true; otherwise
     # the endpoint returns the cost estimate for the caller to approve.
     confirm: bool = False
+    # BUGS #308: reuse the same key when retrying (or double-clicking) one confirm; the
+    # first run comes back and nothing is started or billed twice. Scoped per user.
+    idempotency_key: Optional[str] = Field(
+        None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
+    )
     model_config = ConfigDict(extra="forbid")
 
 
@@ -202,6 +210,20 @@ def generate(
             detail=f"This media type isn't available: {availability.GENERIC_REASON}.",
         )
 
+    key = body.idempotency_key
+    record_id: Optional[str] = None
+    attempt: Optional[datetime] = None
+    if key:
+        replay = _claim_generate(db, current_user.id, key, pipeline, inbound, body)
+        if isinstance(replay, MediaJob):
+            return {
+                "estimate": est,
+                "confirmed": True,
+                "replayed": True,
+                "root_job": JobOut.model_validate(replay),
+            }
+        record_id, attempt = replay
+
     try:
         root = orchestrator.submit_pipeline(
             db,
@@ -211,11 +233,77 @@ def generate(
             client_id=body.client_id,
             project_id=body.project_id,
         )
+        if record_id is not None:
+            request_records.complete(db, record_id, str(root.id), attempt=attempt)
+            db.commit()
+    except request_records.ClaimLost as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except cost.BudgetExceededError as e:
+        _release_generate(db, record_id, attempt)
         raise HTTPException(status_code=402, detail=str(e))
     except ValueError as e:
+        _release_generate(db, record_id, attempt)
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        _release_generate(db, record_id, attempt)
+        raise
     return {"estimate": est, "confirmed": True, "root_job": JobOut.model_validate(root)}
+
+
+#: ``request_records`` scope for an idempotent media generate.
+GENERATE_SCOPE = "media_generate"
+
+
+def _claim_generate(
+    db: Session, user_id: str, key: str, pipeline: str, inbound: dict, body: GenerateRequest
+) -> Union[MediaJob, Tuple[str, Optional[datetime]]]:
+    """Claim the confirm's key before any job exists (BUGS #308).
+
+    Returns the earlier run's root ``MediaJob`` when this key already started one (a retry
+    or a second click), else ``(record_id, attempt)`` for the caller to complete or release.
+    409 while the first request is still being processed.
+    """
+    req_hash = request_records.request_hash(
+        {
+            "pipeline": pipeline,
+            "spec": inbound,
+            "client_id": body.client_id,
+            "project_id": body.project_id,
+        }
+    )
+    rid = request_records.record_id(user_id, GENERATE_SCOPE, key)
+    for _ in range(2):  # the second pass follows releasing a run that no longer exists
+        try:
+            existing, attempt = request_records.claim_attempt(
+                db, user_id=user_id, scope=GENERATE_SCOPE, key=key, req_hash=req_hash
+            )
+        except request_records.InProgress as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        if existing is None:
+            return rid, attempt
+        if existing.request_hash != req_hash:
+            raise HTTPException(
+                status_code=409, detail="That idempotency key was already used for another request"
+            )
+        root = (
+            db.query(MediaJob)
+            .filter(MediaJob.id == existing.result_ref, MediaJob.user_id == user_id)
+            .first()
+        )
+        if root is not None:
+            return root
+        request_records.release_completed(db, rid, observed=existing.created_at)  # type: ignore[arg-type]
+    raise HTTPException(status_code=409, detail="This request is already being processed")
+
+
+def _release_generate(db: Session, record_id: Optional[str], attempt: Optional[datetime]) -> None:
+    """Mark a refused/failed start's claim failed so the key can be retried."""
+    if record_id is None:
+        return
+    try:
+        request_records.fail(db, record_id, attempt=attempt)
+    except Exception:  # the original error is re-raised; the claim goes stale on its own
+        logger.exception("Could not release media generate claim %s", record_id)
 
 
 # ── Visuals for posts (MEDIA-WIZARD-01) ───────────────────────────────────────

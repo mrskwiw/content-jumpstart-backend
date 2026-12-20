@@ -129,6 +129,31 @@ describe('Calendar Page', () => {
     expect(screen.getByTitle(/exhausted their retries/i)).toHaveTextContent('1');
   });
 
+  it('hides cancelled and draft posts: neither is scheduled to publish (BUGS #309)', async () => {
+    const row = (id: string, status: string, content: string) => ({
+      id,
+      platform: 'linkedin',
+      content,
+      status,
+      scheduled_for: '2026-02-10T14:30:00Z',
+      posted_at: null,
+      platform_url: null,
+      error_message: null,
+      retry_count: 0,
+      is_active: false,
+    });
+    mockedQueue.mockResolvedValue([
+      row('a', 'pending', 'Real upcoming post'),
+      row('b', 'canceled', 'Cancelled one'),
+      row('c', 'draft', 'Unscheduled draft'),
+    ]);
+    renderWithProviders(<Calendar />);
+    fireEvent.click(screen.getByText('List View'));
+    await waitFor(() => expect(screen.getByText(/real upcoming post/i)).toBeInTheDocument());
+    expect(screen.queryByText(/cancelled one/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/unscheduled draft/i)).not.toBeInTheDocument();
+  });
+
   it('keeps the gave-up cleanup bucket visible even when the Posts filter is toggled off', async () => {
     mockedQueue.mockResolvedValue([
       {
