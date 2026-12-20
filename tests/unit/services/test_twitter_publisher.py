@@ -156,12 +156,24 @@ def test_tweet_step_403_after_upload_is_not_reconnect(net):
     assert net.urls() == [UPLOAD, TWEETS]
 
 
-@pytest.mark.parametrize("status", [500, 503, 429])
-def test_tweet_step_retryable_failure_with_image(net, status):
-    net.responses[TWEETS] = _Resp(status, text="try later")
+def test_tweet_step_429_is_retryable_with_image(net):
+    net.responses[TWEETS] = _Resp(429, text="try later")
     r = _pub().publish("hi", "https://img/x.png")
     assert not r.success
     assert r.retryable
+    assert not r.outcome_unknown
+    assert r.error.endswith(".")
+    assert net.urls() == [UPLOAD, TWEETS]
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_tweet_step_5xx_is_outcome_unknown_with_image(net, status):
+    """BUGS #292: X may have created the tweet before failing, so it is never auto-retried."""
+    net.responses[TWEETS] = _Resp(status, text="try later")
+    r = _pub().publish("hi", "https://img/x.png")
+    assert not r.success
+    assert r.outcome_unknown
+    assert not r.retryable
     assert r.error.endswith(".")
     assert net.urls() == [UPLOAD, TWEETS]
 

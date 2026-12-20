@@ -1,0 +1,303 @@
+"""BUGS #292: never auto-retry a create once it was sent and the outcome is unknown.
+
+A timeout, a 5xx, or a dropped connection after the create request went out may still have
+published the post. Retrying it could post it twice on a live account, so the publisher
+reports ``outcome_unknown`` and the orchestrator fails the post without auto-retrying.
+Failures before the request was sent (DNS, connect timeout, refused connection) still retry.
+"""
+
+from datetime import datetime, timezone
+
+import pytest
+import requests
+import urllib3
+from requests.structures import CaseInsensitiveDict
+
+from backend.models.distribution import ScheduledPost
+from backend.models.user import User
+from backend.services.distribution import orchestrator
+from backend.services.distribution import publishers as pub
+from backend.services.distribution.image_payload import ImagePayload
+
+
+class _Resp:
+    def __init__(self, status, payload=None, headers=None, text=""):
+        self.status_code = status
+        self._payload = payload if payload is not None else {}
+        self.headers = CaseInsensitiveDict(headers or {})
+        self.text = text
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+
+def _dns_failure() -> requests.exceptions.ConnectionError:
+    """What requests raises when the host never resolved: the request was never sent."""
+    # NewConnectionError exists in urllib3 1.26 (the pinned version) and 2.x alike.
+    reason = urllib3.exceptions.NewConnectionError(None, "Failed to resolve 'api.example'")
+    return requests.exceptions.ConnectionError(
+        urllib3.exceptions.MaxRetryError(None, "/x", reason=reason)
+    )
+
+
+def _reset_after_send() -> requests.exceptions.ConnectionError:
+    """A connection dropped mid-exchange: the request may have been processed."""
+    reason = urllib3.exceptions.ProtocolError("Connection aborted.", ConnectionResetError())
+    return requests.exceptions.ConnectionError(reason)
+
+
+AFTER_SEND = {
+    "read-timeout": lambda: requests.exceptions.ReadTimeout("read timed out"),
+    "reset": _reset_after_send,
+    "chunked": lambda: requests.exceptions.ChunkedEncodingError("broken"),
+}
+BEFORE_SEND = {
+    "connect-timeout": lambda: requests.exceptions.ConnectTimeout("connect timed out"),
+    "dns": _dns_failure,
+}
+
+
+@pytest.fixture
+def no_image(monkeypatch):
+    monkeypatch.setattr(
+        pub, "fetch_image", lambda url, *, platform: ImagePayload(b"B", "image/png", 10, 10)
+    )
+
+
+def _route(monkeypatch, create_suffix, create_outcome, others=None):
+    """Answer every POST: ``create_outcome`` (a response or an exception factory) for the
+    create call, the canned ``others`` responses for every other call."""
+    calls = []
+    others = others or {}
+
+    def post(url, **kw):
+        calls.append(url)
+        if url.endswith(create_suffix):
+            if callable(create_outcome):
+                raise create_outcome()
+            return create_outcome
+        for suffix, resp in others.items():
+            if url.endswith(suffix):
+                return resp
+        raise AssertionError(f"unexpected POST {url}")
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda url, **kw: _Resp(200, {"sub": "M1"}))
+    monkeypatch.setattr(requests, "put", lambda url, **kw: _Resp(201))
+    return calls
+
+
+# ── publishers ────────────────────────────────────────────────────────────────
+
+LINKEDIN_OTHERS = {
+    "/images?action=initializeUpload": _Resp(
+        200, {"value": {"uploadUrl": "https://up.example/u", "image": "urn:li:image:1"}}
+    )
+}
+BLUESKY_OTHERS = {
+    "com.atproto.server.createSession": _Resp(200, {"accessJwt": "j", "did": "did:plc:a"}),
+    "com.atproto.repo.uploadBlob": _Resp(200, {"blob": {"ref": "b"}}),
+}
+X_OTHERS = {"/2/media/upload": _Resp(200, {"data": {"id": "M1"}})}
+
+PUBLISHERS = {
+    # name: (factory, create-url suffix, other responses, display name)
+    "linkedin": (
+        lambda: _linkedin(),
+        "/rest/posts",
+        LINKEDIN_OTHERS,
+        "LinkedIn",
+    ),
+    "twitter": (
+        lambda: pub.TwitterPublisher(access_token="tok"),
+        "/2/tweets",
+        X_OTHERS,
+        "X",
+    ),
+    "bluesky": (
+        lambda: pub.BlueskyPublisher(access_token="pw", account_ref="me.bsky.social"),
+        "com.atproto.repo.createRecord",
+        BLUESKY_OTHERS,
+        "Bluesky",
+    ),
+}
+
+
+def _linkedin():
+    p = pub.LinkedInPublisher(access_token="tok")
+    p.sleep = lambda s: None
+    return p
+
+
+def _assert_unknown(r, display):
+    assert not r.success
+    assert r.outcome_unknown is True
+    assert r.retryable is False
+    assert f"check {display} before retrying" in r.error
+    assert r.error.startswith("Outcome unknown")
+    assert r.error.endswith(".")
+
+
+@pytest.mark.parametrize("platform", sorted(PUBLISHERS))
+@pytest.mark.parametrize("media", [None, "https://img/x.png"])
+@pytest.mark.parametrize("failure", sorted(AFTER_SEND))
+def test_failure_after_the_create_was_sent_is_outcome_unknown(
+    monkeypatch, no_image, platform, media, failure
+):
+    make, suffix, others, display = PUBLISHERS[platform]
+    calls = _route(monkeypatch, suffix, AFTER_SEND[failure], others)
+    r = make().publish("hello", media)
+    _assert_unknown(r, display)
+    assert sum(1 for c in calls if c.endswith(suffix)) == 1  # never re-sent in-publisher
+
+
+@pytest.mark.parametrize("platform", sorted(PUBLISHERS))
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_create_5xx_is_outcome_unknown(monkeypatch, no_image, platform, status):
+    make, suffix, others, display = PUBLISHERS[platform]
+    _route(monkeypatch, suffix, _Resp(status, text="upstream broke"), others)
+    _assert_unknown(make().publish("hello"), display)
+
+
+@pytest.mark.parametrize("platform", ["twitter", "bluesky"])
+def test_unreadable_2xx_create_response_is_outcome_unknown(monkeypatch, no_image, platform):
+    """A 2xx we can't parse probably means the post exists — never re-post it."""
+    make, suffix, others, display = PUBLISHERS[platform]
+    _route(monkeypatch, suffix, _Resp(201, ValueError("not json"), text="<html>"), others)
+    _assert_unknown(make().publish("hello"), display)
+
+
+@pytest.mark.parametrize("status", [200, 202])
+def test_linkedin_unexpected_2xx_create_is_outcome_unknown(monkeypatch, no_image, status):
+    """LinkedIn answers a create with 201; any other 2xx may still mean the post exists."""
+    _route(monkeypatch, "/rest/posts", _Resp(status, text=""), LINKEDIN_OTHERS)
+    _assert_unknown(_linkedin().publish("hello"), "LinkedIn")
+
+
+@pytest.mark.parametrize("platform", sorted(PUBLISHERS))
+@pytest.mark.parametrize("failure", sorted(BEFORE_SEND))
+def test_failure_before_the_create_was_sent_is_an_ordinary_failure(
+    monkeypatch, no_image, platform, failure
+):
+    make, suffix, others, _display = PUBLISHERS[platform]
+    _route(monkeypatch, suffix, BEFORE_SEND[failure], others)
+    r = make().publish("hello")
+    assert not r.success
+    assert r.outcome_unknown is False
+
+
+@pytest.mark.parametrize("platform", sorted(PUBLISHERS))
+def test_create_429_is_an_ordinary_retryable_failure(monkeypatch, no_image, platform):
+    """A 429 is a definite refusal: nothing was created, so a retry is safe."""
+    make, suffix, others, _display = PUBLISHERS[platform]
+    _route(monkeypatch, suffix, _Resp(429, text="slow down"), others)
+    r = make().publish("hello")
+    assert not r.success
+    assert r.outcome_unknown is False
+
+
+@pytest.mark.parametrize("platform", sorted(PUBLISHERS))
+def test_pre_create_step_timeout_is_not_outcome_unknown(monkeypatch, no_image, platform):
+    """A timeout on a step BEFORE the create (session, upload) created nothing."""
+    make, suffix, others, _display = PUBLISHERS[platform]
+    first = next(iter(others))
+
+    def post(url, **kw):
+        if url.endswith(first):
+            raise requests.exceptions.ReadTimeout("read timed out")
+        raise AssertionError(f"create must not be reached: {url}")
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests, "get", lambda url, **kw: _Resp(200, {"sub": "M1"}))
+    r = make().publish("hello", "https://img/x.png")
+    assert not r.success
+    assert r.outcome_unknown is False
+
+
+# ── orchestrator ──────────────────────────────────────────────────────────────
+
+
+class _FixedPublisher:
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+
+    def publish(self, *a, **k):
+        self.calls += 1
+        return self.result
+
+
+def _user(db):
+    db.add(User(id="u-ou", email="ou@example.com", hashed_password="x", full_name="O"))
+    db.commit()
+
+
+def _sp(db, status="pending", retry_count=0):
+    sp = ScheduledPost(
+        id="sp-ou",
+        user_id="u-ou",
+        platform="stub",
+        content="hello",
+        scheduled_for=datetime.now(timezone.utc),
+        status=status,
+        retry_count=retry_count,
+    )
+    db.add(sp)
+    db.commit()
+    return sp
+
+
+UNKNOWN_ERROR = "Outcome unknown — check LinkedIn before retrying: read timed out."
+
+
+def _unknown() -> pub.PublishResult:
+    return pub.PublishResult(success=False, error=UNKNOWN_ERROR, outcome_unknown=True)
+
+
+def test_outcome_unknown_fails_the_post_and_is_not_auto_retried(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    fake = _FixedPublisher(_unknown())
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+    assert sp.error_message == UNKNOWN_ERROR
+    assert not orchestrator.scheduled_post_is_active(sp)  # the calendar shows "gave up"
+
+    summary = orchestrator.process_due(db_session)  # the cron must not re-send it
+    assert fake.calls == 1
+    assert summary["retried"] == 0
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+
+
+def test_ordinary_failure_is_still_auto_retried(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    fake = _FixedPublisher(pub.PublishResult(success=False, error="DNS failed.", retryable=True))
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+
+    orchestrator._publish(db_session, sp)
+    assert sp.status == "failed" and sp.retry_count == 1
+    orchestrator.process_due(db_session)
+    assert fake.calls == 2
+
+
+def test_outcome_unknown_keeps_a_higher_retry_count(db_session, monkeypatch):
+    """A user's manual retry of an exhausted post never lowers its retry count."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, status="failed", retry_count=5)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _FixedPublisher(_unknown()))
+    orchestrator._publish(db_session, sp)
+    assert sp.retry_count == 6

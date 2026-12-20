@@ -20,7 +20,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from backend.services.distribution.image_payload import ImagePayloadError, fetch_image
 from backend.services.distribution.net_guard import safe_stream_get
@@ -39,10 +39,69 @@ class PublishResult:
     # Lets callers distinguish "your input is bad" (e.g. HTTP 400) from "the provider is
     # down, retry later" (e.g. HTTP 502) instead of collapsing both into one status.
     retryable: bool = False
+    # True when the create request was sent but its outcome is unknown (timeout, 5xx,
+    # connection lost after send, unreadable 2xx): the post MAY be live. The orchestrator
+    # never auto-retries such a failure, because a retry could publish it twice (BUGS #292).
+    outcome_unknown: bool = False
 
 
 def dry_run_enabled() -> bool:
     return os.getenv("DISTRIBUTION_DRY_RUN", "false").strip().lower() in ("1", "true", "yes")
+
+
+def _never_sent(exc: BaseException) -> bool:
+    """Whether a transport error proves the request never reached the platform.
+
+    Only a connect timeout or a failed connection (DNS, refused) qualifies: no request
+    bytes left this host. Anything else (a read timeout, a connection reset mid-exchange,
+    a broken response) may come after the platform acted on the request.
+    """
+    import requests
+    from urllib3.exceptions import NewConnectionError  # type: ignore[import-untyped]
+
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    if isinstance(exc, requests.exceptions.ConnectionError) and exc.args:
+        # requests wraps urllib3's MaxRetryError; its ``reason`` names the real failure.
+        # NewConnectionError covers DNS (urllib3 2.x NameResolutionError subclasses it)
+        # and a refused connection — both raised before any request bytes were written.
+        reason = getattr(exc.args[0], "reason", None)
+        return isinstance(reason, NewConnectionError)
+    return False
+
+
+def outcome_unknown_result(platform_name: str, detail: str) -> PublishResult:
+    """A failure after the create was sent: the post may be live, so never auto-retry."""
+    detail = detail.strip().rstrip(".")
+    lead = f"Outcome unknown — check {platform_name} before retrying"
+    return PublishResult(
+        success=False,
+        error=f"{lead}: {detail}." if detail else f"{lead}.",
+        outcome_unknown=True,
+    )
+
+
+def send_create(platform_name: str, send: Callable[[], Any]) -> tuple[Any, Optional[PublishResult]]:
+    """Make the one request that creates the post, classifying what can go wrong.
+
+    Returns ``(response, None)`` when a response came back; a 5xx response is turned into
+    ``(None, outcome_unknown_result)`` because the platform may have created the post before
+    failing. A transport error before the request was sent is re-raised (the caller's
+    ordinary, retryable failure path); one after it may have been sent becomes an
+    outcome-unknown result (BUGS #292).
+    """
+    try:
+        resp = send()
+    except Exception as e:  # noqa: BLE001 - classified below
+        if _never_sent(e):
+            raise
+        logger.warning("%s create request outcome unknown: %s", platform_name, e)
+        return None, outcome_unknown_result(platform_name, str(e) or type(e).__name__)
+    status = getattr(resp, "status_code", 0)
+    if status >= 500:
+        text = (getattr(resp, "text", "") or "").strip()[:300]
+        return None, outcome_unknown_result(platform_name, f"HTTP {status} {text}".strip())
+    return resp, None
 
 
 class BasePublisher:
@@ -310,15 +369,25 @@ class LinkedInPublisher(BasePublisher):
 
             delays = list(_MEDIA_RETRY_DELAYS) if media_url else []
             while True:
-                resp = requests.post(
-                    f"{self.REST_URL}/posts", headers=headers, json=body, timeout=30
+                resp, unknown = send_create(
+                    "LinkedIn",
+                    lambda: requests.post(
+                        f"{self.REST_URL}/posts", headers=headers, json=body, timeout=30
+                    ),
                 )
+                if unknown is not None:
+                    return unknown
                 if resp.status_code == 201:
                     post_id = resp.headers.get("x-restli-id", "")
                     return PublishResult(
                         success=True,
                         platform_post_id=post_id,
                         platform_url=f"https://www.linkedin.com/feed/update/{post_id}",
+                    )
+                if 200 <= resp.status_code < 300:
+                    # Accepted, but not the documented 201: the post may exist (BUGS #292).
+                    return outcome_unknown_result(
+                        "LinkedIn", f"unexpected HTTP {resp.status_code} on create"
                     )
                 text = (resp.text or "").lower()
                 not_ready = 400 <= resp.status_code < 500 and any(
@@ -463,9 +532,20 @@ class TwitterPublisher(BasePublisher):
                 if failed is not None:
                     return failed
                 body["media"] = {"media_ids": [media_id]}
-            resp = requests.post(self.TWEETS_URL, headers=headers, json=body, timeout=_HTTP_TIMEOUT)
+            resp, unknown = send_create(
+                "X",
+                lambda: requests.post(
+                    self.TWEETS_URL, headers=headers, json=body, timeout=_HTTP_TIMEOUT
+                ),
+            )
+            if unknown is not None:
+                return unknown
             if resp.status_code in (200, 201):
-                tweet_id = (resp.json().get("data") or {}).get("id", "")
+                try:
+                    tweet_id = (resp.json().get("data") or {}).get("id", "")
+                except (ValueError, AttributeError) as e:
+                    # Accepted but unreadable: the tweet probably exists — never re-post it.
+                    return outcome_unknown_result("X", f"unreadable response ({e})")
                 return PublishResult(
                     success=True,
                     platform_post_id=tweet_id,
@@ -889,21 +969,35 @@ class BlueskyPublisher(BasePublisher):
                         }
                     ],
                 }
-            rec = requests.post(
-                f"{base}/com.atproto.repo.createRecord",
-                headers={"Authorization": f"Bearer {jwt}", "Content-Type": "application/json"},
-                json={
-                    "repo": did,
-                    "collection": "app.bsky.feed.post",
-                    "record": record,
-                },
-                timeout=_HTTP_TIMEOUT,
+            rec, unknown = send_create(
+                "Bluesky",
+                lambda: requests.post(
+                    f"{base}/com.atproto.repo.createRecord",
+                    headers={
+                        "Authorization": f"Bearer {jwt}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "repo": did,
+                        "collection": "app.bsky.feed.post",
+                        "record": record,
+                    },
+                    timeout=_HTTP_TIMEOUT,
+                ),
             )
+            if unknown is not None:
+                return unknown
             if rec.status_code >= 400:
                 return PublishResult(
-                    success=False, error=f"Bluesky post {rec.status_code}: {rec.text[:300]}"
+                    success=False,
+                    retryable=rec.status_code == 429,
+                    error=f"Bluesky post {rec.status_code}: {rec.text[:300]}",
                 )
-            uri = (rec.json() or {}).get("uri", "")  # at://did/app.bsky.feed.post/<rkey>
+            try:
+                uri = (rec.json() or {}).get("uri", "")  # at://did/app.bsky.feed.post/<rkey>
+            except (ValueError, AttributeError) as e:
+                # Accepted but unreadable: the record probably exists — never re-post it.
+                return outcome_unknown_result("Bluesky", f"unreadable response ({e})")
             rkey = uri.rsplit("/", 1)[-1] if uri else ""
             url = f"https://bsky.app/profile/{handle}/post/{rkey}" if rkey else None
             return PublishResult(success=True, platform_post_id=uri, platform_url=url)

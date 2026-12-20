@@ -617,6 +617,11 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
         sp.status = "failed"
         sp.error_message = result.error
         sp.retry_count += 1
+        if result.outcome_unknown and sp.retry_count < MAX_RETRIES:
+            # The create was sent and may have gone live (BUGS #292): exhaust the retry
+            # budget so the cron never re-sends it. The user checks the platform first
+            # and can still retry by hand (publish-now).
+            sp.retry_count = MAX_RETRIES  # type: ignore[assignment]  # legacy Column()
     db.commit()
     db.refresh(sp)
     return sp
