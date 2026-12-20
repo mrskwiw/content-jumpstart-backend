@@ -276,10 +276,11 @@ class TestMinHashFallback:
         """Test behavior at exactly minhash_threshold posts."""
         validator = HookValidator(use_optimized=True, minhash_threshold=50)
 
-        # Create exactly 50 posts
+        # Create exactly 50 posts (distinct words: digit-only differences count as duplicates)
+        distinct = [f"{a}{b}" for a in "bcdfghjklmnpqrstvwxz" for b in "aeiou"][:50]
         posts = [
             Post(
-                content=f"Hook {i}\n\nBody",
+                content=f"{distinct[i]} unique topic alpha{distinct[49 - i]}\n\nBody",
                 template_id=i,
                 template_name="A",
                 variant=1,
