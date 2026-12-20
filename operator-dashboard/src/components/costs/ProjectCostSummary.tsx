@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { DollarSign, TrendingUp, Zap, FlaskConical, AlertCircle } from 'lucide-react';
 import { costsApi } from '../../api/costs';
 import { cacheHitPercent } from '@/utils/cacheRatio';
+import { retryUpTo } from '@/providers/queryClient';
 
 interface ProjectCostSummaryProps {
   projectId: string;
@@ -16,7 +17,7 @@ export function ProjectCostSummary({ projectId }: ProjectCostSummaryProps) {
   const { data: costs, isLoading, error } = useQuery({
     queryKey: ['project-costs', projectId],
     queryFn: () => costsApi.getProjectCosts(projectId),
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: one retry for server errors, none for a 4xx/429
   });
 
   if (isLoading) {

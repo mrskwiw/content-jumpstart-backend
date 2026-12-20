@@ -66,7 +66,7 @@
           "Authentication"
         ],
         "summary": "Login",
-        "description": "Login with email and password.\nReturns access and refresh tokens.\n\nRate limits: 10/hour per target account (unknown emails: per IP), and 30/hour per\nclient IP across all accounts.",
+        "description": "Login with email and password.\nReturns access and refresh tokens.\n\nRate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email\nacross all IPs, and 30/hour per client IP across all emails.",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -2569,7 +2569,7 @@
           "Clients"
         ],
         "summary": "List Clients",
-        "description": "List all clients.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - Users see only their own clients",
+        "description": "List all clients.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - Users see only their own clients",
         "operationId": "list_clients_api_clients__get",
         "security": [
           {
@@ -2645,7 +2645,7 @@
           "Clients"
         ],
         "summary": "Create Client",
-        "description": "Create a new client.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - Client owned by creating user",
+        "description": "Create a new client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - Client owned by creating user",
         "operationId": "create_client_api_clients__post",
         "security": [
           {
@@ -2692,7 +2692,7 @@
           "Clients"
         ],
         "summary": "Get Client",
-        "description": "Get client by ID.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client",
+        "description": "Get client by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own client",
         "operationId": "get_client_api_clients__client_id__get",
         "security": [
           {
@@ -2738,7 +2738,7 @@
           "Clients"
         ],
         "summary": "Update Client",
-        "description": "Update client.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client",
+        "description": "Update client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client",
         "operationId": "update_client_api_clients__client_id__patch",
         "security": [
           {
@@ -2794,7 +2794,7 @@
           "Clients"
         ],
         "summary": "Delete Client",
-        "description": "Delete client.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client\n\nArgs:\n    client_id: Client ID to delete\n    force: If True, cascade delete all associated projects. If False, fail if projects exist.\n\nReturns:\n    204 No Content on success\n    400 Bad Request if client has projects and force=False",
+        "description": "Delete client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client\n\nArgs:\n    client_id: Client ID to delete\n    force: If True, cascade delete all associated projects. If False, fail if projects exist.\n\nReturns:\n    204 No Content on success\n    400 Bad Request if client has projects and force=False",
         "operationId": "delete_client_api_clients__client_id__delete",
         "security": [
           {
@@ -2943,7 +2943,7 @@
           "Clients"
         ],
         "summary": "Export Client Profile",
-        "description": "Export client profile as a standalone markdown document.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client\n\nReturns a downloadable markdown file containing:\n- Company information\n- Business description\n- Ideal customer profile\n- Pain points\n- Customer questions\n- Tone preferences\n- Platform preferences\n\nThis export does NOT include project-specific data.",
+        "description": "Export client profile as a standalone markdown document.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own client\n\nReturns a downloadable markdown file containing:\n- Company information\n- Business description\n- Ideal customer profile\n- Pain points\n- Customer questions\n- Tone preferences\n- Platform preferences\n\nThis export does NOT include project-specific data.",
         "operationId": "export_client_profile_api_clients__client_id__export_profile_get",
         "security": [
           {
@@ -3539,7 +3539,7 @@
           "Projects"
         ],
         "summary": "List Projects",
-        "description": "List all projects with optional filters.\n\nRate limit: 100/hour per IP+user (standard operation)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/projects?page=1&page_size=20\n    GET /api/projects?cursor=2025-12-15T10:30:00:proj-abc123&page_size=20",
+        "description": "List all projects with optional filters.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/projects?page=1&page_size=20\n    GET /api/projects?cursor=2025-12-15T10:30:00:proj-abc123&page_size=20",
         "operationId": "list_projects_api_projects__get",
         "security": [
           {
@@ -3683,7 +3683,7 @@
           "Projects"
         ],
         "summary": "Create Project",
-        "description": "Create a new project.\n\nRate limit: 100/hour per IP+user (standard operation)\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Create a new project.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "create_project_api_projects__post",
         "security": [
           {
@@ -3730,7 +3730,7 @@
           "Projects"
         ],
         "summary": "Get Project",
-        "description": "Get project by ID.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project",
+        "description": "Get project by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own project",
         "operationId": "get_project_api_projects__project_id__get",
         "security": [
           {
@@ -3774,7 +3774,7 @@
           "Projects"
         ],
         "summary": "Update Project",
-        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "update_project_api_projects__project_id__patch",
         "security": [
           {
@@ -3830,7 +3830,7 @@
           "Projects"
         ],
         "summary": "Update Project",
-        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "update_project_api_projects__project_id__put",
         "security": [
           {
@@ -3886,7 +3886,7 @@
           "Projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete project.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Delete project.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "delete_project_api_projects__project_id__delete",
         "security": [
           {
@@ -3927,7 +3927,7 @@
           "Briefs"
         ],
         "summary": "Create Brief From Text",
-        "description": "Create brief from pasted text.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own the project",
+        "description": "Create brief from pasted text.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own the project",
         "operationId": "create_brief_from_text_api_briefs_create_post",
         "requestBody": {
           "content": {
@@ -3974,7 +3974,7 @@
           "Briefs"
         ],
         "summary": "Upload Brief File",
-        "description": "Upload brief file.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own the project",
+        "description": "Upload brief file.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own the project",
         "operationId": "upload_brief_file_api_briefs_upload_post",
         "security": [
           {
@@ -4032,7 +4032,7 @@
           "Briefs"
         ],
         "summary": "Get Brief",
-        "description": "Get brief by ID.\n\nRate limit: 1000/hour (cheap read operation)\nAuthorization: TR-021 - User must own brief's project",
+        "description": "Get brief by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own brief's project",
         "operationId": "get_brief_api_briefs__brief_id__get",
         "security": [
           {
@@ -4439,7 +4439,7 @@
           "Deliverables"
         ],
         "summary": "List Deliverables",
-        "description": "List deliverables with optional filters.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User can only see deliverables from their own projects",
+        "description": "List deliverables with optional filters.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User can only see deliverables from their own projects",
         "operationId": "list_deliverables_api_deliverables__get",
         "security": [
           {
@@ -4553,7 +4553,7 @@
           "Deliverables"
         ],
         "summary": "Get Deliverable",
-        "description": "Get deliverable by ID.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project",
+        "description": "Get deliverable by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own deliverable's project",
         "operationId": "get_deliverable_api_deliverables__deliverable_id__get",
         "security": [
           {
@@ -4601,7 +4601,7 @@
           "Deliverables"
         ],
         "summary": "Mark Delivered",
-        "description": "Mark deliverable as delivered.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project",
+        "description": "Mark deliverable as delivered.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own deliverable's project",
         "operationId": "mark_delivered_api_deliverables__deliverable_id__mark_delivered_patch",
         "security": [
           {
@@ -4705,7 +4705,7 @@
           "Deliverables"
         ],
         "summary": "Get Deliverable Details Endpoint",
-        "description": "Get deliverable with extended details including:\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project\n\n- File preview (first 5000 characters)\n- Related posts from the same run\n- QA summary statistics\n- File modification timestamp\n\nThis endpoint is used by the enhanced deliverable drawer\nto display comprehensive information about a deliverable.",
+        "description": "Get deliverable with extended details including:\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own deliverable's project\n\n- File preview (first 5000 characters)\n- Related posts from the same run\n- QA summary statistics\n- File modification timestamp\n\nThis endpoint is used by the enhanced deliverable drawer\nto display comprehensive information about a deliverable.",
         "operationId": "get_deliverable_details_endpoint_api_deliverables__deliverable_id__details_get",
         "security": [
           {
@@ -4866,7 +4866,7 @@
           "Posts"
         ],
         "summary": "List Posts",
-        "description": "List posts with comprehensive filtering options.\n\nRate limit: 1000/hour (cheap read operation)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nSupports filtering by:\n- Project, run, status\n- Platform (linkedin, twitter, facebook, blog)\n- CTA presence\n- Template name (partial match)\n- Review flags (needs_review=true for flagged posts)\n- Content search\n- Word count range\n- Readability score range\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/posts?page=1&page_size=20&project_id=proj-123\n    GET /api/posts?cursor=2025-12-15T10:30:00:post-abc123&page_size=20",
+        "description": "List posts with comprehensive filtering options.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nSupports filtering by:\n- Project, run, status\n- Platform (linkedin, twitter, facebook, blog)\n- CTA presence\n- Template name (partial match)\n- Review flags (needs_review=true for flagged posts)\n- Content search\n- Word count range\n- Readability score range\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/posts?page=1&page_size=20&project_id=proj-123\n    GET /api/posts?cursor=2025-12-15T10:30:00:post-abc123&page_size=20",
         "operationId": "list_posts_api_posts__get",
         "security": [
           {
@@ -5215,7 +5215,7 @@
           "Posts"
         ],
         "summary": "Get Post",
-        "description": "Get post by ID.\n\nRate limit: 1000/hour (cheap read operation)\nAuthorization: TR-021 - User must own post's project",
+        "description": "Get post by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own post's project",
         "operationId": "get_post_api_posts__post_id__get",
         "security": [
           {
@@ -8238,7 +8238,7 @@
           "Research"
         ],
         "summary": "List Research Tools",
-        "description": "List all available research tools.\n\nReturns metadata for all 12 research tools:\n- 7 implemented and available\n- 5 coming soon\n\nRate limit: 1000/hour (cheap read operation)",
+        "description": "List all available research tools.\n\nReturns metadata for all 12 research tools:\n- 7 implemented and available\n- 5 coming soon\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)",
         "operationId": "list_research_tools_api_research_tools_get",
         "responses": {
           "200": {
@@ -9493,7 +9493,7 @@
           "Pricing"
         ],
         "summary": "Get Pricing Config",
-        "description": "Get current pricing configuration.\n\nRate limit: 1000/hour (cheap read operation)\n\nReturns global pricing constants like price per post,\nresearch pricing, and revision policy.\n\nExample response:\n```json\n{\n    \"pricePerPost\": 0.0,  // DEPRECATED - use credits,\n    \"researchPricePerPost\": 0.0,  # DEPRECATED,\n    \"minPosts\": 1,\n    \"maxPosts\": 100,\n    \"unlimitedRevisions\": true\n}\n```",
+        "description": "Get current pricing configuration.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nReturns global pricing constants like price per post,\nresearch pricing, and revision policy.\n\nExample response:\n```json\n{\n    \"pricePerPost\": 0.0,  // DEPRECATED - use credits,\n    \"researchPricePerPost\": 0.0,  # DEPRECATED,\n    \"minPosts\": 1,\n    \"maxPosts\": 100,\n    \"unlimitedRevisions\": true\n}\n```",
         "operationId": "get_pricing_config_api_pricing_config_get",
         "responses": {
           "200": {

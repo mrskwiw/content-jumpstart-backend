@@ -145,7 +145,7 @@ async def create_brief_from_text(
     """
     Create brief from pasted text.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own the project
     """
     # Verify project exists
@@ -205,7 +205,7 @@ async def upload_brief_file(
     """
     Upload brief file.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own the project
     """
     # Verify project exists
@@ -275,7 +275,7 @@ async def get_brief(
     """
     Get brief by ID.
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own brief's project
     """
     # TR-021: brief already verified by dependency

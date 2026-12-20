@@ -8,6 +8,7 @@ import { creditsApi } from '@/api/credits';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { usePreferences, useAutoRefreshInterval } from '@/hooks/usePreferences';
+import { shouldRetryQuery } from '@/providers/queryClient';
 
 const navItems = [
   { to: '/dashboard', label: 'Overview', icon: PanelsTopLeft, end: true },
@@ -39,17 +40,14 @@ export default function AppLayout() {
   const { compactView } = usePreferences();
   const pollMs = useAutoRefreshInterval(30000);
 
-  // Fetch credit balance — only when authenticated; don't retry on 401 (token expired)
+  // Fetch credit balance — only when authenticated; never retried on a 4xx
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
     enabled: !!user,
     refetchInterval: pollMs,
-    retry: (failureCount, error) => {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      if (status === 401 || status === 403) return false;
-      return failureCount < 2;
-    },
+    // Bug #301: never retry a 4xx (401/403 token expired, 429 rate-limited).
+    retry: shouldRetryQuery,
   });
 
   const handleLogout = async () => {

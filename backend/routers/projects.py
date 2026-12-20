@@ -49,7 +49,7 @@ async def list_projects(
     """
     List all projects with optional filters.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
 
     Pagination:
     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -145,7 +145,7 @@ async def create_project(
     """
     Create a new project.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
 
     Cache invalidation: Signals clients to invalidate projects cache.
     """
@@ -198,7 +198,7 @@ async def get_project(
     """
     Get project by ID.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own project
     """
     # TR-021: project already verified by dependency
@@ -220,7 +220,7 @@ async def update_project(
     """
     Update project (supports both PUT and PATCH).
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own project
 
     Cache invalidation: Signals clients to invalidate projects cache.
@@ -263,7 +263,7 @@ async def delete_project(
     """
     Delete project.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own project
 
     Cache invalidation: Signals clients to invalidate projects cache.

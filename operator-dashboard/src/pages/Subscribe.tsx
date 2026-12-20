@@ -13,6 +13,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import apiClient from '@/api/client';
+import { retryUpTo } from '@/providers/queryClient';
 // AppProviders wraps the whole router, so useAuth works here even though this page
 // sits outside ProtectedRoute.
 import { useAuth } from '@/contexts/AuthContext';
@@ -61,7 +62,7 @@ export default function Subscribe() {
     queryFn: async () => (await apiClient.get('/api/account/status')).data,
     // This page is the fallback for a broken-entitlement state; retrying a failing
     // status call forever just spins a spinner at someone trying to give us money.
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: never retries a 4xx/429
   });
 
   // Both /api/credits and /api/stripe are on the gate's allowlist — deliberately,
@@ -69,7 +70,7 @@ export default function Subscribe() {
   const packagesQuery = useQuery<CreditPackage[]>({
     queryKey: ['credits', 'packages'],
     queryFn: async () => (await apiClient.get('/api/credits/packages')).data,
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: never retries a 4xx/429
   });
   const packages = packagesQuery.data ?? [];
 

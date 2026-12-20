@@ -45,7 +45,9 @@ from backend.utils.auth import (
     verify_token_type,
 )
 from backend.utils.http_rate_limiter import (
-    get_login_account_key,
+    get_login_email_ip_key,
+    get_login_email_key,
+    login_email_fingerprint,
     strict_limiter,
     standard_limiter,
 )
@@ -102,55 +104,54 @@ def _verification_link(user_id: str) -> str:
     return f"{base}/verify-email?token={token}"
 
 
-async def bind_login_subject(request: Request, db: Session = Depends(get_db)) -> None:
+async def bind_login_email(request: Request) -> None:
     """
-    Resolve the login email to a user id for the per-account login limit (Bug #301).
+    Record the submitted login email's fingerprint for the login limits (Bug #301).
 
-    Runs as a dependency, i.e. after FastAPI has read and validated the body and before
-    the slowapi wrapper evaluates the limit, so ``get_login_account_key`` can key the
-    attempt by ``request.state.login_subject_id``. Uses the same lookup as ``login``.
-    Leaves the state unset for an unknown email (the key falls back to the client IP).
+    FastAPI resolves dependencies before the slowapi wrapper evaluates the route's
+    limits, so this stores ``request.state.login_email_fingerprint`` for
+    ``get_login_email_ip_key`` / ``get_login_email_key`` to read. There is deliberately
+    no account lookup: the keys depend only on what was submitted, so the limit answers
+    identically for existing and unknown emails and cannot enumerate accounts.
 
     Args:
         request: The login request; its JSON body is already cached by Starlette.
-        db: Database session (shared with the endpoint for this request).
     """
     try:
         payload = await request.json()
     except ValueError:
-        # Not JSON (e.g. a non-JSON content type): FastAPI rejects the body with a 422
-        # on its own; the attempt is still counted, on the per-IP key.
+        # Not JSON: FastAPI rejects the body with a 422 on its own. The attempt is still
+        # counted, on the per-IP "invalid" key.
         return
     try:
         login_data = LoginRequest.model_validate(payload)
     except ValidationError:
-        # Invalid body: FastAPI answers 422 for it; no account lookup for a request the
-        # endpoint will never run. The attempt is still counted, on the per-IP key.
+        # Invalid body: FastAPI answers 422 for it. Still counted, per IP.
         return
-    user = crud.get_user_by_email(db, login_data.email)
-    if user:
-        request.state.login_subject_id = user.id
+    request.state.login_email_fingerprint = login_email_fingerprint(str(login_data.email))
 
 
 @router.post("/login", response_model=TokenResponse)
-# TR-004 / Bug #301: password guessing is capped per target ACCOUNT (any number of IPs
-# share it), and per client IP as a spray guard across many accounts. Same Limiter
-# instance on purpose: slowapi only evaluates the outermost wrapper, which checks every
-# limit registered for this route.
-@strict_limiter.limit("10/hour", key_func=get_login_account_key)
+# TR-004 / Bug #301: keyed by the SUBMITTED email (never by whether an account exists,
+# so the limit is no enumeration oracle): 10/hour per (email, IP), a looser 50/hour per
+# email across all IPs (one attacker IP cannot lock the owner out), and 30/hour per
+# client IP as a spray guard across emails. Same Limiter instance on purpose: slowapi
+# only evaluates the outermost wrapper, which checks every limit registered for the route.
+@strict_limiter.limit("10/hour", key_func=get_login_email_ip_key)
+@strict_limiter.limit("50/hour", key_func=get_login_email_key)
 @strict_limiter.limit("30/hour")
 async def login(
     request: Request,
     login_data: LoginRequest,
     db: Session = Depends(get_db),
-    _subject: None = Depends(bind_login_subject),
+    _email: None = Depends(bind_login_email),
 ):
     """
     Login with email and password.
     Returns access and refresh tokens.
 
-    Rate limits: 10/hour per target account (unknown emails: per IP), and 30/hour per
-    client IP across all accounts.
+    Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
+    across all IPs, and 30/hour per client IP across all emails.
     """
     # Get user by email
     user = crud.get_user_by_email(db, login_data.email)

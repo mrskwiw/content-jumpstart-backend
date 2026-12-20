@@ -23,6 +23,8 @@ from backend.utils.auth import create_access_token, get_password_hash
 
 WRONG_PASSWORD = "wrong-password"  # pragma: allowlist secret
 NEW_PASSWORD = "N3w-Passw0rd!xyz"  # pragma: allowlist secret
+MFA_PASSWORD = "StrongPassw0rd!"  # pragma: allowlist secret
+LOGIN_PER_EMAIL_CAP = 50  # literal: the looser per-email cap across IPs (fix round 1)
 
 
 @pytest.fixture
@@ -153,21 +155,20 @@ class TestListRouteReportsItsOwnLimit:
 
 
 class TestLoginKeyedByAccount:
-    def test_rotating_real_ips_cannot_evade_the_per_account_login_limit(self, client, test_user):
-        """Password guesses against one account share a bucket across client IPs."""
+    def test_rotating_real_ips_cannot_evade_the_per_email_login_cap(self, client, test_user):
+        """Guesses against one email share a looser 50/hour cap across client IPs (fix 1)."""
         with patch("backend.config.settings.DEBUG_MODE", False):
             statuses = [
                 client.post(
                     "/api/auth/login",
                     json={"email": test_user.email, "password": WRONG_PASSWORD},
-                    # A genuinely different client IP each time, as both the pre-fix
-                    # (first XFF entry) and post-fix (CF-Connecting-IP) code read it.
+                    # A genuinely different client IP each time.
                     headers={
                         "CF-Connecting-IP": f"198.51.100.{i}",
                         "X-Forwarded-For": f"198.51.100.{i}",
                     },
                 ).status_code
-                for i in range(11)
+                for i in range(LOGIN_PER_EMAIL_CAP + 1)
             ]
         assert 429 not in statuses[:-1]
         assert statuses[-1] == 429
@@ -234,3 +235,161 @@ class TestDeleteAccountKeyedByUser:
             headers=second_user_headers,
         )
         assert response.status_code == 403
+
+
+def _login_status(client, email, ip=None):
+    """POST a wrong-password login for ``email`` (optionally from client IP ``ip``)."""
+    headers = {"CF-Connecting-IP": ip} if ip else {}
+    return client.post(
+        "/api/auth/login",
+        json={"email": email, "password": WRONG_PASSWORD},
+        headers=headers,
+    ).status_code
+
+
+class TestLoginNoEnumerationOracle:
+    """Fix round 1, finding 1: the limit must not reveal whether an email has an account."""
+
+    def test_after_exhausting_an_unknown_email_known_and_unknown_emails_answer_alike(
+        self, client, test_user
+    ):
+        statuses = [_login_status(client, "ghost-a@example.com") for _ in range(11)]
+        assert 429 not in statuses[:-1]
+        assert statuses[-1] == 429
+        unknown = _login_status(client, "ghost-b@example.com")
+        known = _login_status(client, test_user.email)
+        assert unknown == known
+
+    def test_known_and_unknown_emails_exhaust_identically(self, client, test_user):
+        unknown = [_login_status(client, "ghost-c@example.com") for _ in range(11)]
+        known = [_login_status(client, test_user.email) for _ in range(11)]
+        assert unknown == known
+
+    def test_email_case_and_whitespace_variants_share_one_bucket(self, client, test_user):
+        variants = ["Test@Example.com", "TEST@example.com", "test@EXAMPLE.COM"]
+        statuses = [_login_status(client, variants[i % 3]) for i in range(11)]
+        assert 429 not in statuses[:-1]
+        assert statuses[-1] == 429
+
+
+class TestLoginLockoutResistance:
+    """Fix round 1, finding 1: one attacker IP cannot lock the owner out for an hour."""
+
+    def test_attacker_ip_exhausting_an_account_does_not_lock_out_the_owner_elsewhere(
+        self, client, test_user
+    ):
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            attacker = [_login_status(client, test_user.email, "203.0.113.66") for _ in range(11)]
+            assert 429 not in attacker[:-1]
+            assert attacker[-1] == 429
+            # The owner, from their own IP, still gets a real answer (wrong password -> 401).
+            assert _login_status(client, test_user.email, "198.51.100.7") == 401
+
+
+class TestMfaLimitsKeyedByUser:
+    """Fix round 1, finding 2: MFA guess budgets are per user, not per client IP."""
+
+    @staticmethod
+    def _mfa_user(db_session, uid, enabled):
+        from backend.models import User
+        from backend.services.mfa_service import MFAService
+
+        _, hashed = MFAService.generate_backup_codes()
+        user = User(
+            id=uid,
+            email=f"{uid}@example.com",
+            hashed_password=get_password_hash(MFA_PASSWORD),
+            full_name=uid,
+            is_active=True,
+            is_superuser=False,
+            email_verified=True,
+            mfa_secret=MFAService.generate_secret(),
+            mfa_backup_codes=hashed,
+            mfa_enabled=enabled,
+        )
+        db_session.add(user)
+        db_session.commit()
+        return {"Authorization": f"Bearer {create_access_token(data={'sub': uid})}"}
+
+    def test_mfa_verify_budget_survives_rotating_client_ips(self, client, db_session):
+        headers = self._mfa_user(db_session, "mfa-verify-301", enabled=False)
+        statuses = []
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            for i in range(11):
+                ip = f"198.51.100.{i}"
+                statuses.append(
+                    client.post(
+                        "/api/mfa/verify",
+                        json={"token": "000000"},
+                        headers={**headers, "CF-Connecting-IP": ip, "X-Forwarded-For": ip},
+                    ).status_code
+                )
+        assert 429 not in statuses[:-1]
+        assert statuses[-1] == 429
+
+    def test_mfa_enroll_budget_survives_rotating_client_ips(self, client, db_session):
+        headers = self._mfa_user(db_session, "mfa-enroll-301", enabled=False)
+        statuses = []
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            for i in range(6):
+                ip = f"198.51.100.{i}"
+                statuses.append(
+                    client.post(
+                        "/api/mfa/enroll",
+                        headers={**headers, "CF-Connecting-IP": ip},
+                    ).status_code
+                )
+        assert 429 not in statuses[:-1]
+        assert statuses[-1] == 429
+
+    def test_mfa_disable_password_guess_budget_is_per_user(self, client, db_session):
+        headers = self._mfa_user(db_session, "mfa-disable-301", enabled=True)
+        statuses = []
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            for i in range(6):
+                ip = f"198.51.100.{i}"
+                statuses.append(
+                    client.post(
+                        "/api/mfa/disable",
+                        json={"password": WRONG_PASSWORD, "code": "000000"},
+                        headers={**headers, "CF-Connecting-IP": ip},
+                    ).status_code
+                )
+        assert statuses[:-1] == [401] * 5
+        assert statuses[-1] == 429
+
+    def test_backup_code_regeneration_budget_is_per_user(self, client, db_session):
+        headers = self._mfa_user(db_session, "mfa-regen-301", enabled=True)
+        statuses = []
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            for i in range(6):
+                ip = f"198.51.100.{i}"
+                statuses.append(
+                    client.post(
+                        "/api/mfa/backup-codes/regenerate",
+                        json={"token": "000000"},
+                        headers={**headers, "CF-Connecting-IP": ip},
+                    ).status_code
+                )
+        assert 429 not in statuses[:-1]
+        assert statuses[-1] == 429
+
+
+class TestHandlerSurvivesStorageErrors:
+    """Fix round 1 minor: a storage error while reading the window must not turn 429 into 500."""
+
+    def test_window_stats_failure_falls_back_to_now_plus_expiry(self, client, db_session):
+        from limits.strategies import FixedWindowRateLimiter
+
+        for _ in range(5):
+            client.post("/api/auth/forgot-password", json={"email": "nobody@example.com"})
+        with patch.object(
+            FixedWindowRateLimiter, "get_window_stats", side_effect=ConnectionError("redis down")
+        ):
+            before = int(time.time())
+            response = client.post(
+                "/api/auth/forgot-password", json={"email": "nobody@example.com"}
+            )
+        assert response.status_code == 429
+        reset = int(response.headers["X-RateLimit-Reset"])
+        assert before + 3600 <= reset <= int(time.time()) + 3600

@@ -36,7 +36,7 @@ async def list_clients(
     """
     List all clients.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - Users see only their own clients
     """
     # TR-021: Filter to user's clients only
@@ -63,7 +63,7 @@ async def create_client(
     """
     Create a new client.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - Client owned by creating user
     """
     # TR-021: Create client with user_id for ownership
@@ -95,7 +95,7 @@ async def get_client(
     """
     Get client by ID.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own client
     """
     # TR-021: client already verified by dependency
@@ -115,7 +115,7 @@ async def update_client(
     """
     Update client.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own client
     """
     # TR-021: client already verified by dependency
@@ -150,7 +150,7 @@ async def delete_client(
     """
     Delete client.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own client
 
     Args:
@@ -382,7 +382,7 @@ async def export_client_profile(
     """
     Export client profile as a standalone markdown document.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own client
 
     Returns a downloadable markdown file containing:

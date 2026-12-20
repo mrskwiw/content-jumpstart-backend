@@ -2,7 +2,7 @@
  * Tests for queryClient configuration
  */
 import { describe, it, expect } from '@jest/globals';
-import { queryClient, shouldRetryQuery } from '../queryClient';
+import { queryClient, retryUpTo, shouldRetryQuery } from '../queryClient';
 
 describe('queryClient', () => {
   it('should be defined', () => {
@@ -45,5 +45,20 @@ describe('shouldRetryQuery (Bug #301)', () => {
     expect(shouldRetryQuery(0, withStatus(503))).toBe(true);
     expect(shouldRetryQuery(1, new Error('Network Error'))).toBe(true);
     expect(shouldRetryQuery(2, withStatus(503))).toBe(false);
+  });
+});
+
+describe('retryUpTo (Bug #301 fix round 1)', () => {
+  const withStatus = (status: number) => ({ response: { status } });
+
+  it('never retries a 429 or other 4xx, whatever the cap', () => {
+    expect(retryUpTo(1)(0, withStatus(429))).toBe(false);
+    expect(retryUpTo(5)(0, withStatus(403))).toBe(false);
+  });
+
+  it('caps server / network retries at the given count', () => {
+    expect(retryUpTo(1)(0, withStatus(503))).toBe(true);
+    expect(retryUpTo(1)(1, withStatus(503))).toBe(false);
+    expect(retryUpTo(1)(0, new Error('Network Error'))).toBe(true);
   });
 });

@@ -46,6 +46,7 @@ from backend.utils.http_rate_limiter import (
     standard_limiter,
     lenient_limiter,
     READ_LIMIT,
+    WRITE_LIMIT,
 )
 from backend.middleware.authorization import _check_ownership  # TR-021: IDOR prevention
 from src.utils.response_cache import ResponseCache
@@ -500,13 +501,14 @@ async def list_research_tools(
     - 7 implemented and available
     - 5 coming soon
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     """
     return RESEARCH_TOOLS
 
 
 @router.get("/project/{client_id}")
-@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
+# Bug #301: write tier - this GET creates the research project when none exists.
+@standard_limiter.limit(WRITE_LIMIT)
 async def get_research_project(
     request: Request,
     client_id: str,

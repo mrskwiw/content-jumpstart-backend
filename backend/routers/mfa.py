@@ -17,7 +17,12 @@ from backend.models import User
 from backend.services.mfa_service import mfa_service
 from backend.utils.auth import verify_password
 from backend.utils.logger import logger
-from backend.utils.http_rate_limiter import standard_limiter, strict_limiter, READ_LIMIT
+from backend.utils.http_rate_limiter import (
+    READ_LIMIT,
+    get_user_id_or_ip,
+    standard_limiter,
+    strict_limiter,
+)
 
 router = APIRouter()
 
@@ -128,7 +133,9 @@ async def verify_mfa_token(
 
 
 @router.post("/disable")
-@strict_limiter.limit("5/hour")
+# Bug #301: per USER - the default composite key ("{ip}:user-{id}") gave a stolen
+# token a fresh guess budget from every client IP.
+@strict_limiter.limit("5/hour", key_func=get_user_id_or_ip)
 async def disable_mfa(
     request: Request,
     body: MFADisableRequest,
@@ -182,7 +189,9 @@ async def disable_mfa(
 
 
 @router.post("/backup-codes/regenerate", response_model=MFABackupCodesResponse)
-@strict_limiter.limit("5/hour")
+# Bug #301: per USER - the default composite key ("{ip}:user-{id}") gave a stolen
+# token a fresh guess budget from every client IP.
+@strict_limiter.limit("5/hour", key_func=get_user_id_or_ip)
 async def regenerate_backup_codes(
     request: Request,
     body: MFAVerifyRequest,

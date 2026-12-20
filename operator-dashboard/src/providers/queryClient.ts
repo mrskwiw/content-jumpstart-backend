@@ -22,6 +22,19 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 }
 
 /**
+ * Build a retry policy that follows {@link shouldRetryQuery} but caps retries lower.
+ *
+ * For queries that want fewer retries than the default: a bare `retry: 1` replaces the
+ * global policy outright, so it would retry a 429 again (Bug #301).
+ *
+ * @param maxRetries - most automatic retries allowed for server / network errors
+ * @returns a React Query `retry` function that never retries a 4xx
+ */
+export function retryUpTo(maxRetries: number): (failureCount: number, error: unknown) => boolean {
+  return (failureCount, error) => failureCount < maxRetries && shouldRetryQuery(failureCount, error);
+}
+
+/**
  * React Query configuration optimized for performance and caching.
  *
  * Performance optimizations (December 25, 2025):

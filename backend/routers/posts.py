@@ -96,7 +96,7 @@ async def list_posts(
     """
     List posts with comprehensive filtering options.
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
 
     Pagination:
     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -240,7 +240,7 @@ async def get_post(
     """
     Get post by ID.
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own post's project
     """
     # TR-021: post already verified by dependency

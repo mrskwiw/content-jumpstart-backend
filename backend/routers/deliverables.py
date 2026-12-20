@@ -43,7 +43,7 @@ async def list_deliverables(
     """
     List deliverables with optional filters.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User can only see deliverables from their own projects
     """
     # TR-021: Filter to user's deliverables only (via project ownership)
@@ -81,7 +81,7 @@ async def get_deliverable(
     """
     Get deliverable by ID.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own deliverable's project
     """
     # TR-021: deliverable already verified by dependency
@@ -101,7 +101,7 @@ async def mark_delivered(
     """
     Mark deliverable as delivered.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own deliverable's project
     """
     # TR-021: deliverable already verified by dependency
@@ -271,7 +271,7 @@ async def get_deliverable_details_endpoint(
     """
     Get deliverable with extended details including:
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own deliverable's project
 
     - File preview (first 5000 characters)

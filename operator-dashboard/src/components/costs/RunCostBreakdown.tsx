@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { costsApi } from '../../api/costs';
+import { retryUpTo } from '@/providers/queryClient';
 
 interface RunCostBreakdownProps {
   runId: string;
@@ -23,7 +24,7 @@ export function RunCostBreakdown({ runId }: RunCostBreakdownProps) {
   const { data: costs, isLoading } = useQuery({
     queryKey: ['run-costs', runId],
     queryFn: () => costsApi.getRunCosts(runId),
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: one retry for server errors, none for a 4xx/429
   });
 
   if (isLoading || !costs) {

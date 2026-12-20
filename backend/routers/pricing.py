@@ -52,7 +52,7 @@ async def get_pricing_config(request: Request) -> PricingConfigResponse:
     """
     Get current pricing configuration.
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
 
     Returns global pricing constants like price per post,
     research pricing, and revision policy.

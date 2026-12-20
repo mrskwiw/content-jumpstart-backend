@@ -14,6 +14,7 @@ import { creditsPerPost, CREDITS_PER_IMAGE_CAPTION } from '@/config/pricing';
 import { mediaApi } from '@/api/media';
 import type { ImagePostsChoice } from './ImagePostsSelector';
 import { clearImagePostsRequest, imagePostsRequest } from '@/utils/imagePostsRequest';
+import { shouldRetryQuery } from '@/providers/queryClient';
 
 interface Props {
   projectId: string;
@@ -74,16 +75,13 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { onStartedCalledRef.current = false; setTimedOut(false); }, [runId]);
 
-  // Fetch credit balance — don't retry on 401/403 (token expired; avoids console spam)
+  // Fetch credit balance — never retried on a 4xx (expired token, rate limit)
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
     refetchInterval: pollMs,
-    retry: (failureCount, error) => {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      if (status === 401 || status === 403) return false;
-      return failureCount < 2;
-    },
+    // Bug #301: never retry a 4xx (401/403 token expired, 429 rate-limited).
+    retry: shouldRetryQuery,
   });
 
   // Calculate total posts and credit cost. Bug #246/#247: was a flat 20

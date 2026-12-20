@@ -4,7 +4,8 @@ HTTP Rate Limiting (TR-004)
 Protects API endpoints from abuse and DoS attacks by limiting request rates.
 
 Rate Limits (per route; authenticated routes key by user id, others by client IP):
-- Auth: login 10/hour, register 3/hour, forgot-password 5/hour (composite IP key)
+- Auth: login 10/hour per (email, IP) + 50/hour per email + 30/hour per IP;
+  register 3/hour, forgot-password 5/hour (composite IP key)
 - Costed operations (AI generation, research, Stripe, file generation): strict
   literals at each decorator (5-50/hour)
 - Cheap authenticated reads (list/detail GETs): READ_LIMIT (600/minute)
@@ -13,6 +14,8 @@ Rate Limits (per route; authenticated routes key by user id, others by client IP
 OWASP Top 10 2021: API4:2023 - Unrestricted Resource Consumption
 """
 
+import hashlib
+import logging
 import math
 import time
 from urllib.parse import urlparse
@@ -23,6 +26,8 @@ from slowapi.util import get_remote_address
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from backend.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 def get_real_ip(request: Request) -> str:
@@ -136,28 +141,70 @@ def get_composite_key(request: Request) -> str:
     return f"{ip}:anonymous"
 
 
-def get_login_account_key(request: Request) -> str:
+def login_email_fingerprint(email: str) -> str:
     """
-    Key login attempts by the account being signed into, when that account exists.
+    Return the rate-limit fingerprint of a submitted login email.
 
-    ``POST /api/auth/login`` is unauthenticated, so ``request.state.user`` is never set
-    there and the composite key collapses to ``"{ip}:anonymous"`` - an attacker who
-    rotates IPs gets a fresh password-guessing budget per IP. The login route's
-    ``bind_login_subject`` dependency resolves the submitted email to a user id and
-    stores it as ``request.state.login_subject_id`` before the limit is evaluated, so
-    guesses against one account share one bucket however many IPs they come from
-    (Bug #301). Unknown emails fall back to the per-IP key.
+    The email is normalised (surrounding whitespace stripped, lower-cased) so case or
+    spacing variants of one address share a bucket, then SHA-256 hashed so raw email
+    addresses never appear in rate-limit storage keys.
+
+    Args:
+        email: The email exactly as submitted in the login body.
+
+    Returns:
+        The hex SHA-256 digest of the normalised email.
+    """
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+
+
+def _login_email_or_none(request: Request) -> str | None:
+    """Return the fingerprint ``bind_login_email`` stored on the request, if any."""
+    fingerprint = getattr(request.state, "login_email_fingerprint", None)
+    return fingerprint if isinstance(fingerprint, str) and fingerprint else None
+
+
+def get_login_email_ip_key(request: Request) -> str:
+    """
+    Key login attempts by (submitted email, client IP) - the strict per-pair limit.
+
+    The key depends only on what the client submitted, never on whether an account
+    exists for that email, so the limit cannot be used to enumerate accounts (Bug #301,
+    fix round 1). Including the IP means one attacker IP that exhausts the pair's
+    budget does not lock the account's owner out from their own IP.
+
+    ``POST /api/auth/login`` is unauthenticated, so the route's ``bind_login_email``
+    dependency stores the email fingerprint on ``request.state`` before the slowapi
+    wrapper evaluates the limit. A body without a valid email keys per IP.
 
     Args:
         request: The incoming login request.
 
     Returns:
-        ``"account:<user id>"`` for an existing account, else ``"<ip>:anonymous"``.
+        ``"login:<email sha256>:<ip>"``, or ``"login:invalid:<ip>"`` without an email.
     """
-    subject = getattr(request.state, "login_subject_id", None)
-    if subject:
-        return f"account:{subject}"
-    return f"{get_real_ip(request)}:anonymous"
+    fingerprint = _login_email_or_none(request) or "invalid"
+    return f"login:{fingerprint}:{get_real_ip(request)}"
+
+
+def get_login_email_key(request: Request) -> str:
+    """
+    Key login attempts by submitted email alone - the looser cap across all IPs.
+
+    Bounds distributed guessing against one address (any number of IPs share it) while
+    staying loose enough that a single IP cannot trip it on the owner's behalf. Like
+    ``get_login_email_ip_key`` it never depends on whether the account exists.
+
+    Args:
+        request: The incoming login request.
+
+    Returns:
+        ``"login:<email sha256>"``, or ``"login:invalid:<ip>"`` without an email.
+    """
+    fingerprint = _login_email_or_none(request)
+    if fingerprint:
+        return f"login:{fingerprint}"
+    return f"login:invalid:{get_real_ip(request)}"
 
 
 # Per-route limit tiers (Bug #301). One operator's SPA session fires several list
@@ -216,7 +263,8 @@ def _window_reset(request: Request, item: RateLimitItem) -> int:
     slowapi records the tripped limit's storage identifiers on
     ``request.state.view_rate_limit``. The four Limiter instances each own a storage,
     so ask each for that window and use the one that reports it exhausted. Falls back
-    to ``now + window`` when no storage knows the key (should not happen).
+    to ``now + window`` when no storage knows the key, or when reading the window
+    raises (a storage outage is logged, never surfaced as a 500).
 
     Args:
         request: The request that was rejected.
@@ -229,7 +277,15 @@ def _window_reset(request: Request, item: RateLimitItem) -> int:
     identifiers = list(view[1]) if view and len(view) > 1 else []
     if identifiers:
         for candidate in (limiter, strict_limiter, standard_limiter, lenient_limiter):
-            stats = candidate.limiter.get_window_stats(item, *identifiers)
+            try:
+                stats = candidate.limiter.get_window_stats(item, *identifiers)
+            except Exception:
+                # A storage outage (e.g. Redis) must not turn the 429 into a 500; the
+                # caller still gets an honest limit with a conservative reset.
+                logger.warning(
+                    "Rate-limit window stats unavailable; using now + expiry", exc_info=True
+                )
+                break
             if stats.remaining == 0:
                 return int(math.ceil(stats.reset_time))
     return int(time.time()) + int(item.get_expiry())

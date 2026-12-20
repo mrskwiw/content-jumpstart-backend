@@ -201,6 +201,7 @@ async def require_superuser(
 
 
 async def get_current_user_for_mfa_setup(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
@@ -271,4 +272,7 @@ async def get_current_user_for_mfa_setup(
             detail="Please verify your email address to continue.",
         )
 
+    # Key /mfa/enroll and /mfa/verify limits per user, like get_current_user does;
+    # without it their TOTP-guess budgets were per client IP (Bug #301).
+    request.state.user = user
     return user

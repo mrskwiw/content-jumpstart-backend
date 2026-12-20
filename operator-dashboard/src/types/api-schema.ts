@@ -83,8 +83,8 @@ export interface paths {
          * @description Login with email and password.
          *     Returns access and refresh tokens.
          *
-         *     Rate limits: 10/hour per target account (unknown emails: per IP), and 30/hour per
-         *     client IP across all accounts.
+         *     Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
+         *     across all IPs, and 30/hour per client IP across all emails.
          */
         post: operations["login_api_auth_login_post"];
         delete?: never;
@@ -1410,7 +1410,7 @@ export interface paths {
          * List Clients
          * @description List all clients.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - Users see only their own clients
          */
         get: operations["list_clients_api_clients__get"];
@@ -1419,7 +1419,7 @@ export interface paths {
          * Create Client
          * @description Create a new client.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - Client owned by creating user
          */
         post: operations["create_client_api_clients__post"];
@@ -1440,7 +1440,7 @@ export interface paths {
          * Get Client
          * @description Get client by ID.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own client
          */
         get: operations["get_client_api_clients__client_id__get"];
@@ -1450,7 +1450,7 @@ export interface paths {
          * Delete Client
          * @description Delete client.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own client
          *
          *     Args:
@@ -1468,7 +1468,7 @@ export interface paths {
          * Update Client
          * @description Update client.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own client
          */
         patch: operations["update_client_api_clients__client_id__patch"];
@@ -1525,7 +1525,7 @@ export interface paths {
          * Export Client Profile
          * @description Export client profile as a standalone markdown document.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own client
          *
          *     Returns a downloadable markdown file containing:
@@ -1731,7 +1731,7 @@ export interface paths {
          * List Projects
          * @description List all projects with optional filters.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *
          *     Pagination:
          *     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -1754,7 +1754,7 @@ export interface paths {
          * Create Project
          * @description Create a new project.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
          */
@@ -1776,7 +1776,7 @@ export interface paths {
          * Get Project
          * @description Get project by ID.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own project
          */
         get: operations["get_project_api_projects__project_id__get"];
@@ -1784,7 +1784,7 @@ export interface paths {
          * Update Project
          * @description Update project (supports both PUT and PATCH).
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own project
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
@@ -1795,7 +1795,7 @@ export interface paths {
          * Delete Project
          * @description Delete project.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own project
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
@@ -1807,7 +1807,7 @@ export interface paths {
          * Update Project
          * @description Update project (supports both PUT and PATCH).
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own project
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
@@ -1828,7 +1828,7 @@ export interface paths {
          * Create Brief From Text
          * @description Create brief from pasted text.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own the project
          */
         post: operations["create_brief_from_text_api_briefs_create_post"];
@@ -1851,7 +1851,7 @@ export interface paths {
          * Upload Brief File
          * @description Upload brief file.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own the project
          */
         post: operations["upload_brief_file_api_briefs_upload_post"];
@@ -1872,7 +1872,7 @@ export interface paths {
          * Get Brief
          * @description Get brief by ID.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own brief's project
          */
         get: operations["get_brief_api_briefs__brief_id__get"];
@@ -2004,7 +2004,7 @@ export interface paths {
          * List Deliverables
          * @description List deliverables with optional filters.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User can only see deliverables from their own projects
          */
         get: operations["list_deliverables_api_deliverables__get"];
@@ -2027,7 +2027,7 @@ export interface paths {
          * Get Deliverable
          * @description Get deliverable by ID.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own deliverable's project
          */
         get: operations["get_deliverable_api_deliverables__deliverable_id__get"];
@@ -2056,7 +2056,7 @@ export interface paths {
          * Mark Delivered
          * @description Mark deliverable as delivered.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own deliverable's project
          */
         patch: operations["mark_delivered_api_deliverables__deliverable_id__mark_delivered_patch"];
@@ -2099,7 +2099,7 @@ export interface paths {
          * Get Deliverable Details Endpoint
          * @description Get deliverable with extended details including:
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own deliverable's project
          *
          *     - File preview (first 5000 characters)
@@ -2179,7 +2179,7 @@ export interface paths {
          * List Posts
          * @description List posts with comprehensive filtering options.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *
          *     Pagination:
          *     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -2226,7 +2226,7 @@ export interface paths {
          * Get Post
          * @description Get post by ID.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own post's project
          */
         get: operations["get_post_api_posts__post_id__get"];
@@ -3674,7 +3674,7 @@ export interface paths {
          *     - 7 implemented and available
          *     - 5 coming soon
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          */
         get: operations["list_research_tools_api_research_tools_get"];
         put?: never;
@@ -4331,7 +4331,7 @@ export interface paths {
          * Get Pricing Config
          * @description Get current pricing configuration.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *
          *     Returns global pricing constants like price per post,
          *     research pricing, and revision policy.
