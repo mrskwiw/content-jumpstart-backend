@@ -209,13 +209,12 @@ class ResearchRunResult(BaseModel):
 
 
 # Research tool catalog - Credit costs based on labor replacement value
-# See backend/config/credit_pricing.py for pricing rationale
+# Credits are filled in below from backend/pricing/credit_pricing.py (single source of truth)
 RESEARCH_TOOLS = [
     # Client Foundation Tools
     ResearchTool(
         name="voice_analysis",
         label="Voice Analysis",
-        credits=100,  # Replaces 6-8 hours of manual tone extraction
         status="available",
         description="Extract writing patterns from client's existing content",
         category="foundation",
@@ -223,7 +222,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="brand_archetype",
         label="Brand Archetype Assessment",
-        credits=75,  # Replaces 4-6 hours of brand strategy work
         status="available",
         description="Identify brand personality and messaging framework",
         category="foundation",
@@ -232,7 +230,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="seo_keyword_research",
         label="SEO Keyword Research",
-        credits=150,  # Replaces 8-12 hours of keyword research
         status="available",
         description="Discover target keywords and search opportunities",
         category="seo",
@@ -240,7 +237,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="determine_competitors",
         label="Determine Competitors",
-        credits=100,  # Replaces competitive intelligence research
         status="available",
         description="AI-powered competitor discovery and market positioning analysis",
         category="seo",
@@ -249,7 +245,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="competitive_analysis",
         label="Competitive Analysis",
-        credits=100,  # Replaces 6-8 hours of competitive strategy analysis
         status="available",
         description="Research competitors and identify positioning gaps",
         required_integrations=["web_search"],  # Requires web search (Brave, Tavily, or SerpAPI)
@@ -258,7 +253,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="content_gap_analysis",
         label="Content Gap Analysis",
-        credits=100,  # Replaces deep market analysis
         status="available",
         description="Identify content opportunities competitors are missing",
         category="seo",
@@ -268,7 +262,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="market_trends_research",
         label="Market Trends Research",
-        credits=100,  # Replaces industry research
         status="available",
         description="Discover trending topics and emerging opportunities",
         category="market",
@@ -277,7 +270,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="business_report",
         label="Business Report",
-        credits=50,  # Light research tier (~$100-125, replaces 3-4 hours)
         status="available",
         description="Analyze company perception, strengths, pain points, and value proposition",
         category="competitive_analysis",
@@ -287,7 +279,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="content_audit",
         label="Content Audit",
-        credits=75,  # Replaces manual content inventory
         status="available",
         description="Analyze existing content performance and opportunities",
         category="strategy",
@@ -295,7 +286,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="platform_strategy",
         label="Platform Strategy",
-        credits=50,  # Replaces platform evaluation
         status="available",
         description="Recommend optimal platform mix for distribution",
         category="strategy",
@@ -303,7 +293,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="content_calendar",
         label="Content Calendar Strategy",
-        credits=50,  # Replaces editorial planning
         status="available",
         description="Create strategic 90-day content calendar",
         category="strategy",
@@ -311,7 +300,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="audience_research",
         label="Audience Research",
-        credits=75,  # Replaces persona interviews and analysis
         status="available",
         description="Deep-dive into target audience demographics and psychographics",
         category="strategy",
@@ -323,7 +311,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="icp_workshop",
         label="ICP Development Workshop",
-        credits=150,  # Replaces full workshop (8-12 hours, most labor-intensive)
         status="available",
         description="Facilitate ideal customer profile definition through guided conversation",
         category="workshop",
@@ -331,12 +318,16 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="story_mining",
         label="Story Mining Interview",
-        credits=125,  # Replaces interview and story extraction
         status="available",
         description="Extract customer success stories and case study material",
         category="workshop",
     ),
 ]
+
+# Bug #307: the catalogue's displayed price and the amount deducted at run time
+# must come from one place, backend/pricing/credit_pricing.RESEARCH_TOOL_COSTS.
+for _tool in RESEARCH_TOOLS:
+    _tool.credits = get_research_tool_cost(_tool.name)
 
 _TOOL_LABEL: dict[str, str] = {t.name: t.label for t in RESEARCH_TOOLS}
 
