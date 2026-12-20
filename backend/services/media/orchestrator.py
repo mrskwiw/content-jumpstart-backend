@@ -889,6 +889,36 @@ def _resolve_refs_and_queue(db: Session, job: MediaJob, dep_jobs: dict) -> None:
 # ── Webhook ingest ────────────────────────────────────────────────────────────
 
 
+def check_webhook_secret_configured() -> Optional[str]:
+    """Log a startup WARNING when MEDIA_WEBHOOK_SECRET is unset (Bug #306).
+
+    With no secret, ``verify_webhook_signature`` accepts unsigned provider callbacks
+    under MEDIA_DRY_RUN (anyone can forge a job completion) and rejects them all
+    otherwise (real provider callbacks never land). Both deserve a loud boot line.
+
+    Returns:
+        The warning message that was logged, or None when the secret is set.
+    """
+    from backend.services.media.providers import dry_run_enabled
+
+    if os.getenv("MEDIA_WEBHOOK_SECRET", "").strip():
+        return None
+    if dry_run_enabled():
+        message = (
+            "MEDIA_WEBHOOK_SECRET is not set: media webhooks accept UNSIGNED callbacks "
+            "while MEDIA_DRY_RUN is on, so anyone can forge a job completion. "
+            "Set MEDIA_WEBHOOK_SECRET before exposing this instance."
+        )
+    else:
+        message = (
+            "MEDIA_WEBHOOK_SECRET is NOT SET and MEDIA_DRY_RUN is off: every media "
+            "provider webhook will be rejected, so real jobs will never complete. "
+            "Set MEDIA_WEBHOOK_SECRET now."
+        )
+    logger.warning(message)
+    return message
+
+
 def verify_webhook_signature(raw_body: bytes, signature: Optional[str]) -> bool:
     """HMAC-verify a provider callback against MEDIA_WEBHOOK_SECRET.
 
