@@ -226,4 +226,44 @@ describe('Distribution Queue: schedule warnings (BUGS #291)', () => {
     await waitFor(() => expect(screen.queryByText(/belongs to a teammate/i)).not.toBeInTheDocument());
     expect(screen.queryByTestId('schedule-warnings')).not.toBeInTheDocument();
   });
+
+  it('shows the server message when scheduling is rejected (e.g. over the LinkedIn limit)', async () => {
+    dist.schedule.mockRejectedValue({
+      response: { status: 400, data: { detail: 'LinkedIn posts are limited to 3000 characters.' } },
+    });
+    await submit();
+    expect(await screen.findByText(/limited to 3000 characters/i)).toBeInTheDocument();
+  });
+});
+
+describe('Distribution Queue — publish now conflicts', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+    dist.queue.mockResolvedValue([
+      {
+        id: 'sp9',
+        platform: 'linkedin',
+        content: 'queued text',
+        status: 'pending',
+        scheduled_for: '2026-02-10T00:00:00Z',
+        retry_count: 0,
+        is_active: true,
+        will_disclose: true,
+      },
+    ]);
+  });
+
+  it('surfaces the 409 PublishConflict detail on the row', async () => {
+    dist.publishNow.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { detail: 'Outcome unknown - check linkedin before retrying.' },
+      },
+    });
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /publish now/i }));
+    expect(await screen.findByText(/outcome unknown - check linkedin/i)).toBeInTheDocument();
+  });
 });

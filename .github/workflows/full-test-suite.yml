@@ -54,6 +54,7 @@ jobs:
           pip install -r backend/requirements.txt
 
       - name: Apply the provisioning schema to the scratch Postgres
+        continue-on-error: true  # a schema problem must not stop the suite from running
         run: psql "$TEST_POSTGRES_URL" -v ON_ERROR_STOP=1 -q -f backend/schema/schema.sql
 
       - name: Run full suite

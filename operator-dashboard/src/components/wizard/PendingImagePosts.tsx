@@ -1,13 +1,13 @@
-import { useState } from "react";
-import { AlertTriangle } from "lucide-react";
-import { Button } from "@/components/ui/Button";
-import { mediaApi } from "@/api/media";
-import { getApiErrorMessage } from "@/utils/apiError";
+import { useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { mediaApi } from '@/api/media';
+import { getApiErrorMessage } from '@/utils/apiError';
 import {
   clearImagePostsRequest,
   pendingImagePostsRequests,
   type StoredImagePostsRequest,
-} from "@/utils/imagePostsRequest";
+} from '@/utils/imagePostsRequest';
 
 type DuplicateError = {
   response?: { status?: number; data?: { duplicate_of?: string } };
@@ -39,16 +39,12 @@ export interface PendingImagePostsProps {
  *
  * @param props - The project and a completion callback
  */
-export function PendingImagePosts({
-  projectId,
-  onDone,
-}: PendingImagePostsProps) {
+export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps) {
   // One request at a time; each is finished or dismissed on its own.
   const [pending, setPending] = useState<StoredImagePostsRequest | null>(
     () => pendingImagePostsRequests(projectId)[0] ?? null,
   );
-  const next = () =>
-    setPending(pendingImagePostsRequests(projectId)[0] ?? null);
+  const next = () => setPending(pendingImagePostsRequests(projectId)[0] ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -56,10 +52,7 @@ export function PendingImagePosts({
   // The notice is about a request that is already resolved, so it is its own status
   // element, never part of the banner for the next unfinished request (BUGS #294).
   const noticeEl = notice ? (
-    <div
-      role="status"
-      className="rounded-md border border-neutral-200 bg-white p-3 text-sm text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
-    >
+    <div role="status" className="rounded-md border border-neutral-200 bg-white p-3 text-sm text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
       {notice}
     </div>
   ) : null;
@@ -71,11 +64,7 @@ export function PendingImagePosts({
     setError(null);
     setNotice(null);
     try {
-      await mediaApi.createImagePosts(
-        pending.input,
-        pending.key,
-        pending.allowDuplicate === true,
-      );
+      await mediaApi.createImagePosts(pending.input, pending.key, pending.allowDuplicate === true);
       clearImagePostsRequest(pending.input, pending.key);
       next();
       onDone();
@@ -85,9 +74,7 @@ export function PendingImagePosts({
         // record; resending this one later could reclaim it and charge again (final
         // review). Forget it and say so.
         clearImagePostsRequest(pending.input, pending.key);
-        setNotice(
-          "Another request already made these image posts, or is making them now.",
-        );
+        setNotice('Another request already made these image posts, or is making them now.');
         next();
         onDone();
         return;
@@ -102,20 +89,12 @@ export function PendingImagePosts({
   return (
     <div className="space-y-2">
       {noticeEl}
-      <div
-        role="status"
-        className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
-      >
+      <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100">
         <AlertTriangle className="h-4 w-4 shrink-0" />
         <span className="flex-1">
-          {n} image {n === 1 ? "post" : "posts"} may not have been created.
-          Finishing is safe: posts that already exist aren't made or charged
-          again.
-          {error && (
-            <span className="mt-1 block text-red-700 dark:text-red-300">
-              {error}
-            </span>
-          )}
+          {n} image {n === 1 ? 'post' : 'posts'} may not have been created. Finishing is safe: posts
+          that already exist aren't made or charged again.
+          {error && <span className="mt-1 block text-red-700 dark:text-red-300">{error}</span>}
         </span>
         <Button size="sm" onClick={finish} loading={busy}>
           Finish image posts

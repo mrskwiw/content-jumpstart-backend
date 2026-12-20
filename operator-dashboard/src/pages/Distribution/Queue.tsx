@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { distributionApi, ScheduledPost } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
+import { getApiErrorMessage } from '@/utils/apiError';
 
 const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
   pending: 'secondary',
@@ -63,6 +64,9 @@ export default function Queue() {
   const publishNow = useMutation({
     mutationFn: (id: string) => distributionApi.publishNow(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['queue'] }),
+    // A 409 PublishConflict ("Already publishing", "Outcome unknown - check <platform>")
+    // changes server state; refresh so the row reflects it, and show the detail on the row.
+    onError: () => qc.invalidateQueries({ queryKey: ['queue'] }),
   });
 
   // Connected platforms plus the always-available stub (safe demo target).
@@ -182,6 +186,11 @@ export default function Queue() {
             <Button type="submit" loading={schedule.isPending} disabled={!content}>
               Add to queue
             </Button>
+            {schedule.isError && (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                {getApiErrorMessage(schedule.error)}
+              </p>
+            )}
             {scheduleWarnings.length > 0 && (
               <div
                 role="status"
@@ -209,7 +218,16 @@ export default function Queue() {
           ) : (
             <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
               {(queue.data ?? []).map((post) => (
-                <QueueRow key={post.id} post={post} onPublish={() => publishNow.mutate(post.id)} />
+                <QueueRow
+                  key={post.id}
+                  post={post}
+                  onPublish={() => publishNow.mutate(post.id)}
+                  publishError={
+                    publishNow.isError && publishNow.variables === post.id
+                      ? getApiErrorMessage(publishNow.error)
+                      : null
+                  }
+                />
               ))}
             </ul>
           )}
@@ -219,7 +237,18 @@ export default function Queue() {
   );
 }
 
-function QueueRow({ post, onPublish }: { post: ScheduledPost; onPublish: () => void }) {
+/**
+ * One queued post. `publishError` is the message from a failed "Publish now" for this row.
+ */
+function QueueRow({
+  post,
+  onPublish,
+  publishError,
+}: {
+  post: ScheduledPost;
+  onPublish: () => void;
+  publishError: string | null;
+}) {
   return (
     <li className="flex items-start justify-between gap-4 py-3">
       <div className="min-w-0">
@@ -234,6 +263,11 @@ function QueueRow({ post, onPublish }: { post: ScheduledPost; onPublish: () => v
         <p className="mt-1 truncate text-sm text-slate-700 dark:text-slate-300">{post.content}</p>
         {post.error_message && (
           <p className="mt-1 text-xs text-red-600 dark:text-red-400">{post.error_message}</p>
+        )}
+        {publishError && (
+          <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+            {publishError}
+          </p>
         )}
         {post.platform_url && (
           <a

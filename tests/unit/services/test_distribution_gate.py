@@ -21,8 +21,8 @@ def test_short_tweet_is_allowed():
 
 
 def test_long_linkedin_post_is_allowed():
-    # ~1900 chars: over LinkedIn's quality ceiling but under the real API limit, so
-    # the gate must not block it (only Twitter has a listed API char limit).
+    # ~1900 chars: over LinkedIn's quality ceiling but under its real 3,000-char API
+    # limit, so the gate must not block it.
     _gate_compliance("linkedin", "word " * 380)
 
 

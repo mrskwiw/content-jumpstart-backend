@@ -32,6 +32,12 @@ def test_below_optimal_but_valid_is_warning_not_block():
     assert any("outside optimal" in w for w in r.warnings)
 
 
+def test_count_hashtags_requires_a_letter():
+    # Same rule as the publisher (_with_hashtags): "#1" / "#2026" are not hashtags.
+    assert count_hashtags("rank #1 in 2026, issue #2026") == 0
+    assert count_hashtags("#1 #ai #2026x #_") == 2
+
+
 def test_too_many_hashtags_hard_fail_on_linkedin():
     # LinkedIn policy max is 3
     body = "word " * 240 + "#a #b #c #d #e"

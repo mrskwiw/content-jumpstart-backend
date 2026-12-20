@@ -24,7 +24,9 @@ from src.config.platform_specs import (
 )
 from src.models.client_brief import Platform
 
-_HASHTAG_RE = re.compile(r"(?<!\w)#\w+")
+# A hashtag needs at least one letter ("#1" / "#2026" are not tags) — the same rule the
+# LinkedIn publisher applies when it builds hashtag templates, so the cap matches the send.
+_HASHTAG_RE = re.compile(r"(?<!\w)#\w*[^\W\d_]\w*")
 
 # True platform-API hard character limits — a post over these is actually
 # rejected/truncated by the platform. Deliberately NARROWER than
