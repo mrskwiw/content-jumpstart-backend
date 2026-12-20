@@ -51,7 +51,7 @@ describe('Project Creation Flow', () => {
         </TestWrapper>
       );
 
-      expect(screen.getByPlaceholderText(/search projects or ids/i)).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/search projects, ids, or clients/i)).toBeInTheDocument();
       expect(screen.getByRole('combobox')).toBeInTheDocument(); // status filter
     });
 
@@ -77,7 +77,7 @@ describe('Project Creation Flow', () => {
         </TestWrapper>
       );
 
-      const searchInput = screen.getByPlaceholderText(/search projects or ids/i);
+      const searchInput = screen.getByPlaceholderText(/search projects, ids, or clients/i);
       await user.type(searchInput, 'test');
 
       // Search should update the query

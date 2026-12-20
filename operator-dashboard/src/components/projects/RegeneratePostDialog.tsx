@@ -36,8 +36,14 @@ export function RegeneratePostDialog({
           run.errorMessage ||
             'This regeneration is still being confirmed. Check the post again in a few minutes before regenerating it.'
         );
+      } else if (run.status === 'failed' || run.status === 'partial') {
+        toast.error(
+          run.errorMessage || 'The post could not be regenerated. Any credits charged are refunded.'
+        );
       } else {
-        toast.success('Post regenerated');
+        // The API does not report a per-post delivery count, so don't claim more than
+        // "finished": the list refresh shows what actually changed.
+        toast.success('Regeneration finished. Review the post to see the new version.');
       }
       onRegenerated();
       onClose();
