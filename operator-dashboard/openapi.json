@@ -6305,6 +6305,7 @@
           "Distribution"
         ],
         "summary": "Publish Now",
+        "description": "Publish one of the caller's scheduled posts now.\n\n409 when it can't be published: already posted, already being published (including\nwhen another worker claims it first), or not pending/failed. A post stranded in\npublishing is marked failed instead, with a 409 saying to check the platform first.",
         "operationId": "publish_now_api_distribution_publish__scheduled_post_id__post",
         "security": [
           {

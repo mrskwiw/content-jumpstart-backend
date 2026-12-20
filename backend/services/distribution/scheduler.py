@@ -8,9 +8,13 @@ endpoint.
 
 Multi-worker safety: Render can run several Uvicorn workers off one service, and
 every worker would otherwise tick. Each tick first tries a Postgres *advisory
-lock* — only the one worker that gets it does the run; the rest no-op. (Row-level
-FOR UPDATE SKIP LOCKED in process_due already prevents double-publishing; the
-advisory lock just avoids redundant passes.) On SQLite (dev) there's a single
+lock* — only the one worker that gets it does the run; the rest no-op. The advisory
+lock only avoids redundant passes; it is not what prevents double-publishing. Neither
+is process_due's FOR UPDATE SKIP LOCKED: those row locks end at the tick's first
+commit (its first claim), so they only keep two ticks from selecting the same rows at
+once. What prevents a double publish is the claim itself — a conditional UPDATE from
+pending/failed to posting that exactly one caller (a tick or a publish-now) can win;
+the loser publishes nothing (orchestrator._claim). On SQLite (dev) there's a single
 process, so the lock step is skipped.
 """
 

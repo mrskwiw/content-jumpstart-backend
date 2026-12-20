@@ -411,6 +411,12 @@ def publish_now(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
+    """Publish one of the caller's scheduled posts now.
+
+    409 when it can't be published: already posted, already being published (including
+    when another worker claims it first), or not pending/failed. A post stranded in
+    publishing is marked failed instead, with a 409 saying to check the platform first.
+    """
     sp = (
         db.query(ScheduledPost)
         .filter(
@@ -421,9 +427,11 @@ def publish_now(
     )
     if not sp:
         raise HTTPException(status_code=404, detail="Scheduled post not found")
-    if sp.status == "posted":
-        raise HTTPException(status_code=409, detail="Already posted")
-    return _post_out(orchestrator.publish_now(db, sp), db)
+    try:
+        published = orchestrator.publish_now(db, sp)
+    except orchestrator.PublishConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return _post_out(published, db)
 
 
 class AttachMediaBody(BaseModel):

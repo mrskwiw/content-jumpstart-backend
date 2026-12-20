@@ -2682,7 +2682,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish Now */
+        /**
+         * Publish Now
+         * @description Publish one of the caller's scheduled posts now.
+         *
+         *     409 when it can't be published: already posted, already being published (including
+         *     when another worker claims it first), or not pending/failed. A post stranded in
+         *     publishing is marked failed instead, with a 409 saying to check the platform first.
+         */
         post: operations["publish_now_api_distribution_publish__scheduled_post_id__post"];
         delete?: never;
         options?: never;

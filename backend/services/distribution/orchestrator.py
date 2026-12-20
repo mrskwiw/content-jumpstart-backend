@@ -556,16 +556,28 @@ def _prepare_and_send(db: Session, sp: ScheduledPost) -> Optional[tuple[str, Pub
     )
 
 
-def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
-    """Publish one scheduled post and record the outcome."""
-    # Claim first, conditionally on the status this caller loaded: ``pending`` (publish-now and
-    # the cron tick) or ``failed`` (a retry). If another writer moved the row (a scheduler claim,
-    # a concurrent publish) the UPDATE matches nothing and we publish nothing. The refresh then
-    # re-reads media_url/content, so an attach_media that committed after this row was loaded
-    # is what gets published (the session keeps expire_on_commit=False).
+class PublishConflict(Exception):
+    """A publish was refused: the post is already posted, already being published, or in a
+    status that can't be published. The message is user-facing (routers answer 409)."""
+
+
+def _claim(db: Session, sp: ScheduledPost) -> bool:
+    """Claim ``sp`` for publishing (status -> ``posting``); return whether we got it.
+
+    Conditional on the status this caller loaded: ``pending`` (publish-now and the cron
+    tick) or ``failed`` (a retry). If another writer moved the row (a scheduler claim, a
+    concurrent publish) the UPDATE matches nothing and the caller must publish nothing.
+    The refresh then re-reads the row either way, so after a won claim an attach_media that
+    committed after this row was loaded is what gets published (the session keeps
+    expire_on_commit=False), and after a lost one ``sp`` shows the winner's status.
+
+    This conditional UPDATE is what prevents double-publishing. The cron's
+    FOR UPDATE SKIP LOCKED only keeps two concurrent ticks from selecting the same rows;
+    its locks end at the first commit, which is this claim.
+    """
     expected_status = sp.status
     if expected_status not in _CLAIMABLE_STATUSES:  # already posting/posted: never re-claim
-        return sp
+        return False
     claimed = (
         db.query(ScheduledPost)
         .filter(ScheduledPost.id == sp.id, ScheduledPost.status == expected_status)
@@ -576,10 +588,19 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     )
     db.commit()
     db.refresh(sp)
-    if claimed == 0:
-        return sp
+    return claimed == 1
 
-    # Everything from here through the send runs with the row already committed as 'posting':
+
+def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
+    """Claim, publish and record one scheduled post; a lost claim publishes nothing."""
+    if _claim(db, sp):
+        _send_claimed(db, sp)
+    return sp
+
+
+def _send_claimed(db: Session, sp: ScheduledPost) -> ScheduledPost:
+    """Publish a post this caller has claimed, and record the outcome."""
+    # Everything through the send runs with the row already committed as 'posting':
     # an unexpected error must fail it (retryable), never strand it there (final review).
     # Bookkeeping after a send stays outside — failing a post that went out would invite
     # a retry that posts it twice.
@@ -630,14 +651,51 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     return sp
 
 
+def ensure_publishable(db: Session, sp: ScheduledPost) -> None:
+    """Raise :class:`PublishConflict` unless ``sp`` may be published by hand right now.
+
+    The refusal every manual publish path shares (publish-now; reuse it for any other
+    user-triggered publish or retry). Only ``pending`` and ``failed`` posts may be
+    published. A ``posting`` row past its lease is stranded (BUGS #293): it is failed here,
+    not re-published, and the refusal tells the user to check the platform first; the
+    next attempt is then a deliberate retry.
+    """
+    if sp.status == "posting":
+        if fail_stale_posting(db, only_id=str(sp.id)):
+            db.refresh(sp)
+            raise PublishConflict(sp.error_message or "Publishing was interrupted")
+        raise PublishConflict("Already publishing")
+    if sp.status == "posted":
+        raise PublishConflict("Already posted")
+    if sp.status not in _CLAIMABLE_STATUSES:
+        raise PublishConflict(f"A {sp.status} post can't be published")
+
+
+def _lost_claim_message(sp: ScheduledPost) -> str:
+    """Why a claim was lost, from the winner's status (``sp`` was refreshed)."""
+    if sp.status == "posted":
+        return "Already posted"
+    if sp.status == "posting":
+        return "Already publishing"
+    return "This post just changed; reload and try again"
+
+
 def publish_now(db: Session, sp: ScheduledPost) -> ScheduledPost:
-    """Immediately publish a scheduled post (ownership enforced by the router)."""
-    return _publish(db, sp)
+    """Immediately publish a scheduled post (ownership enforced by the router).
+
+    Raises :class:`PublishConflict` when the post can't be published (see
+    :func:`ensure_publishable`) or another worker claimed it first (BUGS #290).
+    """
+    ensure_publishable(db, sp)
+    if not _claim(db, sp):
+        raise PublishConflict(_lost_claim_message(sp))
+    return _send_claimed(db, sp)
 
 
 def _due_query(db: Session, statuses):
     q = db.query(ScheduledPost).filter(ScheduledPost.status.in_(statuses))
-    # Row-lock on Postgres so concurrent cron ticks don't double-publish.
+    # Row-lock on Postgres so concurrent cron ticks skip each other's rows. The locks end at
+    # the first commit (the first claim); _claim's conditional UPDATE is the real guard.
     if db.bind is not None and db.bind.dialect.name == "postgresql":
         q = q.with_for_update(skip_locked=True)
     return q
@@ -659,14 +717,17 @@ def _platform_label(platform: str) -> str:
     return PLATFORM_LABELS.get(platform, platform.capitalize())
 
 
-def fail_stale_posting(db: Session, now: Optional[datetime] = None) -> int:
+def fail_stale_posting(
+    db: Session, now: Optional[datetime] = None, *, only_id: Optional[str] = None
+) -> int:
     """Fail every post stuck in ``posting`` past its lease; return how many (BUGS #293).
 
     A worker that died mid-publish, or an error while recording the outcome, leaves the row
     ``posting``, which nothing selects again. The post may have gone out before that, so it
     is never re-published: it becomes ``failed`` with the retry budget exhausted, and the
     user checks the platform before retrying by hand. Rows claimed before the lease column
-    existed have no ``claimed_at``; their scheduled time stands in for it.
+    existed have no ``claimed_at``; their scheduled time stands in for it. ``only_id``
+    limits the sweep to one post (publish-now's check).
 
     Conditional UPDATEs (one per platform, for the reason text), so it is safe against a
     concurrent sweep or a late outcome: a publish that finishes after the sweep still
@@ -675,10 +736,12 @@ def fail_stale_posting(db: Session, now: Optional[datetime] = None) -> int:
     from sqlalchemy import case, func
 
     cutoff = (now or _now()) - POSTING_LEASE
-    is_stale = (
+    is_stale: tuple[Any, ...] = (
         ScheduledPost.status == "posting",
         func.coalesce(ScheduledPost.claimed_at, ScheduledPost.scheduled_for) < cutoff,
     )
+    if only_id is not None:
+        is_stale += (ScheduledPost.id == only_id,)
     recovered = 0
     for (platform,) in db.query(ScheduledPost.platform).filter(*is_stale).distinct().all():
         reason = (
@@ -741,7 +804,9 @@ def process_due(db: Session, limit: int = 25) -> dict:
     Intended to be called ~every minute by a scheduled worker. Returns a summary.
     """
     now = _now()
-    summary = {"published": 0, "failed": 0, "retried": 0, "processed": 0}
+    # processed/published/failed/retried count only posts this tick claimed; "skipped" is
+    # those another worker claimed first (BUGS #290), "recovered" the stranded ones failed.
+    summary = {"published": 0, "failed": 0, "retried": 0, "processed": 0, "skipped": 0}
     summary["recovered"] = fail_stale_posting(db, now)
 
     pending: List[ScheduledPost] = (
@@ -752,7 +817,10 @@ def process_due(db: Session, limit: int = 25) -> dict:
         .all()
     )
     for sp in pending:
-        _publish(db, sp)
+        if not _claim(db, sp):
+            summary["skipped"] += 1
+            continue
+        _send_claimed(db, sp)
         summary["processed"] += 1
         summary["published" if sp.status == "posted" else "failed"] += 1
 
@@ -766,10 +834,12 @@ def process_due(db: Session, limit: int = 25) -> dict:
         .all()
     )
     for sp in failed:
-        before = sp.status
-        _publish(db, sp)
+        if not _claim(db, sp):
+            summary["skipped"] += 1
+            continue
+        _send_claimed(db, sp)
         summary["processed"] += 1
         summary["retried"] += 1
-        if sp.status == "posted" and before == "failed":
+        if sp.status == "posted":
             summary["published"] += 1
     return summary
