@@ -789,7 +789,8 @@ class TestExportEndpoint:
         client_for_user_a,
         db_session,
     ):
-        """Bug #252: crud.get_project() is wrapped in a 10-minute TTL cache. The
+        """Bug #252: crud.get_project() was wrapped in a 10-minute TTL cache (removed
+        for Bug #295; this test stays as a regression guard on the export path). The
         export endpoint used to fetch the project via that cache and db.merge()
         the result into its session — if the project had already been cached
         (e.g. by an earlier wizard step) while it still had zero runs, that stale
@@ -801,8 +802,9 @@ class TestExportEndpoint:
         Reproduce the exact trigger sequence and assert the run survives.
         """
         from backend.services import crud
+        from backend.utils.query_cache import clear_cache
 
-        crud.get_project.cache_clear()
+        clear_cache()
         try:
             # Prime the cache while the project genuinely has zero runs — this
             # is exactly what an earlier wizard step (e.g. template validation)
@@ -841,7 +843,7 @@ class TestExportEndpoint:
             db_session.expire_all()
             assert db_session.query(Run).filter(Run.id == run.id).first() is not None
         finally:
-            crud.get_project.cache_clear()
+            clear_cache()
 
     def test_export_unauthorized_project(
         self, client, auth_headers_user_b, project_with_brief, db_session
