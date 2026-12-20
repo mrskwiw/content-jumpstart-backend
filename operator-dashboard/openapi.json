@@ -3633,6 +3633,25 @@
               "title": "Client Id"
             },
             "description": "Filter by client ID"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive match on project name, project ID, or client name",
+              "title": "Search"
+            },
+            "description": "Case-insensitive match on project name, project ID, or client name"
           }
         ],
         "responses": {

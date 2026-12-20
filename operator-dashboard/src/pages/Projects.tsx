@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
 import { generatorApi } from '@/api/generator';
@@ -13,10 +13,15 @@ import { StatusProgressBar } from '@/components/ui/StatusProgressBar';
 import { QuickActionsDropdown } from '@/components/ui/QuickActionsDropdown';
 import { getApiErrorMessage } from '@/utils/apiError';
 
+/** Delay before typing in the search box triggers a server-side search. */
+const SEARCH_DEBOUNCE_MS = 300;
+
 export default function Projects() {
   const [searchParams, setSearchParams] = useSearchParams();
   const clientId = searchParams.get('clientId') || undefined;
 
+  // `searchInput` is the live text box value; `search` is the debounced term sent to the API (#297).
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<ProjectStatus | ''>('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -26,6 +31,16 @@ export default function Projects() {
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const navigate = useNavigate();
   const qc = useQueryClient();
+
+  // Debounce the search box (~300 ms) and return to page 1 when the term changes.
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setCurrentPage(1);
+      setCursor(undefined);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(handle);
+  }, [searchInput]);
 
   const { data, isLoading, refetch, isError } = useQuery({
     queryKey: ['projects', { search, status, clientId, page: currentPage, cursor, pageSize }],
@@ -184,9 +199,9 @@ export default function Projects() {
             <div className="flex flex-1 flex-col gap-2 sm:flex-row">
               <div className="flex flex-1 items-center gap-2 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-3 py-2">
                 <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search projects or ids"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search projects, ids, or clients"
                   className="w-full bg-transparent text-sm text-neutral-800 dark:text-neutral-200 outline-none placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
                 />
               </div>

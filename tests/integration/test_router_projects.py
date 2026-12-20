@@ -164,6 +164,51 @@ class TestListProjects:
             assert len(data["items"]) >= 1
             assert any(p["id"] == project_for_user_a.id for p in data["items"])
 
+    def test_list_projects_search(
+        self, client, db_session, auth_headers_user_a, test_user_a, client_for_user_a
+    ):
+        """Bug #297: search matches project name, project id, and client name (case-insensitive)."""
+        other_client = Client(
+            **create_test_client(
+                name="Zebra Industries", user_id=test_user_a.id, email="zebra@example.com"
+            )
+        )
+        db_session.add(other_client)
+        db_session.commit()
+        alpha = Project(
+            **create_test_project(
+                name="Alpha Launch", client_id=client_for_user_a.id, user_id=test_user_a.id
+            )
+        )
+        beta = Project(
+            **create_test_project(
+                name="Beta Rollout", client_id=other_client.id, user_id=test_user_a.id
+            )
+        )
+        db_session.add_all([alpha, beta])
+        db_session.commit()
+
+        def ids(**params):
+            resp = client.get("/api/projects/", params=params, headers=auth_headers_user_a)
+            assert resp.status_code == 200
+            return {p["id"] for p in resp.json()["items"]}
+
+        assert ids(search="alpha") == {alpha.id}  # project name, case-insensitive
+        assert ids(search="BETA ROLL") == {beta.id}
+        assert ids(search="zebra") == {beta.id}  # client name
+        assert ids(search=alpha.id) == {alpha.id}  # project id
+        assert ids(search="no-such-thing-xyz") == set()  # empty result
+        assert ids(search="%") == set()  # LIKE wildcards are literal
+        assert ids(search="alpha", status="nonexistent") == set()  # composes with filters
+        assert ids(search="zebra", client_id=client_for_user_a.id) == set()
+        assert ids(search="  ") >= {alpha.id, beta.id}  # blank search = no filter
+
+    def test_list_projects_search_too_long(self, client, auth_headers_user_a):
+        resp = client.get(
+            "/api/projects/", params={"search": "x" * 201}, headers=auth_headers_user_a
+        )
+        assert resp.status_code == 422
+
     def test_list_projects_unauthenticated(self, client):
         """Test listing projects without authentication"""
         response = client.get("/api/projects/")

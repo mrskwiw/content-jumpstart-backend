@@ -13,11 +13,12 @@ from backend.middleware.authorization import (
 )  # TR-021: Authorization
 from backend.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from backend.services import crud
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from backend.utils.pagination import paginate_hybrid, get_pagination_params
 
 from backend.database import get_db
-from backend.models import Project, User
+from backend.models import Client, Project, User
 from backend.utils.http_rate_limiter import standard_limiter
 from backend.services.audit_service import get_client_ip, log_action
 
@@ -37,6 +38,11 @@ async def list_projects(
     page_size: int = Query(20, ge=1, le=100, description="Number of items per page"),
     status: Optional[str] = Query(None, description="Filter by project status"),
     client_id: Optional[str] = Query(None, description="Filter by client ID"),
+    search: Optional[str] = Query(
+        None,
+        max_length=200,
+        description="Case-insensitive match on project name, project ID, or client name",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -88,6 +94,20 @@ async def list_projects(
         query = query.filter(Project.status == status)
     if client_id:
         query = query.filter(Project.client_id == client_id)
+    term = (search or "").strip()
+    if term:
+        # Bug #297: match project name / id / client name; LIKE wildcards are literal.
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        # Subquery (not a join) so it composes with the joinedload options and pagination.
+        client_ids = select(Client.id).where(Client.name.ilike(pattern, escape="\\"))
+        query = query.filter(
+            or_(
+                Project.name.ilike(pattern, escape="\\"),
+                Project.id.ilike(pattern, escape="\\"),
+                Project.client_id.in_(client_ids),
+            )
+        )
 
     # Apply pagination
     paginated = paginate_hybrid(

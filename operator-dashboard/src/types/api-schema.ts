@@ -11405,6 +11405,8 @@ export interface operations {
                 status?: string | null;
                 /** @description Filter by client ID */
                 client_id?: string | null;
+                /** @description Case-insensitive match on project name, project ID, or client name */
+                search?: string | null;
             };
             header?: never;
             path?: never;
