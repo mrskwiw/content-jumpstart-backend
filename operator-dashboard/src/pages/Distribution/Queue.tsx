@@ -9,8 +9,17 @@ import { distributionApi } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
+import { usePreferences } from '@/hooks/usePreferences';
+import { getPreferredTimeZone } from '@/utils/preferences';
 import { QueueRow } from './QueueRow';
-import { charCount, DEFAULT_MAX_CHARS, isPastLocalTime, isValidMediaUrl } from './queueInput';
+import {
+  charCount,
+  DEFAULT_MAX_CHARS,
+  isPastLocalTime,
+  isValidMediaUrl,
+  localInputToIso,
+} from './queueInput';
 
 export default function Queue() {
   const qc = useQueryClient();
@@ -24,6 +33,9 @@ export default function Queue() {
     queryFn: () => distributionApi.platformInfo(),
   });
   const limits = platformInfo.data?.limits ?? {};
+  // Times are entered and shown in the saved Preferences zone; re-render when it changes.
+  usePreferences();
+  const timeZone = getPreferredTimeZone();
 
   const [platform, setPlatform] = useState('stub');
   const [content, setContent] = useState('');
@@ -64,7 +76,9 @@ export default function Queue() {
   const schedule = useMutation({
     mutationFn: (allowPast: boolean) => {
       scheduleKey.current ??= newIdempotencyKey();
-      scheduleStamp.current ??= new Date(scheduledFor || Date.now()).toISOString();
+      // The field is wall-clock time in the preferred zone (the zone the rows display).
+      scheduleStamp.current ??=
+        (scheduledFor ? localInputToIso(scheduledFor) : null) ?? new Date().toISOString();
       return distributionApi.schedule({
         platform,
         content,
@@ -139,6 +153,12 @@ export default function Queue() {
         </p>
       </div>
 
+      {queue.isError && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          Couldn&apos;t load the queue, so posts already scheduled aren&apos;t shown below.
+        </p>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Schedule a post</CardTitle>
@@ -176,7 +196,8 @@ export default function Queue() {
               </label>
               <label className="text-sm">
                 <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-                  Scheduled for
+                  Scheduled for{' '}
+                  <span className="font-normal text-slate-400">({timeZone})</span>
                 </span>
                 <Input
                   type="datetime-local"
@@ -315,6 +336,13 @@ export default function Queue() {
         <CardContent>
           {queue.isLoading ? (
             <p className="text-sm text-slate-500">Loading…</p>
+          ) : queue.isError ? (
+            <QueryErrorState
+              title="Couldn't load the queue"
+              error={queue.error}
+              onRetry={() => void queue.refetch()}
+              retrying={queue.isFetching}
+            />
           ) : (queue.data ?? []).length === 0 ? (
             <p className="text-sm text-slate-500">Nothing queued yet.</p>
           ) : (

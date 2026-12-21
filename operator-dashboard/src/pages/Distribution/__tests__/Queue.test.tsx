@@ -1,4 +1,4 @@
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
 import Queue from '../Queue';
@@ -608,5 +608,87 @@ describe('Distribution Queue: dry-run links (Bug #311)', () => {
     renderWithProviders(<Queue />);
     const link = await screen.findByRole('link', { name: /view published post/i });
     expect(link).toHaveAttribute('href', 'https://x.com/a/1');
+  });
+});
+
+describe('Distribution Queue: failed load (final review F1)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+  });
+
+  it('shows the error with a retry instead of "Nothing queued yet."', async () => {
+    dist.queue.mockRejectedValue({
+      response: { status: 429, data: { error: { message: 'Slow down', retry_after: 30 } } },
+    });
+    renderWithProviders(<Queue />);
+    const alerts = await screen.findAllByText(/couldn't load the queue/i);
+    expect(alerts.length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/nothing queued yet/i)).not.toBeInTheDocument();
+
+    dist.queue.mockResolvedValue([]);
+    fireEvent.click(screen.getAllByRole('button', { name: /retry/i })[0]);
+    expect(await screen.findByText(/nothing queued yet/i)).toBeInTheDocument();
+  });
+});
+
+describe('Distribution Queue: times use the preferred timezone (final review F4)', () => {
+  const savePrefs = (timezone: string) =>
+    localStorage.setItem(
+      'cj:settings:preferences',
+      JSON.stringify({ timezone, compactView: false, autoRefresh: true }),
+    );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    dist.platformInfo.mockResolvedValue({ platforms: ['stub'], limits: { stub: 5000 } });
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+    // Kiritimati (UTC+14) differs from any zone a CI runner or dev machine uses.
+    savePrefs('Pacific/Kiritimati');
+  });
+
+  afterEach(() => localStorage.clear());
+
+  it('edits a pending post in the same zone the row displays, so an untouched time is not moved', async () => {
+    dist.queue.mockResolvedValue([pendingPost({ scheduled_for: '2099-02-10T10:00:00Z' })] as never);
+    dist.updateScheduled.mockResolvedValue(pendingPost() as never);
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /^edit$/i }));
+    const form = screen.getByRole('form', { name: /edit post sp1/i });
+    const when = form.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    // 10:00 UTC is 00:00 the next day in UTC+14.
+    expect(when.value).toBe('2099-02-11T00:00');
+    expect(within(form).getByText(/Pacific\/Kiritimati/)).toBeInTheDocument();
+
+    fireEvent.change(when, { target: { value: '2099-02-11T01:30' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() =>
+      expect(dist.updateScheduled).toHaveBeenCalledWith(
+        'sp1',
+        expect.objectContaining({ scheduled_for: '2099-02-10T11:30:00.000Z' }),
+      ),
+    );
+  });
+
+  it('schedules a new post at the wall-clock time in the preferred zone', async () => {
+    dist.queue.mockResolvedValue([]);
+    dist.schedule.mockResolvedValue(pendingPost() as never);
+    renderWithProviders(<Queue />);
+    expect(await screen.findByText(/Pacific\/Kiritimati/)).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/what do you want to post/i), {
+      target: { value: 'Zoned post' },
+    });
+    fireEvent.change(document.querySelector('input[type="datetime-local"]') as HTMLElement, {
+      target: { value: '2099-03-01T09:00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() =>
+      expect(dist.schedule).toHaveBeenCalledWith(
+        expect.objectContaining({ scheduled_for: '2099-02-28T19:00:00.000Z' }),
+      ),
+    );
   });
 });

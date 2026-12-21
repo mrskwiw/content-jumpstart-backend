@@ -57,4 +57,13 @@ describe('Notifications / Workflows persistence', () => {
     renderWithProviders(<WorkflowsTab />);
     expect(screen.getByLabelText(/Enable: Send client satisfaction survey/)).not.toBeChecked();
   });
+
+  it('both tabs say they are saved on this browser only and not yet applied (final review F6)', () => {
+    const first = renderWithProviders(<NotificationsTab />);
+    expect(screen.getByText(/saved on this browser only; not yet applied to emails or automation/i)).toBeInTheDocument();
+    first.unmount();
+    renderWithProviders(<WorkflowsTab />);
+    expect(screen.getByText(/saved on this browser only; not yet applied to emails or automation/i)).toBeInTheDocument();
+    expect(screen.queryByText(/evaluated in real-time/i)).not.toBeInTheDocument();
+  });
 });

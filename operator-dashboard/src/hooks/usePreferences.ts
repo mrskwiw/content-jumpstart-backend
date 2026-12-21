@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react';
-import { SETTINGS_CHANGED_EVENT, settingsStorageKey } from './usePersistedSettings';
+import { SETTINGS_CHANGED_EVENT, readStoredSettings } from './usePersistedSettings';
 import { PREFERENCES_SECTION, getPreferences, type Preferences } from '@/utils/preferences';
 
 function subscribe(onChange: () => void): () => void {
@@ -11,7 +11,14 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-const getSnapshot = (): string | null => localStorage.getItem(settingsStorageKey(PREFERENCES_SECTION));
+/** The stored preferences blob; null when localStorage is unavailable (e.g. disabled). */
+const getSnapshot = (): string | null => {
+  try {
+    return readStoredSettings(PREFERENCES_SECTION);
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Live view of the saved UI preferences; re-renders when Preferences are

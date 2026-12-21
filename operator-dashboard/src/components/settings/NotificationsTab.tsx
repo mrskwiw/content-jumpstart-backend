@@ -1,5 +1,6 @@
 import { usePersistedSettings } from '@/hooks/usePersistedSettings';
 import { SettingsActions } from './SettingsActions';
+import { BROWSER_ONLY_NOTE } from './browserOnlyNote';
 
 /** Settings section name the notification preferences are saved under. */
 const NOTIFICATIONS_SECTION = 'notifications';
@@ -52,6 +53,9 @@ export function NotificationsTab() {
 
   return (
     <div className="space-y-4">
+      <p role="note" className="rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+        {BROWSER_ONLY_NOTE}
+      </p>
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Email Notifications</h2>
         <div className="space-y-4">{EMAIL_PREFS.map(row)}</div>

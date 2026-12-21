@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { formatDateTime } from '@/utils/preferences';
+import { formatDateTime, getPreferredTimeZone } from '@/utils/preferences';
 import { Button } from '@/components/ui/Button';
 import { Badge, BadgeProps } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { distributionApi, ScheduledPost, ScheduleUpdate } from '@/api/distribution';
 import { getApiErrorMessage } from '@/utils/apiError';
-import { charCount, DEFAULT_MAX_CHARS, isPastLocalTime, toLocalInput } from './queueInput';
+import { charCount, DEFAULT_MAX_CHARS, isPastLocalTime, localInputToIso, toLocalInput } from './queueInput';
 
 const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
   draft: 'default',
@@ -123,7 +123,9 @@ export function QueueRow({
     if (content !== post.content) body.content = content;
     if (platform !== post.platform) body.platform = platform;
     if (when && when !== toLocalInput(post.scheduled_for)) {
-      body.scheduled_for = new Date(when).toISOString();
+      // The field is wall-clock time in the preferred zone, the zone the row displays.
+      const iso = localInputToIso(when);
+      if (iso) body.scheduled_for = iso;
     }
     if (queueIt) body.queue = true;
     if (allowPast) body.allow_past = true;
@@ -269,7 +271,8 @@ export function QueueRow({
           )}
           <label className="block text-sm">
             <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-              Scheduled for
+              Scheduled for{' '}
+              <span className="font-normal text-slate-400">({getPreferredTimeZone()})</span>
             </span>
             <Input
               type="datetime-local"

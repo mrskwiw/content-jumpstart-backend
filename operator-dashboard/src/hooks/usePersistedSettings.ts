@@ -13,9 +13,41 @@ export const SETTINGS_STORAGE_PREFIX = 'cj:settings:';
 /** Window event fired after any section is saved; `detail` is the section name. */
 export const SETTINGS_CHANGED_EVENT = 'cj:settings-changed';
 
-/** Returns the localStorage key for a settings section. */
-export function settingsStorageKey(section: string): string {
+/** The signed-in user's id from the stored session (`localStorage.user`), if any. */
+function currentUserId(): string | null {
+  try {
+    const raw = localStorage.getItem('user');
+    if (!raw) return null;
+    const user: unknown = JSON.parse(raw);
+    if (typeof user !== 'object' || user === null) return null;
+    const id = (user as { id?: unknown }).id;
+    return typeof id === 'string' || typeof id === 'number' ? String(id) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The pre-scoping key `cj:settings:<section>`, shared by everyone on this browser. */
+function sharedSettingsKey(section: string): string {
   return `${SETTINGS_STORAGE_PREFIX}${section}`;
+}
+
+/**
+ * Returns the localStorage key for a settings section: `cj:settings:<userId>:<section>`
+ * for the signed-in user (so two people on one browser don't share settings), else the
+ * shared `cj:settings:<section>`.
+ */
+export function settingsStorageKey(section: string): string {
+  const userId = currentUserId();
+  return userId ? `${SETTINGS_STORAGE_PREFIX}${userId}:${section}` : sharedSettingsKey(section);
+}
+
+/**
+ * The stored JSON for a section: this user's own key, else the pre-scoping shared key
+ * (a migration-free fallback until the user saves). Throws if localStorage does.
+ */
+export function readStoredSettings(section: string): string | null {
+  return localStorage.getItem(settingsStorageKey(section)) ?? localStorage.getItem(sharedSettingsKey(section));
 }
 
 /**
@@ -25,7 +57,7 @@ export function settingsStorageKey(section: string): string {
  */
 export function loadSettings<T extends SettingsRecord>(section: string, defaults: T): T {
   try {
-    const raw = localStorage.getItem(settingsStorageKey(section));
+    const raw = readStoredSettings(section);
     if (!raw) return { ...defaults };
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return { ...defaults };
@@ -57,8 +89,8 @@ export interface PersistedSettings<T extends SettingsRecord> {
 }
 
 /**
- * Draft-and-save state for one Settings section, persisted to localStorage
- * under `cj:settings:<section>` (no backend preferences endpoint exists).
+ * Draft-and-save state for one Settings section, persisted to localStorage under
+ * {@link settingsStorageKey} (per user; no backend preferences endpoint exists).
  *
  * @param section  Stable section name, e.g. "preferences".
  * @param defaults Default values; also defines each key's expected type.

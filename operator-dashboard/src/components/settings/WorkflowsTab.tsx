@@ -1,6 +1,7 @@
 import { AlertCircle, Plus, Zap } from 'lucide-react';
 import { usePersistedSettings } from '@/hooks/usePersistedSettings';
 import { SettingsActions } from './SettingsActions';
+import { BROWSER_ONLY_NOTE } from './browserOnlyNote';
 
 /** Settings section name the workflow rule settings are saved under. */
 const WORKFLOWS_SECTION = 'workflows';
@@ -44,7 +45,8 @@ export function WorkflowsTab() {
           <AlertCircle className="h-4 w-4 text-primary-600 dark:text-primary-400 flex-shrink-0 mt-0.5" />
           <div>
             <p className="text-sm font-medium text-primary-900 dark:text-primary-100">Workflow Automation</p>
-            <p className="text-sm text-primary-700 dark:text-primary-300 mt-1">Automate repetitive tasks with custom workflow rules. Rules are evaluated in real-time.</p>
+            <p className="text-sm text-primary-700 dark:text-primary-300 mt-1">Automate repetitive tasks with custom workflow rules.</p>
+            <p className="text-sm text-primary-700 dark:text-primary-300 mt-1">{BROWSER_ONLY_NOTE}</p>
           </div>
         </div>
       </div>
