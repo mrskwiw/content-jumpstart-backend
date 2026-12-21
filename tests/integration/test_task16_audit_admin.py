@@ -260,6 +260,21 @@ def test_stored_key_test_without_any_key_says_so(client, db_session, monkeypatch
     assert r.status_code == 400
 
 
+def test_web_search_test_endpoint_is_rate_limited(client, db_session, monkeypatch):
+    """Final review M3: with no saved key the test falls back to the instance env key,
+    so the endpoint carries the WRITE_LIMIT tier (120/minute per user)."""
+    _user(db_session, "t16-rl")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    codes = [
+        client.post(
+            "/api/settings/web-search/test", json={"provider": "tavily"}, headers=_hdr("t16-rl")
+        ).status_code
+        for _ in range(121)
+    ]
+    assert set(codes[:120]) == {400}
+    assert codes[120] == 429
+
+
 def test_files_zip_reports_what_it_really_contains(client, db_session, monkeypatch, tmp_path):
     import zipfile
 

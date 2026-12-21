@@ -446,6 +446,18 @@ class TestCalculateSimilarity:
         similarity = validator._calculate_similarity("Same text", "Same text")
         assert similarity == 1.0
 
+    def test_identical_emoji_only_hooks_are_duplicates(self):
+        """Final review M2: emoji/punctuation-only hooks normalise to "" — two identical
+        ones must still score as identical, not 0.0."""
+        validator = HookValidator()
+        assert (
+            validator._calculate_similarity("\U0001f680\U0001f680!!!", "\U0001f680\U0001f680!!!")
+            == 1.0
+        )
+        assert validator._calculate_similarity("...", "...") == 1.0
+        assert validator._calculate_similarity("\U0001f680", "\U0001f525") == 0.0
+        assert validator._calculate_similarity("", "") == 0.0
+
     def test_calculate_similarity_completely_different(self):
         """Test completely different strings have low similarity"""
         validator = HookValidator()

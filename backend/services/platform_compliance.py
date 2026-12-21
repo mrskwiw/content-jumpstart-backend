@@ -15,18 +15,15 @@ publishable — misses of the *optimal* word band only.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
+from backend.services.hashtags import hashtag_spans
 from src.config.platform_specs import (
     PLATFORM_LENGTH_SPECS,
     get_hashtag_policy,
 )
 from src.models.client_brief import Platform
 
-# A hashtag needs at least one letter ("#1" / "#2026" are not tags) — the same rule the
-# LinkedIn publisher applies when it builds hashtag templates, so the cap matches the send.
-_HASHTAG_RE = re.compile(r"(?<!\w)#\w*[^\W\d_]\w*")
 
 # True platform-API hard character limits — a post over these is actually
 # rejected/truncated by the platform. Deliberately NARROWER than
@@ -53,8 +50,9 @@ def api_char_limit(platform: str) -> int:
 
 
 def count_hashtags(text: str) -> int:
-    """Number of ``#tag`` tokens (word-boundary anchored; ignores ``a#b``)."""
-    return len(_HASHTAG_RE.findall(text))
+    """Number of ``#tag`` tokens, by the tokenizer the LinkedIn publisher uses (so the cap
+    matches the send): word-boundary anchored, needs a letter, never a URL fragment."""
+    return len(hashtag_spans(text))
 
 
 @dataclass

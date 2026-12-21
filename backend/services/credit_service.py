@@ -529,10 +529,11 @@ def get_credit_summary(db: Session, user_id: str) -> Dict:
     standard_packages = get_package_pricing(db, package_type="package")
     additional_packages = get_package_pricing(db, package_type="additional")
 
+    totals = pool_totals(db)
     summary = {
         "balance": pool_balance(db),  # shared instance pool (Bug #316)
-        "total_purchased": pool_totals(db)["purchased"],
-        "total_used": pool_totals(db)["used"],
+        "total_purchased": totals["purchased"],
+        "total_used": totals["used"],
         "is_enterprise": user.is_enterprise,
         "custom_credit_rate": user.custom_credit_rate,
         "enterprise_notes": user.enterprise_notes,

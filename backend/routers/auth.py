@@ -121,13 +121,14 @@ async def bind_login_email(request: Request) -> None:
     try:
         payload = await request.json()
     except ValueError:
-        # Not JSON: FastAPI rejects the body with a 422 on its own. The attempt is still
-        # counted, on the per-IP "invalid" key.
+        # Not JSON: FastAPI rejects the body with a 422 before the route (and so its
+        # slowapi wrapper) runs, so the attempt is NOT counted against any login limit.
+        # Nothing is lost: a 422 never reaches the credential check.
         return
     try:
         login_data = LoginRequest.model_validate(payload)
     except ValidationError:
-        # Invalid body: FastAPI answers 422 for it. Still counted, per IP.
+        # Invalid body: the same 422 before the route runs; not counted either.
         return
     request.state.login_email_fingerprint = login_email_fingerprint(str(login_data.email))
 

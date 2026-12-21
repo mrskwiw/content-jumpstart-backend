@@ -518,7 +518,10 @@ class HookValidator:
         """
         n1, n2 = normalize_hook(text1), normalize_hook(text2)
         if not n1 or not n2:
-            return 0.0
+            # Emoji-/punctuation-only hooks normalise to "": identical ones are still
+            # the same hook (final review M2), anything else has nothing to compare.
+            raw1, raw2 = text1.strip(), text2.strip()
+            return 1.0 if raw1 and raw1 == raw2 else 0.0
         return difflib.SequenceMatcher(None, n1, n2).ratio()
 
     def _pair_similarity(self, text1: str, text2: str) -> float:

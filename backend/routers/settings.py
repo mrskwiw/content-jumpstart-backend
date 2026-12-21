@@ -2,7 +2,7 @@
 
 import os
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from ..database import get_db
 from ..services import audit_service, settings_service
 from backend.middleware.auth_dependency import get_current_user
 from ..models.user import User
+from backend.utils.http_rate_limiter import WRITE_LIMIT, standard_limiter
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -189,7 +190,10 @@ async def update_web_search_config(
 
 
 @router.post("/web-search/test", response_model=TestConnectionResponse)
+# With no saved key the test falls back to the instance env key, so it is metered.
+@standard_limiter.limit(WRITE_LIMIT)
 async def test_web_search_connection(
+    request: Request,
     test_request: TestConnectionRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
