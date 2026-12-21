@@ -46,3 +46,19 @@ def test_importing_the_agent_cli_does_not_load_dotenv(monkeypatch):
     sys.modules.pop("agent_cli_enhanced", None)
     importlib.import_module("agent_cli_enhanced")
     assert calls == []
+
+
+def test_a_second_copy_of_settings_service_cannot_see_the_real_env_file(monkeypatch):
+    """A module copy the redirect never touched (re-imported under another name) still
+    points at the real backend/.env, but it reports as missing, so _persist_to_env can't
+    rewrite it. Checked via exists() only: nothing is written even if the guard broke."""
+    import importlib.util
+
+    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "x" * 43 + "=")  # import-time check only
+    spec = importlib.util.spec_from_file_location(
+        "backend.services.settings_service_second_copy", settings_service.__file__
+    )
+    copy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(copy)
+    assert Path(copy._ENV_FILE).resolve() == _REAL_BACKEND_ENV
+    assert copy._ENV_FILE.exists() is False
