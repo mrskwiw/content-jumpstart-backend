@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
+import { newIdempotencyKey } from '@/utils/idempotency';
 import { creditsApi } from '@/api/credits';
 import { postsApi } from '@/api/posts';
 import {
@@ -49,13 +50,6 @@ function errorText(e: unknown): string {
     return `Not enough credits, or over the media budget${detail ? `: ${detail}` : '.'}`;
   }
   return detail ?? 'Something went wrong. Try again.';
-}
-
-/** A fresh idempotency key for one confirm (reused on retry of that same confirm). */
-function newKey(): string {
-  const c = globalThis.crypto as Crypto | undefined;
-  if (c?.randomUUID) return c.randomUUID();
-  return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /** First line of a post, shortened, for labels. */
@@ -126,7 +120,7 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
     const signature = `${action}:${JSON.stringify(items)}`;
     let key = requestKeys.current.get(signature);
     if (!key) {
-      key = newKey();
+      key = newIdempotencyKey(); // one per confirm, reused on its retries
       requestKeys.current.set(signature, key);
     }
     return key;

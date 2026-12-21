@@ -1,4 +1,5 @@
 import type { ImagePostsInput } from '@/api/media';
+import { newIdempotencyKey } from '@/utils/idempotency';
 
 /**
  * MEDIA-WIZARD-02: the wizard's unresolved image-posts requests, kept until each is
@@ -40,13 +41,6 @@ function signatureOf(input: ImagePostsInput): string {
     captions: input.captions,
     topics: input.topics ?? [],
   });
-}
-
-/** A fresh idempotency key (8-64 chars of [A-Za-z0-9_-], as the server requires). */
-function newKey(): string {
-  const c = globalThis.crypto as Crypto | undefined;
-  if (c?.randomUUID) return c.randomUUID();
-  return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
 function isStored(v: unknown): v is StoredImagePostsRequest {
@@ -119,7 +113,7 @@ export function imagePostsRequest(
   const entry =
     mine.get(sig) ??
     storedRecords(input.projectId).find(([, r]) => signatureOf(r.input) === sig)?.[1] ??
-    { input, key: newKey(), ...(allowDuplicate ? { allowDuplicate: true } : {}) };
+    { input, key: newIdempotencyKey(), ...(allowDuplicate ? { allowDuplicate: true } : {}) };
   mine.set(sig, entry);
   sentHere.set(input.projectId, mine);
   try {
@@ -143,7 +137,7 @@ export function imagePostsRequest(
  * @returns The request (with `allowDuplicate`) and its new key
  */
 export function freshImagePostsRequest(input: ImagePostsInput): StoredImagePostsRequest {
-  const entry: StoredImagePostsRequest = { input, key: newKey(), allowDuplicate: true };
+  const entry: StoredImagePostsRequest = { input, key: newIdempotencyKey(), allowDuplicate: true };
   const mine = sentHere.get(input.projectId) ?? new Map<string, StoredImagePostsRequest>();
   mine.set(signatureOf(input), entry);
   sentHere.set(input.projectId, mine);
