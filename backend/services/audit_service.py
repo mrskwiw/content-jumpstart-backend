@@ -9,6 +9,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from backend.models.audit_log import AuditLog
+from backend.utils.http_rate_limiter import get_real_ip
 
 logger = logging.getLogger(__name__)
 
@@ -18,13 +19,15 @@ _DEDUPE_WINDOW = timedelta(seconds=2)
 
 
 def get_client_ip(request: Request) -> str:
-    """Extract the real client IP, respecting X-Forwarded-For when behind a proxy."""
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return ""
+    """Client IP for an audit entry, by the rate limiter's rule (``get_real_ip``).
+
+    CF-Connecting-IP, then the right-most X-Forwarded-For hop, then the socket peer;
+    never the client-forgeable left-most hop. Empty when there is nothing to report.
+    """
+    headers = request.headers
+    if not (headers.get("CF-Connecting-IP") or headers.get("X-Forwarded-For") or request.client):
+        return ""
+    return get_real_ip(request)
 
 
 def _is_duplicate(
@@ -44,7 +47,11 @@ def _is_duplicate(
         AuditLog.status == status,
         AuditLog.created_at >= since,
     )
-    q = q.filter(AuditLog.details == details) if details else q.filter(AuditLog.details.is_(None))
+    q = (
+        q.filter(AuditLog.details == details)
+        if details is not None
+        else q.filter(AuditLog.details.is_(None))
+    )
     q = q.filter(AuditLog.user_id == user_id) if user_id else q.filter(AuditLog.user_id.is_(None))
     q = (
         q.filter(AuditLog.resource_id == resource_id)
@@ -131,7 +138,8 @@ def log_action(
     """
     try:
         # A required (fail-closed) entry is the record itself: never skip it as a
-        # duplicate. Lookup errors land in the handler below and propagate for it.
+        # duplicate, so it never runs the lookup. For any other entry a lookup error
+        # lands in the handler below and is suppressed like a write error.
         if not raise_on_error and _is_duplicate(
             db, user_id, action, resource_type, resource_id, status, details
         ):

@@ -11,6 +11,7 @@ project/CLAUDE.md → "Export means three unrelated things".
 
 import json
 import re
+import textwrap
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -838,12 +839,16 @@ async def _generate_markdown(
 
 # --- PDF rendering (Bug #298, #318) -------------------------------------------------
 # Body text uses bundled DejaVu Sans (Latin/Greek/Cyrillic, arrows, check marks) and
-# emoji fall back per-character to bundled monochrome Noto Emoji; see
-# docs/fonts-provenance.md. CJK is not bundled (the smallest usable face is ~17 MB):
+# emoji fall back per-character to bundled monochrome Noto Emoji. Provenance: DejaVu
+# Sans 2.37 and Noto Emoji, licenses alongside in backend/assets/fonts/ (DejaVu-LICENSE.txt,
+# NotoEmoji-OFL.txt); details in the project docs (fonts-provenance.md). CJK is not bundled (the smallest usable face is ~17 MB):
 # those glyphs render as DejaVu's missing-glyph box. Built-in Helvetica (WinAnsi) is
 # no longer used for text because it turned every other character into "?".
 _PDF_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 _PDF_FONT_BODY = "DejaVuSans"
+# Code-block wrap width: the letter frame is 6.5in (468pt) less the Code style's 36pt
+# indent = 432pt; Courier 8pt is 4.8pt per character, so 90 fit. 88 leaves a margin.
+_PDF_CODE_WRAP = 88
 _PDF_FONT_BOLD = "DejaVuSans-Bold"
 _PDF_FONT_EMOJI = "NotoEmoji"
 # Joiners/selectors the emoji font cannot render on their own: dropped, never boxed.
@@ -1067,7 +1072,21 @@ def _markdown_to_pdf_bytes(markdown: str, title: str) -> bytes:
                 i += 1
             i += 1
             if block:
-                code_text = "\n".join(block)
+                # Preformatted never wraps: a long line (a JSON-LD snippet) ran off the
+                # right edge and was clipped. Hard-wrap each line to the frame first.
+                code_text = "\n".join(
+                    wrapped
+                    for line in block
+                    for wrapped in (
+                        textwrap.wrap(
+                            line,
+                            _PDF_CODE_WRAP,
+                            drop_whitespace=False,
+                            replace_whitespace=False,
+                        )
+                        or [""]
+                    )
+                )
                 # Courier is WinAnsi-only: use DejaVu when the block has other scripts.
                 code_style = (
                     code

@@ -323,3 +323,38 @@ def test_pdf_keeps_zwnj_but_strips_zwj_and_selectors():
     """ZWNJ is meaningful in some scripts; only ZWJ, word joiner and selectors are dropped."""
     assert export_service._pdf_safe_text("a\u200cb") == "a\u200cb"
     assert export_service._pdf_safe_text("a\u200db\ufe0f\u2060") == "ab"
+
+
+def _drawn_strings(data: bytes) -> list:
+    """Every string drawn by a Tj operator, raw (code blocks are ASCII Courier)."""
+    return [
+        re.sub(rb"\\(.)", rb"\1", m.group(1)).decode("latin-1")
+        for m in re.finditer(rb"\(((?:[^()\\]|\\.)*)\)\s*Tj", data)
+    ]
+
+
+def test_pdf_code_block_wraps_long_lines_instead_of_clipping():
+    """Final review C2a: a 300-char JSON-LD line used to run off the right edge."""
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import inch
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    payload = (
+        '{"@context":"https://schema.org","@type":"Article","headline":"'
+        + "A" * 120
+        + '","author":{"@type":"Person","name":"'
+        + "B" * 60
+        + '"},"datePublished":"2026-12-20"}'
+    )
+    assert len(payload) >= 250
+    md = "# Schema\n\n```html\n<script>" + payload + "</script>\n```\n"
+    data = export_service._markdown_to_pdf_bytes(md, "code_wrap")
+
+    drawn = _drawn_strings(data)
+    # All the text is present, in order, once the wrap points are joined back up.
+    assert payload in "".join(drawn)
+    # And no drawn code line is wider than the code block's frame.
+    frame = 8.5 * inch - 2 * inch - getSampleStyleSheet()["Code"].leftIndent
+    code_lines = [s for s in drawn if '"' in s or "<script>" in s]
+    assert code_lines
+    assert max(stringWidth(s, "Courier", 8) for s in code_lines) <= frame

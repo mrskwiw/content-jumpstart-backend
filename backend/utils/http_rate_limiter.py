@@ -34,8 +34,9 @@ def get_real_ip(request: Request) -> str:
     """
     Extract the client IP for rate-limit keys without trusting client-forgeable values.
 
-    In debug mode (DEBUG_MODE=True) proxy headers are ignored entirely and the socket
-    peer address is used. In production the order is (Bug #301):
+    Security: the order is the same in production and DEBUG_MODE (Bug #301). DEBUG_MODE
+    no longer short-circuits to the socket peer: behind ``--forwarded-allow-ips "*"``
+    uvicorn reports the client-forged left-most ``X-Forwarded-For`` entry as the peer.
 
     1. ``CF-Connecting-IP`` - Render fronts every service with Cloudflare, which
        OVERWRITES this header with the address it accepted the TCP connection from,
@@ -55,9 +56,6 @@ def get_real_ip(request: Request) -> str:
     Returns:
         The client IP address as a string.
     """
-    if getattr(settings, "DEBUG_MODE", False):
-        return get_remote_address(request)
-
     cf_ip = request.headers.get("CF-Connecting-IP")
     if cf_ip and cf_ip.strip():
         return cf_ip.strip()

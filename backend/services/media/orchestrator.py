@@ -24,13 +24,14 @@ import os
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session, aliased
 
 from backend.models.deliverable import Deliverable
 from backend.models.media import MediaAsset, MediaJob
+from backend.services import request_records
 from backend.services.media import cost
 from backend.services.media.providers import MediaKind, get_provider
 from backend.services.media.storage import StorageError, StoredObject, get_storage
@@ -311,6 +312,7 @@ def submit_pipeline(
     spec: dict,
     client_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    claim: Optional[Tuple[str, Optional[datetime]]] = None,
 ) -> MediaJob:
     """Create every stage of a pipeline and submit its root(s).
 
@@ -318,6 +320,12 @@ def submit_pipeline(
     nothing is created if it's over-budget). Linear pipelines chain via
     `parent_job_id`; cinematic fans in via `_depends_on` (see `_submit_dag`).
     Returns a representative job (the linear root, or the cinematic terminal stage).
+
+    ``claim`` is an idempotency claim ``(record_id, attempt)`` from ``request_records``.
+    It is completed in the same commit that creates the jobs, so once any job exists
+    the key is no longer in progress and a later failure (submitting the root to the
+    provider) can't release it: a same-key retry replays this run instead of billing
+    a second one. ``request_records.ClaimLost`` is raised before anything is committed.
     """
     if pipeline != "cinematic" and pipeline not in PIPELINES:
         raise ValueError(f"Unknown pipeline '{pipeline}'")
@@ -327,7 +335,7 @@ def submit_pipeline(
     cost.enforce_budget(db, user_id, client_id, est["total_cost_cents"])
 
     if pipeline == "cinematic":
-        return _submit_dag(db, user_id, pipeline, spec, client_id, project_id)
+        return _submit_dag(db, user_id, pipeline, spec, client_id, project_id, claim)
 
     # Linear path (talking_head / audio_only) — unchanged parent_job_id chain.
     run_id = _uuid()
@@ -355,12 +363,21 @@ def submit_pipeline(
         db.add(job)
         jobs.append(job)
         parent_id = job.id
+    _complete_claim(db, claim, str(jobs[0].id))
     db.commit()
 
     root = jobs[0]
     _submit_job(db, root)
     db.refresh(root)
     return root
+
+
+def _complete_claim(
+    db: Session, claim: Optional[Tuple[str, Optional[datetime]]], result_ref: str
+) -> None:
+    """Complete an idempotency claim in the caller's (not yet committed) transaction."""
+    if claim is not None:
+        request_records.complete(db, claim[0], result_ref, attempt=claim[1])
 
 
 def _submit_dag(
@@ -370,6 +387,7 @@ def _submit_dag(
     spec: dict,
     client_id: Optional[str],
     project_id: Optional[str],
+    claim: Optional[Tuple[str, Optional[datetime]]] = None,
 ) -> MediaJob:
     """Create a fan-in DAG (cinematic) and submit every root stage.
 
@@ -419,6 +437,8 @@ def _submit_dag(
             )
         )
     db.add_all(jobs)
+    # The terminal stage is the run's tracker (returned below), so it is the result ref.
+    _complete_claim(db, claim, ids[-1])
     db.commit()
 
     # Submit every root (clips + voiceover run in parallel).

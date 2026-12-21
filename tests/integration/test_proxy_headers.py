@@ -25,22 +25,22 @@ class TestProxyHeadersSecurity:
             ip = get_real_ip(request)
             assert ip == "198.51.100.50"
 
-    def test_proxy_headers_ignored_in_debug_mode(self, client):
-        """Test that X-Forwarded-For is ignored when DEBUG_MODE=True"""
+    def test_debug_mode_uses_the_right_most_forwarded_hop(self, client):
+        """Final review A3: DEBUG_MODE no longer short-circuits to the socket peer, which
+        (behind ``--forwarded-allow-ips "*"``) is the client-forged left-most hop."""
         from backend.utils.http_rate_limiter import get_real_ip
         from fastapi import Request
         from unittest.mock import Mock
 
-        # Simulate debug mode
         with (
             patch("backend.config.settings.DEBUG_MODE", True),
-            patch("backend.utils.http_rate_limiter.get_remote_address", return_value="127.0.0.1"),
+            patch("backend.utils.http_rate_limiter.get_remote_address", return_value="1.2.3.4"),
         ):
             request = Mock(spec=Request)
-            request.headers = {"X-Forwarded-For": "198.51.100.50"}  # Should be ignored
+            request.headers = {"X-Forwarded-For": "1.2.3.4, 198.51.100.50"}
 
             ip = get_real_ip(request)
-            assert ip == "127.0.0.1"  # Uses direct IP, not header
+            assert ip == "198.51.100.50"
 
     def test_x_real_ip_not_trusted(self, client):
         """Bug #301: X-Real-IP is client-controlled on Render and is ignored"""
@@ -99,13 +99,17 @@ class TestHeaderSpoofingPrevention:
         assert response.status_code == 429
 
     def test_rate_limiting_uses_real_ip_not_spoofed(self, client, db_session):
-        """Test that rate limiting uses real IP, not spoofed header in debug mode"""
+        """Rate limiting keys on the hop our proxy appended, not the client's spoofed one.
+
+        Render's proxy appends the real peer to a client-supplied X-Forwarded-For, so the
+        client controls only the left part (final review A3: same rule in DEBUG_MODE)."""
         # Make 10 requests with different spoofed IPs
         for i in range(10):
             response = client.post(
                 "/api/auth/login",
                 json={"email": "test@example.com", "password": "testpass123"},
-                headers={"X-Forwarded-For": f"1.2.3.{i}"},  # Different IP each time
+                # Different spoofed IP each time; the proxy-appended hop stays the same.
+                headers={"X-Forwarded-For": f"1.2.3.{i}, 203.0.113.5"},
             )
             # Should not be rate limited yet (real IP is the same)
             assert response.status_code != 429, f"Request {i+1} was rate limited"
@@ -114,7 +118,7 @@ class TestHeaderSpoofingPrevention:
         response = client.post(
             "/api/auth/login",
             json={"email": "test@example.com", "password": "testpass123"},
-            headers={"X-Forwarded-For": "1.2.3.99"},
+            headers={"X-Forwarded-For": "1.2.3.99, 203.0.113.5"},
         )
         assert response.status_code == 429
 
@@ -177,20 +181,21 @@ class TestRateLimitBypassAttempts:
     """Test that rate limit bypass attempts are prevented"""
 
     def test_cannot_bypass_with_changing_x_forwarded_for(self, client, db_session):
-        """Test that changing X-Forwarded-For doesn't bypass rate limits in debug mode"""
+        """Changing the client-controlled part of X-Forwarded-For doesn't bypass limits"""
         # Attacker tries to bypass by changing X-Forwarded-For on each request
         for i in range(11):
             response = client.post(
                 "/api/auth/login",
                 json={"email": "test@example.com", "password": "testpass123"},
-                headers={"X-Forwarded-For": f"10.0.0.{i}"},  # Different IP each time
+                # Spoofed left part changes; the proxy-appended right-most hop doesn't.
+                headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.6"},
             )
 
             if i < 10:
                 # First 10 requests succeed (not rate limited)
                 assert response.status_code != 429, f"Request {i+1} was prematurely rate limited"
             else:
-                # 11th request is rate limited (header ignored in debug mode)
+                # 11th request is rate limited (keyed on the right-most hop)
                 assert response.status_code == 429, "Rate limit bypass succeeded (security issue!)"
 
     def test_cannot_bypass_with_multiple_headers(self, client, db_session):
@@ -230,8 +235,8 @@ class TestProductionVsDebugMode:
             ip = get_real_ip(request)
             assert ip == "203.0.113.50"  # Trusts header
 
-    def test_debug_mode_ignores_proxy(self):
-        """Test that debug mode ignores X-Forwarded-For"""
+    def test_debug_mode_uses_the_same_order_as_production(self):
+        """Final review A3: no DEBUG_MODE shortcut to the socket peer."""
         from backend.utils.http_rate_limiter import get_real_ip
         from fastapi import Request
         from unittest.mock import Mock
@@ -244,7 +249,7 @@ class TestProductionVsDebugMode:
             request.headers = {"X-Forwarded-For": "203.0.113.50"}
 
             ip = get_real_ip(request)
-            assert ip == "127.0.0.1"  # Ignores header, uses direct IP
+            assert ip == "203.0.113.50"
 
     def test_security_rationale_documented(self):
         """Test that security rationale is documented in code"""
@@ -254,4 +259,4 @@ class TestProductionVsDebugMode:
         # Check that function docstring mentions security rationale
         docstring = inspect.getdoc(get_real_ip)
         assert "Security" in docstring or "production" in docstring.lower()
-        assert "DEBUG_MODE" in docstring or "development" in docstring.lower()
+        assert "DEBUG_MODE" in docstring  # documents that debug mode has no shortcut

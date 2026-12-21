@@ -240,6 +240,11 @@ def generate(
             }
         record_id, attempt = replay
 
+    # The claim is completed in the same commit that creates the jobs (submit_pipeline).
+    # Releasing it below only affects a still-in-progress claim, i.e. a failure before
+    # that commit; once jobs exist the record is completed and a release is a no-op, so
+    # a same-key retry replays the run instead of starting (and billing) a second one.
+    claim = (record_id, attempt) if record_id is not None else None
     try:
         root = orchestrator.submit_pipeline(
             db,
@@ -248,7 +253,11 @@ def generate(
             spec=spec,
             client_id=body.client_id,
             project_id=body.project_id,
+            claim=claim,
         )
+    except request_records.ClaimLost as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e))
     except cost.BudgetExceededError as e:
         _release_generate(db, record_id, attempt)
         raise HTTPException(status_code=402, detail=str(e))
@@ -258,19 +267,6 @@ def generate(
     except Exception:
         _release_generate(db, record_id, attempt)
         raise
-    if record_id is not None:
-        # The root job now exists (and may be billed): a failure here must NOT release the
-        # claim, or a same-key retry would start a second run. The claim stays held.
-        try:
-            request_records.complete(db, record_id, str(root.id), attempt=attempt)
-            db.commit()
-        except request_records.ClaimLost as e:
-            raise HTTPException(status_code=409, detail=str(e))
-        except Exception:
-            logger.exception(
-                "Media run %s started but its request record was not completed", root.id
-            )
-            raise
     return {"estimate": est, "confirmed": True, "root_job": JobOut.model_validate(root)}
 
 

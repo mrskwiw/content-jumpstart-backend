@@ -693,6 +693,9 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user_id       ON scheduled_posts(
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_project_id    ON scheduled_posts(project_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_client_id     ON scheduled_posts(client_id);
 CREATE INDEX IF NOT EXISTS ix_scheduled_posts_status_time    ON scheduled_posts(status, scheduled_for);
+-- Existing databases predate claimed_at (CREATE TABLE IF NOT EXISTS skips them): add it
+-- so re-running this file with psql is safe there too (BUGS #293).
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP WITH TIME ZONE;
 
 CREATE TABLE IF NOT EXISTS posted_content (
     id                TEXT PRIMARY KEY,
