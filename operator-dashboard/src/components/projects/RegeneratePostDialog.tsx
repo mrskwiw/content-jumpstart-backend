@@ -4,6 +4,7 @@ import { generatorApi } from '@/api/generator';
 import { creditsPerPost } from '@/config/pricing';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { Button } from '@/components/ui/Button';
+import { getApiErrorMessage } from '@/utils/apiError';
 
 interface RegeneratePostDialogProps {
   projectId: string;
@@ -48,8 +49,8 @@ export function RegeneratePostDialog({
       onRegenerated();
       onClose();
     },
-    onError: (error: Error & { response?: { data?: { detail?: string } } }) => {
-      toast.error(error.response?.data?.detail || 'Could not regenerate this post');
+    onError: (error: unknown) => {
+      toast.error(getApiErrorMessage(error, 'Could not regenerate this post'));
     },
   });
 

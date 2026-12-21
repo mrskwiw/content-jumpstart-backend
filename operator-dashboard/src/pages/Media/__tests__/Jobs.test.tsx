@@ -87,6 +87,15 @@ describe('MediaJobs: Send to queue saves a real draft (BUGS #308/#309)', () => {
     );
   });
 
+  it('says when to retry a rate-limited Send to queue (final review F3)', async () => {
+    (distributionApi.schedule as jest.Mock).mockRejectedValue({ response: { status: 429, data: { error: { message: 'Rate limit exceeded', retry_after: 30 } } } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /send to queue/i }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/try again in 30 seconds/i)),
+    );
+  });
+
   it('reuses the same scheduled_for when the same asset is retried', async () => {
     jest.useFakeTimers({ doNotFake: ['setTimeout', 'setInterval', 'queueMicrotask', 'nextTick'] });
     jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));

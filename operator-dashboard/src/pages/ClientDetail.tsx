@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { clientsApi, type UpdateClientInput } from '@/api/clients';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { projectsApi } from '@/api/projects';
 import { postsApi } from '@/api/posts';
 import { deliverablesApi } from '@/api/deliverables';
@@ -116,13 +117,13 @@ export default function ClientDetail() {
   // whose projects fell off that page (20 by default) showed 0 posts/deliverables.
   // Keys keep their root ('projects', 'posts', 'deliverables') so existing
   // invalidations still refresh them.
-  const { data: projectsResponse } = useQuery<PaginatedResponse<Project>>({
+  const projectsQuery = useQuery<PaginatedResponse<Project>>({
     queryKey: ['projects', 'client', clientId],
     queryFn: () => projectsApi.list({ clientId, page_size: 100 }),
     enabled: !!clientId,
   });
 
-  const { data: postsResponse } = useQuery<PaginatedResponse<PostDraft>>({
+  const postsQuery = useQuery<PaginatedResponse<PostDraft>>({
     queryKey: ['posts', 'client', clientId],
     queryFn: () => postsApi.list({ clientId, page_size: 500 }),
     enabled: !!clientId,
@@ -130,7 +131,7 @@ export default function ClientDetail() {
     gcTime: 0, // Disable caching entirely
   });
 
-  const { data: deliverablesResponse } = useQuery<Deliverable[]>({
+  const deliverablesQuery = useQuery<Deliverable[]>({
     queryKey: ['deliverables', 'client', clientId],
     queryFn: () => deliverablesApi.list({ clientId }),
     enabled: !!clientId,
@@ -260,9 +261,12 @@ export default function ClientDetail() {
     },
   });
 
-  const projects: Project[] = projectsResponse?.items ?? [];
-  const posts: PostDraft[] = postsResponse?.items ?? [];
-  const deliverables: Deliverable[] = deliverablesResponse ?? [];
+  const projects: Project[] = projectsQuery.data?.items ?? [];
+  const posts: PostDraft[] = postsQuery.data?.items ?? [];
+  const deliverables: Deliverable[] = deliverablesQuery.data ?? [];
+  // A failed load must not read as "0 projects / no content" (final review F2).
+  const contentQueries = [projectsQuery, postsQuery, deliverablesQuery];
+  const failedContentQuery = contentQueries.find((q) => q.isError);
   const researchHistory = researchData?.results ?? [];
 
   // Research tool mutation
@@ -528,7 +532,7 @@ export default function ClientDetail() {
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Posts Generated</p>
-            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{postsResponse?.metadata?.total ?? clientPosts.length}</p>
+            <p className="mt-1 text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{postsQuery.data?.metadata?.total ?? clientPosts.length}</p>
           </div>
           <div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">Deliverables</p>
@@ -570,6 +574,15 @@ export default function ClientDetail() {
           })}
         </nav>
       </div>
+
+      {failedContentQuery && (
+        <QueryErrorState
+          title="Couldn't load this client's projects, posts or deliverables; counts may be incomplete"
+          error={failedContentQuery.error}
+          onRetry={() => contentQueries.forEach((q) => q.isError && void q.refetch())}
+          retrying={contentQueries.some((q) => q.isFetching)}
+        />
+      )}
 
       {/* Tab Content */}
       <div>
@@ -675,7 +688,7 @@ export default function ClientDetail() {
                   {clientProjects.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-6 py-12 text-center">
-                        <p className="text-sm text-neutral-600 dark:text-neutral-400">No projects yet</p>
+                        <p className="text-sm text-neutral-600 dark:text-neutral-400">{projectsQuery.isError ? "Couldn't load projects" : 'No projects yet'}</p>
                         <button
                           onClick={() => navigate(ROUTES.WIZARD, { state: { clientId: client.id, clientName: client.name } })}
                           className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600"
@@ -1151,7 +1164,7 @@ export default function ClientDetail() {
               {clientPosts.length === 0 ? (
                 <div className="col-span-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-12 text-center">
                   <MessageSquare className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-500" />
-                  <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">No content generated yet</p>
+                  <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">{postsQuery.isError ? "Couldn't load content" : 'No content generated yet'}</p>
                 </div>
               ) : (
                 clientPosts.slice(0, visiblePostCount).map((post) => (
@@ -1228,7 +1241,7 @@ export default function ClientDetail() {
                     <tr>
                       <td colSpan={5} className="px-6 py-12 text-center">
                         <Download className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-500" />
-                        <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">No deliverables yet</p>
+                        <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">{deliverablesQuery.isError ? "Couldn't load deliverables" : 'No deliverables yet'}</p>
                       </td>
                     </tr>
                   ) : (

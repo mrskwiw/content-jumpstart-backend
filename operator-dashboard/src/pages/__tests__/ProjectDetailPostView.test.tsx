@@ -172,4 +172,33 @@ describe('ProjectDetail Content tab Regen (carried from Task 12a)', () => {
     expect(await screen.findByText(NEW_TEXT)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('says when to retry a rate-limited regeneration (final review F3)', async () => {
+    const { toast } = await import('sonner');
+    const errorSpy = jest.spyOn(toast, 'error');
+    try {
+      jest.mocked(generatorApi.generatorApi.regenerate).mockRejectedValue({ response: { status: 429, data: { error: { message: 'Rate limit exceeded', retry_after: 30 } } } });
+      await openContentTab();
+      fireEvent.click(screen.getByRole('button', { name: /Regen/ }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: /regenerate/i }));
+      await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(expect.stringMatching(/try again in 30 seconds/i)));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('refreshes the credit balance after a regeneration (final review F7)', async () => {
+    const { QueryClient } = await import('@tanstack/react-query');
+    const spy = jest.spyOn(QueryClient.prototype, 'invalidateQueries');
+    try {
+      await openContentTab();
+      fireEvent.click(screen.getByRole('button', { name: /Regen/ }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: /regenerate/i }));
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['credits'] }));
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

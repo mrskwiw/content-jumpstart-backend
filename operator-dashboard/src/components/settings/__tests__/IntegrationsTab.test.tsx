@@ -95,4 +95,17 @@ describe('IntegrationsTab (Bug #317)', () => {
     expect(await screen.findByText('Successfully connected')).toBeInTheDocument();
     expect((settingsApi.testConnection as jest.Mock).mock.calls[0][0]).toEqual({ provider: 'brave' });
   });
+
+  it('shows when to retry a rate-limited key test, not a generic failure (final review F3)', async () => {
+    (settingsApi.getWebSearchConfig as jest.Mock).mockResolvedValue({
+      provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false,
+    });
+    (settingsApi.testConnection as jest.Mock).mockRejectedValue({ response: { status: 429, data: { error: { message: 'Rate limit exceeded', retry_after: 30 } } } });
+    const user = userEvent.setup();
+    render(<IntegrationsTab />);
+    const card = (await screen.findByRole('heading', { name: 'Brave Search' })).closest('div.rounded-lg') as HTMLElement;
+    await user.click(await within(card).findByRole('button', { name: 'Configure' }));
+    await user.click(await screen.findByRole('button', { name: /test saved key/i }));
+    expect(await screen.findByText(/try again in 30 seconds/i)).toBeInTheDocument();
+  });
 });

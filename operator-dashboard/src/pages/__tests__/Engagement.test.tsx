@@ -51,3 +51,23 @@ describe('Engagement page (Bug #311)', () => {
     expect(tz).toMatch(/^[A-Za-z_]+(\/[A-Za-z_+-]+)*$|^UTC$/);
   });
 });
+
+describe('Engagement page: failed loads (final review F2)', () => {
+  it('shows an error with a retry, not "0 posts / 0.0%", when the overview fails', async () => {
+    api.overview.mockRejectedValue({ response: { status: 500, data: { detail: 'boom' } } });
+    api.topPosts.mockResolvedValue([]);
+    renderWithProviders(<Engagement />);
+    expect(await screen.findByText(/couldn't load engagement totals/i)).toBeInTheDocument();
+    expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
+    expect(screen.queryByText('Posts')).not.toBeInTheDocument();
+  });
+
+  it('shows an error instead of "No data yet" when benchmarks or top posts fail', async () => {
+    api.benchmarks.mockRejectedValue(new Error('down'));
+    api.topPosts.mockRejectedValue(new Error('down'));
+    renderWithProviders(<Engagement />);
+    expect(await screen.findByText(/couldn't load platform benchmarks/i)).toBeInTheDocument();
+    expect(await screen.findByText(/couldn't load top posts/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no data yet/i)).not.toBeInTheDocument();
+  });
+});

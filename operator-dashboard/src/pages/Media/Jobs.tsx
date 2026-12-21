@@ -97,7 +97,7 @@ export default function MediaJobs() {
       );
       void qc.invalidateQueries({ queryKey: ['queue'] });
     },
-    onError: () => toast.error('Could not add to the queue'),
+    onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Could not add to the queue')),
     onSettled: (_data, _err, assetId) => {
       queueing.current.delete(assetId);
     },

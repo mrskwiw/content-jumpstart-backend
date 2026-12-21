@@ -941,6 +941,8 @@ export default function ProjectDetail() {
           onRegenerated={() => {
             queryClient.invalidateQueries({ queryKey: ['posts', 'project', projectId] });
             queryClient.invalidateQueries({ queryKey: ['runs', projectId] });
+            // Regenerating spends credits: refresh the balance shown in the header.
+            queryClient.invalidateQueries({ queryKey: ['credits'] });
           }}
         />
       )}

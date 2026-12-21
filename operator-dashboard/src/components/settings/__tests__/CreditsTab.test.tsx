@@ -104,4 +104,42 @@ describe('CreditsTab', () => {
     expect(credits.getTransactions).toHaveBeenLastCalledWith(50, 50);
     expect(screen.queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
   });
+
+  it('shows an error, not "No transactions yet", when the history fails to load (final review F2)', async () => {
+    credits.getTransactions.mockRejectedValue({ response: { status: 500, data: { detail: 'down' } } });
+    render(<CreditsTab isSuperAdmin={false} />);
+    expect(await screen.findByText(/couldn't load your transactions/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no transactions yet/i)).not.toBeInTheDocument();
+  });
+
+  it('shows errors, not empty states, when balance, packages and payments fail (final review F2)', async () => {
+    credits.getBalance.mockRejectedValue(new Error('down'));
+    credits.getPackages.mockRejectedValue(new Error('down'));
+    stripe.getPayments.mockRejectedValue(new Error('down'));
+    render(<CreditsTab isSuperAdmin={false} />);
+    expect(await screen.findByText(/couldn't load your credit balance/i)).toBeInTheDocument();
+    expect(await screen.findByText(/couldn't load credit packages/i)).toBeInTheDocument();
+    expect(await screen.findByText(/couldn't load payment history/i)).toBeInTheDocument();
+    expect(screen.queryByText(/loading balance/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no credit packages available/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no payment history yet/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the 429 message from the rate-limit body when granting fails (final review F3)', async () => {
+    admin.listUsers.mockResolvedValue([
+      { id: 'u1', email: 'a@x.com', fullName: 'A', isActive: true, isSuperuser: false, createdAt: '', updatedAt: null },
+    ]);
+    admin.grantCredits.mockRejectedValue({
+      response: { status: 429, data: { error: { message: 'Too many grants', retry_after: 60 } } },
+    });
+    const user = userEvent.setup();
+    render(<CreditsTab isSuperAdmin />);
+    await user.click(await screen.findByRole('button', { name: /grant free credits to user/i }));
+    await user.selectOptions(await screen.findByRole('combobox'), 'u1');
+    await user.type(screen.getByPlaceholderText(/beta tester reward/i), 'thanks');
+    await user.click(screen.getByRole('button', { name: /grant .* credits/i }));
+    // getApiErrorMessage reads the 429 body (with retry_after), not a missing `detail`.
+    expect(await screen.findByText(/too many requests/i)).toBeInTheDocument();
+    expect(screen.queryByText(/failed to grant credits/i)).not.toBeInTheDocument();
+  });
 });

@@ -4,7 +4,7 @@ import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverl
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
-import type { ApiError } from '@/types/api-types';
+import { getApiErrorMessage } from '@/utils/apiError';
 import {
   Server, TrendingUp, Mail, Database, Globe, Search, Key,
   CheckCircle, AlertCircle, Eye, EyeOff, RefreshCw, Save, X,
@@ -147,7 +147,7 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
       const result = await api.testConnection(apiKey.trim() ? { provider, api_key: apiKey } : { provider });
       setTestResult(result);
     } catch (error: unknown) {
-      setTestResult({ success: false, message: (error as ApiError).response?.data?.detail || 'Connection test failed' });
+      setTestResult({ success: false, message: getApiErrorMessage(error, 'Connection test failed') });
     } finally { setTesting(false); }
   };
 
@@ -163,7 +163,7 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
         setTimeout(() => onClose(), 1500);
       }
     } catch (error: unknown) {
-      setTestResult({ success: false, message: (error as ApiError).response?.data?.detail || 'Failed to save API key' });
+      setTestResult({ success: false, message: getApiErrorMessage(error, 'Failed to save API key') });
     } finally { setSaving(false); }
   };
 

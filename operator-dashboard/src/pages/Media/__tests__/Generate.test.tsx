@@ -302,6 +302,47 @@ describe('MediaGenerate: one confirm starts one run (BUGS #308)', () => {
     expect(keys[0]).toBeTruthy();
     expect(keys[0]).toBe(keys[1]);
   });
+
+  it('says when to retry a rate-limited confirm, and keeps the over-budget prefix (final review F3)', async () => {
+    const { toast } = await import('sonner');
+    const errorSpy = jest.spyOn(toast, 'error');
+    try {
+      mockedGenerate.mockImplementation(async (body: { confirm: boolean }) => {
+        if (!body.confirm) {
+          return { estimate: { pipeline: 'talking_head', stages: [], total_cost_cents: 250 }, confirmed: false };
+        }
+        throw { response: { status: 429, data: { error: { message: 'Rate limit exceeded', retry_after: 30 } } } };
+      });
+      const confirm = await toConfirm();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(expect.stringMatching(/try again in 30 seconds/i)));
+
+      mockedGenerate.mockImplementation(async (body: { confirm: boolean }) => {
+        if (!body.confirm) {
+          return { estimate: { pipeline: 'talking_head', stages: [], total_cost_cents: 250 }, confirmed: false };
+        }
+        throw { response: { status: 402, data: { detail: 'monthly cap reached' } } };
+      });
+      await waitFor(() => expect(confirm).not.toBeDisabled());
+      fireEvent.click(confirm);
+      await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('Over budget: monthly cap reached'));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('refreshes the credit balance after a confirmed start (final review F7)', async () => {
+    const { QueryClient } = await import('@tanstack/react-query');
+    const spy = jest.spyOn(QueryClient.prototype, 'invalidateQueries');
+    try {
+      const confirm = await toConfirm();
+      fireEvent.click(confirm);
+      await waitFor(() => expect(confirmCalls()).toHaveLength(1));
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['credits'] }));
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('MediaGenerate: script length limit (Bug #311)', () => {

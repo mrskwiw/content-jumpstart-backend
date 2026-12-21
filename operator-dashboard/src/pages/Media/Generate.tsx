@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { mediaApi, Estimate, GenerateBody } from '@/api/media';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { getApiErrorMessage, getErrorStatus } from '@/utils/apiError';
 
 // MEDIA-WIZARD-01 step 9: which types this instance can run comes from the server
 // (GET /api/media/pipelines → availability), per type. Unavailable types stay listed
@@ -35,9 +36,6 @@ const DEFAULT_MAX_SCRIPT = 5000;
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-type ApiError = { response?: { status?: number; data?: { detail?: string } } };
-const detailOf = (e: unknown) => (e as ApiError)?.response?.data?.detail;
-const statusOf = (e: unknown) => (e as ApiError)?.response?.status;
 
 /** Inline required-field message, referenced by the field's aria-describedby. */
 function FieldError({ id, message }: { id: string; message?: string }) {
@@ -114,7 +112,7 @@ export default function MediaGenerate() {
       confirmKey.current = null;
       setEstimate(r.estimate);
     },
-    onError: (e: unknown) => toast.error(detailOf(e) ?? 'Estimate failed'),
+    onError: (e: unknown) => toast.error(getApiErrorMessage(e, 'Estimate failed')),
   });
 
   // One idempotency key per confirmed estimate (#308): a double click or a retry resends the
@@ -139,6 +137,7 @@ export default function MediaGenerate() {
     },
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['media', 'jobs'] });
+      qc.invalidateQueries({ queryKey: ['credits'] }); // the run may have spent credits
       toast.success('Media job started');
       confirmKey.current = null;
       setEstimate(null);
@@ -146,8 +145,8 @@ export default function MediaGenerate() {
       else navigate('/dashboard/media/jobs');
     },
     onError: (e: unknown) => {
-      const detail = detailOf(e) ?? 'Submit failed';
-      toast.error(statusOf(e) === 402 ? `Over budget: ${detail}` : detail);
+      const detail = getApiErrorMessage(e, 'Submit failed');
+      toast.error(getErrorStatus(e) === 402 ? `Over budget: ${detail}` : detail);
     },
   });
 

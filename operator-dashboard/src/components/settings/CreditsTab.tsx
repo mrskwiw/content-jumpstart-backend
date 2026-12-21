@@ -4,10 +4,10 @@ import { creditsApi } from '@/api/credits';
 import { stripeApi } from '@/api/stripe';
 import { adminApi } from '@/api/admin';
 import type { User as AdminUser } from '@/api/admin';
-import type { ApiError } from '@/types/api-types';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { createCreditCheckout, createBillingPortalUrl } from '@/utils/checkout';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
   Coins, CreditCard, CheckCircle, AlertCircle, RefreshCw,
   ArrowUpRight, ArrowDownRight, Gift, X,
@@ -111,8 +111,12 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   // once generation begins" — see /refund).
   const [refundAck, setRefundAck] = useState(false);
 
-  const { data: creditBalance } = useQuery({ queryKey: ['credits', 'balance'], queryFn: () => creditsApi.getBalance() });
-  const { data: creditPackages = [] } = useQuery({ queryKey: ['credits', 'packages'], queryFn: () => creditsApi.getPackages() });
+  // Each read shows its own failure (final review F2): a failed load must not read as
+  // "Loading…" forever or as an empty list.
+  const balanceQuery = useQuery({ queryKey: ['credits', 'balance'], queryFn: () => creditsApi.getBalance() });
+  const creditBalance = balanceQuery.data;
+  const packagesQuery = useQuery({ queryKey: ['credits', 'packages'], queryFn: () => creditsApi.getPackages() });
+  const creditPackages = packagesQuery.data ?? [];
   // Bug #316: history pages (Load more) instead of silently stopping at 50 rows.
   const transactionsQuery = useInfiniteQuery({
     queryKey: ['credits', 'transactions'],
@@ -128,7 +132,8 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   ];
   // Bug #315: every checkout/portal failure is shown, never swallowed.
   const [billingError, setBillingError] = useState<string | null>(null);
-  const { data: paymentHistory = [] } = useQuery({ queryKey: ['stripe', 'payments'], queryFn: () => stripeApi.getPayments() });
+  const paymentsQuery = useQuery({ queryKey: ['stripe', 'payments'], queryFn: () => stripeApi.getPayments() });
+  const paymentHistory = paymentsQuery.data ?? [];
   const { data: allUsers = [] } = useQuery({ queryKey: ['admin', 'users'], queryFn: () => adminApi.listUsers({ limit: 100 }), enabled: isSuperAdmin && showGrantCreditsModal });
 
   const grantCreditsMutation = useMutation({
@@ -142,7 +147,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
       alert(`Successfully granted ${data.credits_granted} credits to ${data.user_email}`);
     },
     onError: (error: unknown) => {
-      setGrantCreditsError((error as ApiError).response?.data?.detail || (error as Error).message || 'Failed to grant credits');
+      setGrantCreditsError(getApiErrorMessage(error, 'Failed to grant credits'));
     },
   });
 
@@ -177,6 +182,8 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                 </div>
               )}
             </div>
+          ) : balanceQuery.isError ? (
+            <QueryErrorState title="Couldn't load your credit balance" error={balanceQuery.error} onRetry={() => void balanceQuery.refetch()} retrying={balanceQuery.isFetching} />
           ) : (
             <div className="text-sm text-neutral-600 dark:text-neutral-400">Loading balance...</div>
           )}
@@ -237,7 +244,9 @@ export function CreditsTab({ isSuperAdmin }: Props) {
               </div>
             ))}
           </div>
-          {creditPackages.length === 0 && <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">No credit packages available. Contact support for custom pricing.</div>}
+          {packagesQuery.isError ? (
+            <QueryErrorState title="Couldn't load credit packages" error={packagesQuery.error} onRetry={() => void packagesQuery.refetch()} retrying={packagesQuery.isFetching} />
+          ) : packagesQuery.isSuccess && creditPackages.length === 0 && <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">No credit packages available. Contact support for custom pricing.</div>}
         </div>
 
         {/* Payment History */}
@@ -248,7 +257,9 @@ export function CreditsTab({ isSuperAdmin }: Props) {
               <CreditCard className="h-4 w-4" />Manage Billing
             </button>
           </div>
-          {paymentHistory.length > 0 ? (
+          {paymentsQuery.isError ? (
+            <QueryErrorState title="Couldn't load payment history" error={paymentsQuery.error} onRetry={() => void paymentsQuery.refetch()} retrying={paymentsQuery.isFetching} />
+          ) : paymentHistory.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead><tr className="border-b border-neutral-200 dark:border-neutral-700"><th className="text-left py-3 px-2 text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wider">Date</th><th className="text-left py-3 px-2 text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wider">Amount</th><th className="text-left py-3 px-2 text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wider">Credits</th><th className="text-left py-3 px-2 text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wider">Status</th></tr></thead>
@@ -293,7 +304,10 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                 </div>
               )}
             </div>
-          ) : <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">No transactions yet. Purchase credits to get started.</div>}
+          ) : transactionsQuery.isError ? null : <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">No transactions yet. Purchase credits to get started.</div>}
+          {transactionsQuery.isError && (
+            <QueryErrorState className="mt-4" title="Couldn't load your transactions" error={transactionsQuery.error} onRetry={() => void transactionsQuery.refetch()} retrying={transactionsQuery.isFetching} />
+          )}
         </div>
       </div>
 
