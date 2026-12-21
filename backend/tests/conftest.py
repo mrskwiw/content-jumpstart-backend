@@ -125,6 +125,10 @@ def _isolate_process_env(monkeypatch):
     if legacy is not None:
         monkeypatch.setattr(legacy, "_ENV_FILE", isolated)
     _guard_real_env_files(monkeypatch)
+    # Importing backend.main load_dotenv()s the developer's real backend/.env, so real
+    # search keys would otherwise reach every later test (order-dependent failures).
+    for name in _WEB_SEARCH_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
     saved = {name: os.environ.get(name) for name in _WEB_SEARCH_ENV_VARS}
     yield
     for name, value in saved.items():
