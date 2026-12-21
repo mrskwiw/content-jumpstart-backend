@@ -55,3 +55,41 @@ def _clear_instance_config_cache():
     invalidate_instance_config_cache()
     yield
     invalidate_instance_config_cache()
+
+
+#: Stub-provider switches. A module that loads a ``.env`` at import time (it was
+#: ``agent_cli_enhanced``) used to leak these into every later test, which then got the
+#: stub publisher instead of the fail-closed path they assert (final review B2).
+_DRY_RUN_VARS = ("DISTRIBUTION_DRY_RUN", "MEDIA_DRY_RUN", "ANALYTICS_DRY_RUN")
+
+#: Env vars ``settings_service._persist_to_env`` writes (web-search settings).
+_WEB_SEARCH_ENV_VARS = (
+    "WEB_SEARCH_PROVIDER",
+    "BRAVE_API_KEY",
+    "TAVILY_API_KEY",
+    "SERPAPI_API_KEY",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_process_env(monkeypatch, tmp_path):
+    """Keep tests out of the real environment and the developer's ``backend/.env``.
+
+    * Clears the ``*_DRY_RUN`` switches; tests that want a stub set them explicitly.
+    * Points ``settings_service._ENV_FILE`` at a path under ``tmp_path`` that does not
+      exist, so ``_persist_to_env`` can never rewrite ``project/backend/.env``.
+    * Snapshots the web-search env vars and restores them afterwards (``_persist_to_env``
+      writes ``os.environ`` directly, which monkeypatch would not undo).
+    """
+    for name in _DRY_RUN_VARS:
+        monkeypatch.delenv(name, raising=False)
+    from backend.services import settings_service
+
+    monkeypatch.setattr(settings_service, "_ENV_FILE", tmp_path / "isolated-settings.env")
+    saved = {name: os.environ.get(name) for name in _WEB_SEARCH_ENV_VARS}
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value

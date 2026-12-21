@@ -67,3 +67,38 @@ def _clear_instance_config_cache():
     invalidate_instance_config_cache()
     yield
     invalidate_instance_config_cache()
+
+
+_DRY_RUN_VARS = ("DISTRIBUTION_DRY_RUN", "MEDIA_DRY_RUN", "ANALYTICS_DRY_RUN")
+_WEB_SEARCH_ENV_VARS = (
+    "WEB_SEARCH_PROVIDER",
+    "BRAVE_API_KEY",
+    "TAVILY_API_KEY",
+    "SERPAPI_API_KEY",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_process_env(monkeypatch):
+    """Keep tests out of the real environment and ``backend/.env`` — see tests/conftest.py.
+
+    ``_ENV_FILE`` points at a path that never exists, so ``_persist_to_env`` can't
+    rewrite the developer's file; both import names of the module are patched because
+    this tree also puts ``backend/`` itself on ``sys.path``.
+    """
+    for name in _DRY_RUN_VARS:
+        monkeypatch.delenv(name, raising=False)
+    from backend.services import settings_service
+
+    isolated = temp_root / "isolated-settings-never-created.env"
+    monkeypatch.setattr(settings_service, "_ENV_FILE", isolated)
+    legacy = sys.modules.get("services.settings_service")
+    if legacy is not None:
+        monkeypatch.setattr(legacy, "_ENV_FILE", isolated)
+    saved = {name: os.environ.get(name) for name in _WEB_SEARCH_ENV_VARS}
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
