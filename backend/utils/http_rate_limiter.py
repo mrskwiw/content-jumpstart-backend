@@ -286,9 +286,9 @@ def reserve_login_mfa_attempt(user_id: str) -> int | None:
     return max(int(math.ceil(stats.reset_time - time.time())), 1)
 
 
-def _window_reset(request: Request, item: RateLimitItem) -> int:
+def _window_reset(request: Request, item: RateLimitItem) -> float:
     """
-    Return the epoch second at which the tripped fixed window resets.
+    Return the epoch time (seconds, fractional) at which the tripped fixed window resets.
 
     slowapi records the tripped limit's storage identifiers on
     ``request.state.view_rate_limit``. The four Limiter instances each own a storage,
@@ -301,7 +301,7 @@ def _window_reset(request: Request, item: RateLimitItem) -> int:
         item: The ``limits`` item that tripped.
 
     Returns:
-        Reset time as integer epoch seconds.
+        Reset time as epoch seconds (not rounded).
     """
     view = getattr(getattr(request, "state", None), "view_rate_limit", None)
     identifiers = list(view[1]) if view and len(view) > 1 else []
@@ -317,8 +317,8 @@ def _window_reset(request: Request, item: RateLimitItem) -> int:
                 )
                 break
             if stats.remaining == 0:
-                return int(math.ceil(stats.reset_time))
-    return int(time.time()) + int(item.get_expiry())
+                return float(stats.reset_time)
+    return float(int(time.time()) + int(item.get_expiry()))
 
 
 def rate_limit_exceeded_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -338,16 +338,19 @@ def rate_limit_exceeded_handler(request: Request, exc: Exception) -> JSONRespons
         A 429 JSON response with truthful ``Retry-After`` / ``X-RateLimit-*`` headers.
     """
     tripped = getattr(getattr(exc, "limit", None), "limit", None)
-    now = int(time.time())
+    now = time.time()
     if isinstance(tripped, RateLimitItem):
-        reset_at = max(_window_reset(request, tripped), now + 1)
+        reset = max(_window_reset(request, tripped), now + 1)
         limit_amount = str(tripped.amount)
         limit_text = str(tripped)
     else:  # defensive: an unexpected exception shape still yields a sane 429
-        reset_at = now + 60
+        reset = now + 60
         limit_amount = "0"
         limit_text = "unknown"
-    retry_after = reset_at - now
+    reset_at = int(math.ceil(reset))
+    # Measured from the unrounded times: rounding the reset up and ``now`` down could
+    # report a wait one second longer than the window itself.
+    retry_after = max(1, int(math.ceil(reset - now)))
 
     headers = {
         "Retry-After": str(retry_after),
