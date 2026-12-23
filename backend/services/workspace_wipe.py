@@ -100,6 +100,7 @@ TABLE_POLICY: Dict[str, Tuple[str, str]] = {
     "users": (WIPE, "accounts: names, emails, password hashes, MFA secrets"),
     "teams": (WIPE, _CUSTOMER),
     "team_members": (WIPE, _CUSTOMER),
+    "team_invites": (WIPE, "pending team invites: typed email addresses"),
     "revoked_tokens": (WIPE, "session revocations of wiped users"),
     "settings": (WIPE, "per-user settings incl. encrypted integration keys"),
     "platform_credentials": (WIPE, "encrypted social-platform OAuth tokens"),

@@ -204,6 +204,10 @@ def _erase_one(db: Session, user: User) -> None:
     uid = cast(str, user.id)
     _anonymize_audit_trail(db, uid, cast(str, user.email), cast(Optional[str], user.full_name))
     _hand_off_owned_teams(db, uid)
+    # BUGS #320: invites addressed to this person carry their email address.
+    from backend.services.team_invite_service import delete_invites_to
+
+    delete_invites_to(db, cast(str, user.email))
     for model in (Setting, PlatformCredential, TeamMember):
         db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
     # ORM delete, so each conversation's messages go with it (delete-orphan).

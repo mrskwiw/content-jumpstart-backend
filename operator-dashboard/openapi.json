@@ -1419,14 +1419,39 @@
         ]
       }
     },
-    "/api/teams/members": {
+    "/api/teams/invites": {
+      "get": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "List Invites",
+        "description": "The caller's team's pending, unexpired invites (owner/admin only).",
+        "operationId": "list_invites_api_teams_invites_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "Teams"
         ],
-        "summary": "Add Member",
-        "description": "Add a registered user to the caller's team (owner/admin only).\n\nAlways answers the same way for a valid request whether or not the address is registered\nor free (Bug #317), so it cannot be used to probe who has an account.",
-        "operationId": "add_member_api_teams_members_post",
+        "summary": "Create Invite",
+        "description": "Invite an email into the caller's team (owner/admin only).\n\nAlways ``202 {\"status\": \"invited\", \"invite\": {...}}`` for a valid role, whoever the\naddress belongs to; the member list changes only when the invitee accepts. Invalid\nrole \u2192 400; the team's pending-invite cap (50) \u2192 409. Rate limit: WRITE_LIMIT.",
+        "operationId": "create_invite_api_teams_invites_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1438,12 +1463,12 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamResponse"
+                  "$ref": "#/components/schemas/InviteCreatedResponse"
                 }
               }
             }
@@ -1464,6 +1489,218 @@
             "HTTPBearerWith401": []
           }
         ]
+      }
+    },
+    "/api/teams/members": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Add Member",
+        "description": "Alias of ``POST /invites`` kept for older clients: sends an invite, adds nobody.",
+        "operationId": "add_member_api_teams_members_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteCreatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
+    "/api/teams/invites/mine": {
+      "get": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "List My Invites",
+        "description": "Pending, unexpired invites addressed to the caller's account email.",
+        "operationId": "list_my_invites_api_teams_invites_mine_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyInviteListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
+    "/api/teams/invites/{invite_id}": {
+      "delete": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Revoke Invite",
+        "description": "Revoke one of the caller's team's pending invites (owner/admin). 404 otherwise.",
+        "operationId": "revoke_invite_api_teams_invites__invite_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/invites/{invite_id}/accept": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Accept Invite",
+        "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the email\nverification gate is on and the caller is unverified; 409 when the caller owns a\nteam that still has other members (or is already on the team). Old solo work stays\nprivate to the caller (Decision #213).",
+        "operationId": "accept_invite_api_teams_invites__invite_id__accept_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/invites/{invite_id}/decline": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Decline Invite",
+        "description": "Decline an invite addressed to the caller (same 404 rules as accept).",
+        "operationId": "decline_invite_api_teams_invites__invite_id__decline_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/teams/members/{user_id}": {
@@ -15730,6 +15967,92 @@
           "web_search": true
         }
       },
+      "InviteCreatedResponse": {
+        "properties": {
+          "status": {
+            "const": "invited",
+            "title": "Status",
+            "default": "invited"
+          },
+          "invite": {
+            "$ref": "#/components/schemas/InviteResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invite"
+        ],
+        "title": "InviteCreatedResponse",
+        "description": "The single answer to every valid invite (registered, unknown, member, re-invite)."
+      },
+      "InviteListResponse": {
+        "properties": {
+          "invites": {
+            "items": {
+              "$ref": "#/components/schemas/InviteResponse"
+            },
+            "type": "array",
+            "title": "Invites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invites"
+        ],
+        "title": "InviteListResponse"
+      },
+      "InviteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "invited_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "InviteResponse",
+        "description": "One invite as a manager sees it: only what a manager typed, nothing about accounts."
+      },
       "JobDetail": {
         "properties": {
           "id": {
@@ -16882,6 +17205,63 @@
         ],
         "title": "MetricsSummary",
         "description": "Overall application metrics"
+      },
+      "MyInviteListResponse": {
+        "properties": {
+          "invites": {
+            "items": {
+              "$ref": "#/components/schemas/MyInviteResponse"
+            },
+            "type": "array",
+            "title": "Invites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invites"
+        ],
+        "title": "MyInviteListResponse"
+      },
+      "MyInviteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "team_name": {
+            "type": "string",
+            "title": "Team Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "invited_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited By"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "team_name",
+          "role",
+          "expires_at"
+        ],
+        "title": "MyInviteResponse",
+        "description": "An invite addressed to the caller."
       },
       "MyTeamResponse": {
         "properties": {

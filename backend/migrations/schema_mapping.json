@@ -1,5 +1,5 @@
 {
-  "current_version": 12,
+  "current_version": 13,
   "version_migrations": {
     "1": {
       "description": "Add file_size_bytes to deliverables table",
@@ -242,6 +242,13 @@
             "default": null
           }
         ]
+      }
+    },
+    "13": {
+      "description": "BUGS #320: new table team_invites (pending team invites by email: team_id, normalised email, role, invited_by_user_id, status pending|accepted|declined|revoked, created_at/expires_at/responded_at TIMESTAMPTZ, partial unique index on (team_id, email) WHERE status = 'pending'). A new table, so existing databases get it whole from Base.metadata.create_all in init_db; on Postgres init_db also enables deny-all RLS on it. No columns to add.",
+      "team_invites": {
+        "create_table": "Base.metadata.create_all (init_db); see scripts/schema.sql",
+        "add_columns": []
       }
     }
   }

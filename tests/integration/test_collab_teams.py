@@ -183,14 +183,18 @@ def test_team_endpoints_flow(db_session):
     body = r.json()["team"]
     assert body["my_role"] == "owner" and len(body["members"]) == 1
 
-    # Owner adds the member as editor.
+    # Owner invites the member as editor (BUGS #320: an invite, accepted in-app).
     r = client.post(
         "/api/teams/members",
         json={"email": member.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    assert r.status_code == 201, r.text
-    assert any(m["user_id"] == member.id and m["role"] == "editor" for m in r.json()["members"])
+    assert r.status_code == 202, r.text
+    invite_id = r.json()["invite"]["id"]
+    r = client.post(f"/api/teams/invites/{invite_id}/accept", headers=_hdr(member.id))
+    assert r.status_code == 200, r.text
+    members = client.get("/api/teams/me", headers=_hdr(owner.id)).json()["team"]["members"]
+    assert any(m["user_id"] == member.id and m["role"] == "editor" for m in members)
 
     # Owner changes their role to viewer.
     r = client.patch(
@@ -272,17 +276,23 @@ def test_create_team_invalidates_resource_caches(db_session, monkeypatch):
 
 
 def test_solo_user_can_be_invited(db_session):
-    # The finding-1 fix: a normal (solo) registered user CAN be added to a team.
+    # The finding-1 fix: a normal (solo) registered user CAN join a team — by accepting
+    # the invite (BUGS #320).
     client = TestClient(app)
     owner = _mk_user(db_session, "cb-io", "cbio@example.com")
     team_service.ensure_personal_team(db_session, owner)
     invitee = _mk_user(db_session, "cb-inv", "cbinv@example.com")  # solo, invitable
     r = client.post(
-        "/api/teams/members",
+        "/api/teams/invites",
         json={"email": invitee.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    assert r.status_code == 201, r.text
+    assert r.status_code == 202, r.text
+    assert team_service.user_team_id(db_session, invitee.id) is None  # not until accepted
+    r = client.post(
+        f"/api/teams/invites/{r.json()['invite']['id']}/accept", headers=_hdr(invitee.id)
+    )
+    assert r.status_code == 200, r.text
     assert team_service.user_team_id(db_session, invitee.id) == team_service.user_team_id(
         db_session, owner.id
     )
@@ -388,9 +398,9 @@ def test_add_member_rejects_user_already_on_a_team(db_session):
         json={"email": other_owner.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    # Bug #317: indistinguishable from a successful invite (no registration probing),
-    # but the other team's owner is NOT moved.
-    assert r.status_code == 201
+    # Bug #317/#320: indistinguishable from any other invite (no registration probing),
+    # and the other team's owner is NOT moved.
+    assert r.status_code == 202
     assert team_service.user_team_id(db_session, other_owner.id) != team_service.user_team_id(
         db_session, owner.id
     )

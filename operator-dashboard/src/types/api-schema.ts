@@ -905,6 +905,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invites
+         * @description The caller's team's pending, unexpired invites (owner/admin only).
+         */
+        get: operations["list_invites_api_teams_invites_get"];
+        put?: never;
+        /**
+         * Create Invite
+         * @description Invite an email into the caller's team (owner/admin only).
+         *
+         *     Always ``202 {"status": "invited", "invite": {...}}`` for a valid role, whoever the
+         *     address belongs to; the member list changes only when the invitee accepts. Invalid
+         *     role → 400; the team's pending-invite cap (50) → 409. Rate limit: WRITE_LIMIT.
+         */
+        post: operations["create_invite_api_teams_invites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/members": {
         parameters: {
             query?: never;
@@ -916,12 +944,94 @@ export interface paths {
         put?: never;
         /**
          * Add Member
-         * @description Add a registered user to the caller's team (owner/admin only).
-         *
-         *     Always answers the same way for a valid request whether or not the address is registered
-         *     or free (Bug #317), so it cannot be used to probe who has an account.
+         * @description Alias of ``POST /invites`` kept for older clients: sends an invite, adds nobody.
          */
         post: operations["add_member_api_teams_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Invites
+         * @description Pending, unexpired invites addressed to the caller's account email.
+         */
+        get: operations["list_my_invites_api_teams_invites_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/{invite_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Invite
+         * @description Revoke one of the caller's team's pending invites (owner/admin). 404 otherwise.
+         */
+        delete: operations["revoke_invite_api_teams_invites__invite_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/{invite_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invite
+         * @description Accept an invite addressed to the caller and move into that team.
+         *
+         *     404 unless it is the caller's pending, unexpired invite; 403 when the email
+         *     verification gate is on and the caller is unverified; 409 when the caller owns a
+         *     team that still has other members (or is already on the team). Old solo work stays
+         *     private to the caller (Decision #213).
+         */
+        post: operations["accept_invite_api_teams_invites__invite_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/{invite_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Invite
+         * @description Decline an invite addressed to the caller (same 404 rules as accept).
+         */
+        post: operations["decline_invite_api_teams_invites__invite_id__decline_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6947,6 +7057,50 @@ export interface components {
              */
             anthropic: boolean;
         };
+        /**
+         * InviteCreatedResponse
+         * @description The single answer to every valid invite (registered, unknown, member, re-invite).
+         */
+        InviteCreatedResponse: {
+            /**
+             * Status
+             * @default invited
+             * @constant
+             */
+            status: "invited";
+            invite: components["schemas"]["InviteResponse"];
+        };
+        /** InviteListResponse */
+        InviteListResponse: {
+            /** Invites */
+            invites: components["schemas"]["InviteResponse"][];
+        };
+        /**
+         * InviteResponse
+         * @description One invite as a manager sees it: only what a manager typed, nothing about accounts.
+         */
+        InviteResponse: {
+            /** Id */
+            id: string;
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /** Status */
+            status: string;
+            /** Invited By */
+            invited_by?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** JobDetail */
         JobDetail: {
             /** Id */
@@ -7314,6 +7468,30 @@ export interface components {
             error_rate: number;
             /** Endpoints Tracked */
             endpoints_tracked: number;
+        };
+        /** MyInviteListResponse */
+        MyInviteListResponse: {
+            /** Invites */
+            invites: components["schemas"]["MyInviteResponse"][];
+        };
+        /**
+         * MyInviteResponse
+         * @description An invite addressed to the caller.
+         */
+        MyInviteResponse: {
+            /** Id */
+            id: string;
+            /** Team Name */
+            team_name: string;
+            /** Role */
+            role: string;
+            /** Invited By */
+            invited_by?: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /**
          * MyTeamResponse
@@ -10228,6 +10406,59 @@ export interface operations {
             };
         };
     };
+    list_invites_api_teams_invites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteListResponse"];
+                };
+            };
+        };
+    };
+    create_invite_api_teams_invites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_member_api_teams_members_post: {
         parameters: {
             query?: never;
@@ -10242,12 +10473,125 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamResponse"];
+                    "application/json": components["schemas"]["InviteCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_invites_api_teams_invites_mine_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyInviteListResponse"];
+                };
+            };
+        };
+    };
+    revoke_invite_api_teams_invites__invite_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invite_api_teams_invites__invite_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_invite_api_teams_invites__invite_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

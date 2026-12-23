@@ -28,7 +28,7 @@ from .stripe_payment import StripeCustomer, StripePayment
 from .audit_log import AuditLog
 from .deletion_audit_log import DeletionAuditLog
 from .revoked_token import RevokedToken
-from .team import Team, TeamMember
+from .team import Team, TeamInvite, TeamMember
 from .comment import Comment
 from .post_approval import PostApproval
 from .client_keywords import ClientKeyword
@@ -64,6 +64,7 @@ __all__ = [
     "RevokedToken",
     "Team",
     "TeamMember",
+    "TeamInvite",
     "Comment",
     "PostApproval",
     "ClientKeyword",

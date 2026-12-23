@@ -64,6 +64,26 @@ CREATE TABLE IF NOT EXISTS team_members (
 CREATE INDEX IF NOT EXISTS idx_team_members_team ON team_members(team_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id);
 
+-- BUGS #320 (app schema v13): pending team invites. Stored for any address, so
+-- inviting never reveals who has an account; the invitee accepts in-app. Expiry is
+-- derived (expires_at < now()); at most one pending row per (team, email).
+CREATE TABLE IF NOT EXISTS team_invites (
+    id                  TEXT PRIMARY KEY,                    -- tinv-<hex12>
+    team_id             TEXT NOT NULL REFERENCES teams(id),
+    email               TEXT NOT NULL,                       -- trimmed, lower-case
+    role                VARCHAR(16) NOT NULL DEFAULT 'viewer', -- admin|editor|viewer
+    invited_by_user_id  TEXT NOT NULL REFERENCES users(id),
+    status              VARCHAR(16) NOT NULL DEFAULT 'pending', -- pending|accepted|declined|revoked
+    created_at          TIMESTAMP WITH TIME ZONE NOT NULL,
+    expires_at          TIMESTAMP WITH TIME ZONE NOT NULL,
+    responded_at        TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS ix_team_invites_team_id    ON team_invites(team_id);
+CREATE INDEX IF NOT EXISTS ix_team_invites_email      ON team_invites(email);
+CREATE INDEX IF NOT EXISTS ix_team_invites_invited_by_user_id ON team_invites(invited_by_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_team_invites_pending
+    ON team_invites(team_id, email) WHERE status = 'pending';
+
 CREATE TABLE IF NOT EXISTS credit_packages (
     id           TEXT PRIMARY KEY,
     name         VARCHAR(255) NOT NULL,
@@ -851,6 +871,7 @@ ALTER TABLE media_assets          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE revoked_tokens        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teams                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_members          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE team_invites          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE post_approvals        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE request_records       ENABLE ROW LEVEL SECURITY;

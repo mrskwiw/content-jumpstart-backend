@@ -219,6 +219,24 @@ def ensure_media_visual_columns(conn, inspector) -> None:
             print(f">> Index idx_media_jobs_post_id not created: {e}")
 
 
+def ensure_team_invites_rls(conn, dialect: str, tables: set) -> None:
+    """Enable deny-all RLS on ``team_invites`` (BUGS #320) on Postgres. Idempotent.
+
+    create_all builds the table on existing databases but not its RLS, which every other
+    table gets from schema.sql. A failure is logged and the boot continues.
+    """
+    from sqlalchemy import text
+
+    if dialect != "postgresql" or "team_invites" not in tables:
+        return
+    try:
+        conn.execute(text("ALTER TABLE team_invites ENABLE ROW LEVEL SECURITY"))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print(f">> RLS on team_invites not enabled: {e}")
+
+
 def init_db():
     """
     Initialize database by creating all tables.
@@ -747,6 +765,7 @@ def init_db():
                         print(f">> Migration for {_tbl}.team_id failed: {e}")
 
         ensure_media_visual_columns(conn, inspector)
+        ensure_team_invites_rls(conn, engine.dialect.name, set(inspector.get_table_names()))
 
         # BUGS #286 backstop: at most one refund per generation run, whichever path
         # (worker partial, worker failure, reconciler) records it first. Idempotent,

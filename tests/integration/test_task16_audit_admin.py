@@ -209,8 +209,12 @@ def test_team_invite_does_not_reveal_registration(client, db_session):
         json={"email": "nobody@example.com", "role": "viewer"},
         headers=_hdr("t16-to"),
     )
-    assert known.status_code == unknown.status_code == 201
+    assert known.status_code == unknown.status_code == 202
     assert "No registered user" not in unknown.text
+    # BUGS #320: same body shape either way, and nobody is added to the member list
+    assert sorted(known.json()) == sorted(unknown.json())
+    assert sorted(known.json()["invite"]) == sorted(unknown.json()["invite"])
+    assert team_service.get_membership(db_session, "t16-reg") is None
     # an invalid role is rejected the same way whoever the email belongs to
     for email in ("t16-reg@example.com", "nobody@example.com"):
         bad = client.post(
@@ -299,19 +303,23 @@ def test_files_zip_reports_what_it_really_contains(client, db_session, monkeypat
 # ── Task 16 fix round 1 ─────────────────────────────────────────────────────
 
 
-def test_refused_team_invite_is_logged_not_swallowed(client, db_session, caplog):
+def test_invite_to_someone_on_another_team_is_a_pending_invite(client, db_session):
+    # BUGS #320 replaced the immediate add (which had to refuse busy users and log why):
+    # the invite is stored for them to accept, and they are not moved.
+    from backend.models.team import TeamInvite
+
     owner = _user(db_session, "t16-lo")
     team_service.ensure_personal_team(db_session, owner)
     other = _user(db_session, "t16-busy")
-    team_service.ensure_personal_team(db_session, other)  # already on a team
-    with caplog.at_level("INFO", logger="backend.routers.teams"):
-        r = client.post(
-            "/api/teams/members",
-            json={"email": "t16-busy@example.com", "role": "viewer"},
-            headers=_hdr("t16-lo"),
-        )
-    assert r.status_code == 201  # still the generic answer
-    assert any("already belongs to a team" in rec.getMessage() for rec in caplog.records)
+    other_team = team_service.ensure_personal_team(db_session, other)  # already on a team
+    r = client.post(
+        "/api/teams/members",
+        json={"email": "t16-busy@example.com", "role": "viewer"},
+        headers=_hdr("t16-lo"),
+    )
+    assert r.status_code == 202  # still the generic answer
+    assert team_service.user_team_id(db_session, other.id) == other_team.id
+    assert db_session.query(TeamInvite).filter_by(email="t16-busy@example.com").count() == 1
 
 
 def test_creating_a_superuser_is_a_security_event(client, db_session):
