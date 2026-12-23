@@ -62,8 +62,10 @@ export default function YourInvitations({
     },
     onError: (err: unknown) => {
       setAcceptError(getApiErrorMessage(err, 'Failed to accept the invitation'));
-      // The invite may have changed (e.g. a new role): show its current terms.
-      void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.myInvites });
+      // The invite may have changed (e.g. a new role) — the dialog re-reads its terms
+      // from the refreshed list — and on a lost response the switch may already have
+      // committed, so the team itself is re-fetched too.
+      void queryClient.invalidateQueries({ queryKey: ['team'] });
     },
   });
 
@@ -84,7 +86,9 @@ export default function YourInvitations({
   };
 
   const invites = data?.invites ?? [];
-  if (invites.length === 0) return null;
+  // The dialog shows (and submits) the invite's current terms, not a stale snapshot.
+  const shown = confirming ? (invites.find((i) => i.id === confirming.id) ?? confirming) : null;
+  if (invites.length === 0 && !confirming) return null;
 
   return (
     <section
@@ -138,17 +142,17 @@ export default function YourInvitations({
       </ul>
 
       <AccessibleOverlay
-        open={confirming !== null}
+        open={shown !== null}
         onClose={closeConfirm}
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       >
-        {confirming && (
+        {shown && (
           <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-neutral-900">
             <OverlayTitle className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              Join {confirming.team_name}?
+              Join {shown.team_name}?
             </OverlayTitle>
             <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
-              {acceptConfirmText(confirming, currentTeamName)}
+              {acceptConfirmText(shown, currentTeamName)}
             </p>
             {currentTeamDisbands && currentTeamName && (
               <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">
@@ -170,7 +174,7 @@ export default function YourInvitations({
               </button>
               <button
                 type="button"
-                onClick={() => accept.mutate(confirming)}
+                onClick={() => accept.mutate(shown)}
                 disabled={accept.isPending}
                 className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
               >
