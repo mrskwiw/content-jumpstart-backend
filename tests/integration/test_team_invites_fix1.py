@@ -327,7 +327,7 @@ def test_accept_refuses_when_the_current_team_differs_from_expected(client, db_s
     assert r.status_code == 409
     r = client.post(
         f"/api/teams/invites/{inv['id']}/accept",
-        json={"expected_team_id": new_team.id},
+        json={"expected_team_id": new_team.id, "expected_disband": True},
         headers=_hdr(invitee.id),
     )
     assert r.status_code == 200, r.text
@@ -354,7 +354,7 @@ def test_service_compares_expected_team_under_the_lock(db_session):
     with pytest.raises(team_invite_service.InviteConflict):
         team_invite_service.accept(db_session, inv.id, invitee, expected_team_id=None)
     # omitted (the default) skips the check
-    result = team_invite_service.accept(db_session, inv.id, invitee)
+    result = team_invite_service.accept(db_session, inv.id, invitee, expected_disband=True)
     assert result.invite.status == "accepted"
 
 
@@ -440,7 +440,11 @@ def test_accept_that_disbands_a_solo_team_audits_the_disband(client, db_session)
     old_team = team_service.ensure_personal_team(db_session, invitee)
     old_team_id, old_name = old_team.id, old_team.name
     inv = _invite(client, owner.id, invitee.email).json()["invite"]
-    r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(invitee.id))
+    r = client.post(
+        f"/api/teams/invites/{inv['id']}/accept",
+        json={"expected_disband": True},
+        headers=_hdr(invitee.id),
+    )
     assert r.status_code == 200, r.text
     db_session.expire_all()
     rows = (

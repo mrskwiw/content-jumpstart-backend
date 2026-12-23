@@ -137,7 +137,9 @@ def test_accept_disbands_a_solo_personal_team_on_postgres(pg):
         assert {db.get(Client, i).team_id for i in client_ids} == {old_team_id}
 
         inv = team_invite_service.create_or_refresh(db, team_id, mover.email, "editor", owner)
-        result = team_invite_service.accept(db, inv.id, mover, expected_team_id=old_team_id)
+        result = team_invite_service.accept(
+            db, inv.id, mover, expected_team_id=old_team_id, expected_disband=True
+        )
         assert result.left_team_id == old_team_id and result.disbanded_team_name
 
         db.expire_all()

@@ -492,3 +492,54 @@ describe('fix round 1', () => {
     expect(within(section).getByText('Globex')).toBeInTheDocument();
   });
 });
+
+describe('review of ff00c5f: the dialog is bound to the team terms it showed', () => {
+  const SOLO_OWNER = {
+    team: { ...OWNER_TEAM.team, members: [OWNER_TEAM.team.members[0]] },
+  };
+
+  async function openAccept() {
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    return screen.findByRole('dialog');
+  }
+
+  it('a team refresh that would now disband asks for review before accepting', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
+    const { client } = renderTeam();
+    const dialog = await openAccept();
+    expect(dialog).not.toHaveTextContent(/it will be deleted/);
+
+    // the teammate leaves while the dialog is open: accepting would now delete the team
+    api.getMyTeam.mockResolvedValue(SOLO_OWNER as never);
+    await client.invalidateQueries({ queryKey: ['team', 'me'] });
+    await within(dialog).findByText(/your team changed/i);
+    expect(dialog).not.toHaveTextContent(/it will be deleted/);
+    const accept = within(dialog).getByRole('button', { name: 'Accept and switch teams' });
+    expect(accept).toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review the change' }));
+    expect(dialog).toHaveTextContent(/it will be deleted/);
+    expect(accept).toBeEnabled();
+    fireEvent.click(accept);
+    await waitFor(() =>
+      expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1', true)
+    );
+  });
+
+  it('a sole owner of an unnamed team still sees the deletion warning', async () => {
+    api.getMyTeam.mockResolvedValue({ team: { ...SOLO_OWNER.team, name: '' } } as never);
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
+    renderTeam();
+    const dialog = await openAccept();
+    expect(dialog).toHaveTextContent(
+      "You're the only member of your current team, so it will be deleted"
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() =>
+      expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1', true)
+    );
+  });
+});

@@ -103,14 +103,32 @@ def test_accept_refuses_when_a_warned_disband_would_no_longer_happen(client, db_
     assert r.status_code == 409, r.text
 
 
-def test_service_skips_the_disband_check_when_not_given(db_session):
+def test_disbanding_needs_explicit_consent_even_without_a_body(client, db_session):
+    # an older dashboard (or any client) that sends no flag can't delete a team
     owner = _user(db_session, "rv-o2")
     solo = _user(db_session, "rv-s2")
-    team = team_service.create_team(db_session, owner, "Target")
-    team_service.ensure_personal_team(db_session, solo)
-    inv = team_invite_service.create_or_refresh(db_session, team.id, solo.email, "viewer", owner)
-    result = team_invite_service.accept(db_session, inv.id, solo)
-    assert result.disbanded_team_name is not None
+    team_service.create_team(db_session, owner, "Target")
+    own = team_service.ensure_personal_team(db_session, solo)
+    inv = _invite(client, owner.id, solo.email).json()["invite"]
+    r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(solo.id))
+    assert r.status_code == 409, r.text
+    db_session.expire_all()
+    assert db_session.get(Team, own.id) is not None
+    with pytest.raises(team_invite_service.InviteConflict):
+        team_invite_service.accept(db_session, inv["id"], solo)
+
+
+def test_a_non_destructive_switch_still_works_without_a_body(client, db_session):
+    owner = _user(db_session, "rv-o3")
+    editor = _user(db_session, "rv-e3")
+    other = _user(db_session, "rv-x3")
+    team = team_service.create_team(db_session, owner, "Shared")
+    team_service._add_member(db_session, team.id, editor, "editor")
+    target = team_service.create_team(db_session, other, "Target")
+    inv = _invite(client, other.id, editor.email).json()["invite"]
+    r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(editor.id))
+    assert r.status_code == 200, r.text
+    assert team_service.user_team_id(db_session, editor.id) == target.id
 
 
 # ── re-invite after expiry: decline must not change the answer ──────────────────

@@ -383,7 +383,8 @@ def accept(
             (``None`` = no team); compared under the lock. Omit to skip the check.
         expected_disband: whether the caller was warned that accepting disbands their
             current team (they are its sole owner). Compared under the lock, so leaving
-            a team can't turn into deleting it, nor the reverse. None skips the check.
+            a team can't turn into deleting it, nor the reverse. A disband needs it to be
+            True; None skips the check only for a switch that deletes nothing.
 
     Raises:
         InviteNotFound: not the caller's pending, unexpired invite.
@@ -432,7 +433,8 @@ def accept(
             raise InviteConflict("Transfer ownership of your current team first")
     # Past the check above, an owner is alone in their team: accepting disbands it.
     would_disband = current is not None and current.role == ROLE_OWNER
-    if expected_disband is not None and expected_disband != would_disband:
+    # Deleting a team needs explicit consent: a missing flag never authorises it.
+    if (expected_disband is not None or would_disband) and expected_disband != would_disband:
         change = "now disband" if would_disband else "no longer disband"
         raise InviteConflict(
             f"Your team changed since you opened this invitation: accepting would {change} "

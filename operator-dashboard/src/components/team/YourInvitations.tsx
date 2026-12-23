@@ -24,6 +24,19 @@ export interface YourInvitationsProps {
   currentTeamDisbands?: boolean;
 }
 
+/** The user's team as the confirmation showed it; Accept submits exactly these terms. */
+interface TeamTerms {
+  id: string | null;
+  name: string | null;
+  owns: boolean;
+  disbands: boolean;
+}
+
+/** Whether two snapshots of the user's team differ in anything the dialog shows or sends. */
+function termsDiffer(a: TeamTerms, b: TeamTerms): boolean {
+  return a.id !== b.id || a.name !== b.name || a.owns !== b.owns || a.disbands !== b.disbands;
+}
+
 /**
  * "Your invitations" (BUGS #320): every invite addressed to the signed-in user, with
  * Accept (confirmed in a dialog, since it moves them between teams) and Decline.
@@ -41,6 +54,15 @@ export default function YourInvitations({
 }: YourInvitationsProps) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<MyTeamInvite | null>(null);
+  // The team terms the open dialog showed. A background refresh never changes what an
+  // Accept click authorises: if the live team differs, Accept waits for a review.
+  const [shownTerms, setShownTerms] = useState<TeamTerms | null>(null);
+  const liveTerms: TeamTerms = {
+    id: currentTeamId,
+    name: currentTeamName,
+    owns: ownsCurrentTeam,
+    disbands: currentTeamDisbands,
+  };
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
   const { data, isError, refetch, isFetching } = useQuery({
@@ -63,11 +85,11 @@ export default function YourInvitations({
   };
 
   const accept = useMutation({
-    mutationFn: (invite: MyTeamInvite) =>
-      // The disband flag is the one the dialog is showing, so the server can refuse
-      // (409) if accepting would now delete a team the user wasn't warned about.
-      teamsApi.acceptInvite(invite.id, invite.role, currentTeamId, currentTeamDisbands),
-    onSuccess: (_res, invite) => {
+    // The team id and disband flag are the ones the dialog showed, so the server can
+    // refuse (409) if accepting would now delete a team the user wasn't warned about.
+    mutationFn: ({ invite, terms }: { invite: MyTeamInvite; terms: TeamTerms }) =>
+      teamsApi.acceptInvite(invite.id, invite.role, terms.id, terms.disbands),
+    onSuccess: (_res, { invite }) => {
       setConfirming(null);
       setAcceptError(null);
       void resetAfterSwitch();
@@ -103,6 +125,7 @@ export default function YourInvitations({
   /** Close the confirm dialog and forget any error it showed. */
   const closeConfirm = () => {
     setConfirming(null);
+    setShownTerms(null);
     setAcceptError(null);
   };
 
@@ -112,6 +135,9 @@ export default function YourInvitations({
   const fresh = confirming ? invites.find((i) => i.id === confirming.id) : undefined;
   const gone = confirming !== null && data !== undefined && fresh === undefined;
   const changed = confirming !== null && fresh !== undefined && fresh.role !== confirming.role;
+  const teamChanged = shownTerms !== null && termsDiffer(shownTerms, liveTerms);
+  // An unnamed team still gets the leave/delete copy, under a generic name.
+  const shownTeamName = shownTerms?.id ? shownTerms.name || 'your current team' : null;
 
   // Never present a failed load as "no invitations": say so and offer a retry.
   const errorAlert = isError ? (
@@ -168,6 +194,7 @@ export default function YourInvitations({
                 onClick={() => {
                   setAcceptError(null);
                   setConfirming(inv);
+                  setShownTerms(liveTerms);
                 }}
                 aria-label={`Accept invite to ${inv.team_name}`}
                 className="rounded-md bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700"
@@ -199,12 +226,29 @@ export default function YourInvitations({
               Join {confirming.team_name}?
             </OverlayTitle>
             <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
-              {acceptConfirmText(confirming, currentTeamName, ownsCurrentTeam)}
+              {acceptConfirmText(confirming, shownTeamName, shownTerms?.owns ?? false)}
             </p>
-            {currentTeamDisbands && currentTeamName && (
+            {shownTerms?.disbands && (
               <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">
-                {disbandNotice(currentTeamName)}
+                {disbandNotice(shownTeamName ?? 'your current team')}
               </p>
+            )}
+            {teamChanged && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+                  Your team changed since you opened this invitation.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAcceptError(null);
+                    setShownTerms(liveTerms);
+                  }}
+                  className="text-sm font-medium text-primary-700 underline dark:text-primary-300"
+                >
+                  Review the change
+                </button>
+              </div>
             )}
             {changed && fresh && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -243,8 +287,10 @@ export default function YourInvitations({
               </button>
               <button
                 type="button"
-                onClick={() => accept.mutate(confirming)}
-                disabled={accept.isPending || changed || gone}
+                onClick={() => {
+                  if (shownTerms) accept.mutate({ invite: confirming, terms: shownTerms });
+                }}
+                disabled={accept.isPending || changed || gone || teamChanged || !shownTerms}
                 className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
               >
                 Accept and switch teams
