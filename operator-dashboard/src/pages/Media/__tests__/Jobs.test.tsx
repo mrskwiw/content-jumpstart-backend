@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import MediaJobs from '@/pages/Media/Jobs';
 import { mediaApi, MediaJob } from '@/api/media';
 import { distributionApi } from '@/api/distribution';
@@ -53,13 +53,14 @@ describe('MediaJobs display (Bug #307)', () => {
     renderPage();
     await screen.findAllByText('Talking Head');
     expect(screen.queryByText(/HEYGEN_API_KEY/)).not.toBeInTheDocument();
-    expect(screen.getByText(/isn't set up on this workspace/i)).toBeInTheDocument();
+    // Shown on the stage and, since the run has settled, in the run's Failed summary (issue-006).
+    expect(screen.getAllByText(/isn't set up on this workspace/i).length).toBeGreaterThan(0);
   });
 
   it('keeps other error messages as-is', async () => {
     (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ error_message: 'Render timed out' })]);
     renderPage();
-    expect(await screen.findByText('Render timed out')).toBeInTheDocument();
+    expect((await screen.findAllByText('Render timed out')).length).toBeGreaterThan(0);
   });
 });
 
@@ -154,5 +155,65 @@ describe('MediaJobs: Retry and dry-run downloads (Bug #311)', () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/dry run: no file was produced/i)),
     );
+  });
+});
+
+describe('MediaJobs: a finished run with a failed stage reads Failed (issue-006)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('shows an aggregate Failed status with the first error, and no Cancel run', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'b', stage_index: 1, status: 'failed', error_message: 'Upstream stage a failed; pipeline cannot continue.' }),
+      job({ id: 'a', stage_index: 0, status: 'failed', error_message: 'Render timed out' }),
+    ]);
+    renderPage();
+    const summary = await screen.findByTestId('run-status-run1');
+    expect(summary).toHaveTextContent(/failed/i);
+    expect(summary).toHaveTextContent('Render timed out');
+    expect(screen.queryByRole('button', { name: /cancel run/i })).not.toBeInTheDocument();
+  });
+
+  it('does not say Failed while a stage is still active', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed', error_message: 'Render timed out' }),
+      job({ id: 'b', stage_index: 1, status: 'awaiting_dependency', error_message: undefined }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByTestId('run-status-run1')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel run/i })).toBeInTheDocument();
+  });
+
+  it('treats a submitting stage as active', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed', error_message: 'Render timed out' }),
+      job({ id: 'b', stage_index: 1, status: 'submitting', error_message: undefined }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByTestId('run-status-run1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel run/i })).toBeInTheDocument();
+  });
+
+  it('stops polling once every stage is terminal', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed', error_message: 'Render timed out' }),
+      job({ id: 'b', stage_index: 1, status: 'failed', error_message: 'Upstream failed' }),
+    ]);
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+    try {
+      renderPage();
+      await screen.findByTestId('run-status-run1');
+      const calls = (mediaApi.jobs as jest.Mock).mock.calls.length;
+      await act(async () => {
+        jest.advanceTimersByTime(20000);
+      });
+      expect((mediaApi.jobs as jest.Mock).mock.calls.length).toBe(calls);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

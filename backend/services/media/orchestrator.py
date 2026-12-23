@@ -689,7 +689,10 @@ def _fail_descendants(db: Session, job: MediaJob) -> None:
 def _apply_result(db: Session, job: MediaJob, result) -> MediaJob:
     """Fold a provider `MediaResult` into a job's state (+ chain on completion)."""
     if not result.ok:
-        return _mark_failed(db, job, result.error, terminal=False)
+        # A failure a retry can't fix (missing/invalid key, no such integration, bad
+        # spec) is terminal now, so its dependents fail with it instead of waiting
+        # through MAX_RETRIES worker ticks — or forever, with no worker (issue-006).
+        return _mark_failed(db, job, result.error, terminal=not result.retryable)
 
     if result.external_id:
         job.external_id = result.external_id
@@ -880,6 +883,26 @@ def _asset_key_of(db: Session, dep: Optional[MediaJob]) -> Optional[str]:
     return asset.url if asset else None
 
 
+def _is_terminal_failure(job: Optional[MediaJob]) -> bool:
+    """True when a dependency can never produce its output.
+
+    Canceled, missing, or failed with no retry left (retries exhausted or aged past
+    RETRY_HORIZON) — the same test `_reconcile_orphans` and the refund sweep use. A
+    failed job the worker may still retry is NOT terminal: its dependents must wait.
+
+    Args:
+        job: The dependency, or None when it no longer exists.
+
+    Returns:
+        Whether the dependency is permanently unable to finish.
+    """
+    if job is None or job.status == "canceled":
+        return True
+    if job.status != "failed":
+        return False
+    return (job.retry_count or 0) >= MAX_RETRIES or _past_retry_horizon(job)
+
+
 def _promote_fanin(db: Session, limit: int = 100) -> int:
     """Advance fan-in stages whose dependencies have resolved.
 
@@ -904,9 +927,7 @@ def _promote_fanin(db: Session, limit: int = 100) -> int:
         if not deps:
             continue  # linear job — handled by _unblock_child, not the sweep
         dep_jobs = {d.id: d for d in db.query(MediaJob).filter(MediaJob.id.in_(deps)).all()}
-        if any(
-            dep_jobs.get(d) is None or dep_jobs[d].status in ("failed", "canceled") for d in deps
-        ):
+        if any(_is_terminal_failure(dep_jobs.get(d)) for d in deps):
             _mark_failed(
                 db,
                 job,
@@ -1298,6 +1319,56 @@ def _reconcile_orphans(db: Session, limit: int = 25) -> int:
     return reconciled
 
 
+def _expire_aged_failures(db: Session, limit: int = 25) -> int:
+    """Make failed jobs that aged past RETRY_HORIZON terminal, then cascade.
+
+    The retry loop only re-queues failures created inside the horizon, so an older
+    failure with retries left would otherwise sit at `retry_count < MAX_RETRIES`
+    forever: never retried, never terminal (issue-006). Each job is flipped with a
+    conditional UPDATE (a concurrent tick can't double-handle it), keeping its
+    original error, then `_fail_descendants` fails its linear subtree; the fan-in
+    sweep in the same tick fails its fan-in dependents.
+
+    Args:
+        db: Database session.
+        limit: Most jobs to expire in one call.
+
+    Returns:
+        How many jobs were made terminal.
+    """
+    cutoff = _now() - RETRY_HORIZON
+    aged = (
+        db.query(MediaJob.id)
+        .filter(
+            MediaJob.status == "failed",
+            MediaJob.retry_count < MAX_RETRIES,
+            MediaJob.created_at < cutoff,
+        )
+        .limit(limit)
+        .all()
+    )
+    expired = 0
+    for (job_id,) in aged:
+        res = db.execute(
+            update(MediaJob)
+            .where(
+                MediaJob.id == job_id,
+                MediaJob.status == "failed",
+                MediaJob.retry_count < MAX_RETRIES,
+            )
+            .values(retry_count=MAX_RETRIES)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if getattr(res, "rowcount", 0) == 1:
+            expired += 1
+            job = db.get(MediaJob, job_id)
+            if job is not None:
+                db.refresh(job)
+                _fail_descendants(db, job)
+    return expired
+
+
 def process_due(db: Session, limit: int = 25) -> dict:
     """Advance queued/processing jobs and retry recent failures.
 
@@ -1316,7 +1387,10 @@ def process_due(db: Session, limit: int = 25) -> dict:
         "promoted": 0,
     }
 
-    # Self-healing sweep first: fail any linear stage stranded behind a parent that
+    # Failures past the retry horizon are terminal from here on (issue-006), so the
+    # sweeps below see them as terminal parents/deps.
+    summary["expired"] = _expire_aged_failures(db, limit)
+    # Self-healing sweep: fail any linear stage stranded behind a parent that
     # has already terminally failed/canceled. Covers a cascade interrupted mid-walk
     # (crash) and orphans that predate the cascade logic — the pipeline reconciles
     # itself instead of relying on one uninterrupted transaction.

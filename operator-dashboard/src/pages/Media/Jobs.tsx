@@ -20,8 +20,21 @@ const STATUS: Record<string, BadgeProps['variant']> = {
   failed: 'danger',
   canceled: 'default',
 };
-const ACTIVE = new Set(['queued', 'processing', 'awaiting_dependency']);
+// `submitting` is the brief claim while a stage is handed to its provider: still in flight.
+const ACTIVE = new Set(['queued', 'submitting', 'processing', 'awaiting_dependency']);
 const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
+
+/**
+ * The run-level failure to show once a run has settled (issue-006).
+ *
+ * @param stages - The run's stages, in stage order.
+ * @returns The first failed stage when no stage is still active and at least one failed;
+ *   otherwise `undefined` (the run is still going, or it finished without a failure).
+ */
+function runFailure(stages: MediaJob[]): MediaJob | undefined {
+  if (stages.some((s) => ACTIVE.has(s.status))) return undefined;
+  return stages.find((s) => s.status === 'failed');
+}
 
 export default function MediaJobs() {
   const qc = useQueryClient();
@@ -136,6 +149,7 @@ export default function MediaJobs() {
           const pipeline = humanizeEnum(stages[0]?.pipeline ?? 'pipeline');
           const anyActive = stages.some((s) => ACTIVE.has(s.status));
           const canRetry = !anyActive && stages.some((s) => s.status === 'failed' || s.status === 'canceled');
+          const failure = runFailure(stages);
           const totalCents = stages.reduce((sum, s) => sum + (s.cost_cents ?? 0), 0);
           return (
             <Card key={runId}>
@@ -171,6 +185,19 @@ export default function MediaJobs() {
                 )}
               </CardHeader>
               <CardContent>
+                {failure && (
+                  <div
+                    data-testid={`run-status-${runId}`}
+                    className="mb-3 flex items-start gap-2 rounded-md bg-red-50 p-2.5 dark:bg-red-950/40"
+                  >
+                    <Badge variant="danger">Failed</Badge>
+                    <p className="min-w-0 text-sm text-red-700 dark:text-red-300">
+                      {failure.error_message
+                        ? friendlyJobError(failure.error_message)
+                        : 'A stage failed, so this run stopped.'}
+                    </p>
+                  </div>
+                )}
                 <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
                   {stages.map((s) => (
                     <li key={s.id} className="flex items-center justify-between gap-4 py-2.5">

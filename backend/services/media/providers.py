@@ -52,6 +52,10 @@ class MediaResult:
     duration_s: Optional[int] = None  # produced media duration, when known
     mime: Optional[str] = None
     error: Optional[str] = None
+    # False when a retry can't help (missing/invalid credentials, an integration that
+    # doesn't exist, a malformed spec): the orchestrator then fails the stage
+    # terminally on the first attempt and cascades to its dependents (issue-006).
+    retryable: bool = True
 
 
 def dry_run_enabled() -> bool:
@@ -137,6 +141,7 @@ class NotImplementedProvider(BaseMediaProvider):
         return MediaResult(
             ok=False,
             done=False,
+            retryable=False,
             error=(
                 f"Media provider '{self.name}' for '{self.kind.value}' is not implemented yet — "
                 f"it requires the P12.2+ integration + API credentials. "
@@ -155,6 +160,22 @@ class NotImplementedProvider(BaseMediaProvider):
 
 
 _HTTP_TIMEOUT = 60
+
+# Provider HTTP statuses a retry can't fix: the API key is missing, wrong, revoked or
+# lacks access. Anything else (429, 5xx, timeouts) stays transient.
+_NON_RETRYABLE_HTTP = frozenset({401, 403})
+
+
+def _retryable_status(status_code: int) -> bool:
+    """Whether a failed provider HTTP response is worth retrying.
+
+    Args:
+        status_code: The provider's HTTP status (already known to be >= 400).
+
+    Returns:
+        False for authentication/authorization failures, True otherwise.
+    """
+    return status_code not in _NON_RETRYABLE_HTTP
 
 
 class _MissingCredential(Exception):
@@ -193,11 +214,15 @@ class ElevenLabsTTSProvider(BaseMediaProvider):
             voice_id = spec.get("voice_id") or os.getenv("ELEVENLABS_VOICE_ID", "").strip()
             if not voice_id:
                 return MediaResult(
-                    ok=False, error="No ElevenLabs voice_id (spec or ELEVENLABS_VOICE_ID)"
+                    ok=False,
+                    error="No ElevenLabs voice_id (spec or ELEVENLABS_VOICE_ID)",
+                    retryable=False,
                 )
             text = spec.get("script") or spec.get("text") or ""
             if not text:
-                return MediaResult(ok=False, error="TTS requires 'script'/'text' in the spec")
+                return MediaResult(
+                    ok=False, error="TTS requires 'script'/'text' in the spec", retryable=False
+                )
             resp = requests.post(
                 f"{self.BASE}/text-to-speech/{voice_id}",
                 headers={"xi-api-key": api_key, "accept": "audio/mpeg"},
@@ -209,7 +234,9 @@ class ElevenLabsTTSProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"ElevenLabs {resp.status_code}: {resp.text[:300]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"ElevenLabs {resp.status_code}: {resp.text[:300]}",
                 )
             return MediaResult(
                 ok=True,
@@ -219,7 +246,7 @@ class ElevenLabsTTSProvider(BaseMediaProvider):
                 mime="audio/mpeg",
             )
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001 - surface any failure as a result
             logger.warning("ElevenLabs TTS failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -243,7 +270,11 @@ class HeyGenProvider(BaseMediaProvider):
             api_key = _require_env("HEYGEN_API_KEY")
             avatar_id = spec.get("avatar_id") or os.getenv("HEYGEN_AVATAR_ID", "").strip()
             if not avatar_id:
-                return MediaResult(ok=False, error="No HeyGen avatar_id (spec or HEYGEN_AVATAR_ID)")
+                return MediaResult(
+                    ok=False,
+                    error="No HeyGen avatar_id (spec or HEYGEN_AVATAR_ID)",
+                    retryable=False,
+                )
             # Prefer the upstream stage's audio (talking-head from real TTS); fall
             # back to HeyGen's native voice from the script text.
             parent_audio = spec.get("_parent_asset_url")
@@ -264,13 +295,17 @@ class HeyGenProvider(BaseMediaProvider):
                 timeout=_HTTP_TIMEOUT,
             )
             if resp.status_code >= 400:
-                return MediaResult(ok=False, error=f"HeyGen {resp.status_code}: {resp.text[:300]}")
+                return MediaResult(
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"HeyGen {resp.status_code}: {resp.text[:300]}",
+                )
             video_id = ((resp.json() or {}).get("data") or {}).get("video_id", "")
             if not video_id:
                 return MediaResult(ok=False, error="HeyGen returned no video_id")
             return MediaResult(ok=True, external_id=video_id, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("HeyGen submit failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -288,12 +323,14 @@ class HeyGenProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"HeyGen status {resp.status_code}: {resp.text[:200]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"HeyGen status {resp.status_code}: {resp.text[:200]}",
                 )
             data = (resp.json() or {}).get("data") or {}
             return self._from_status(external_id, data)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("HeyGen poll failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -342,7 +379,9 @@ class KlingProvider(BaseMediaProvider):
             api_key = _require_env("KLING_API_KEY")
             prompt = spec.get("prompt") or spec.get("script") or ""
             if not prompt:
-                return MediaResult(ok=False, error="Kling requires a 'prompt' in the spec")
+                return MediaResult(
+                    ok=False, error="Kling requires a 'prompt' in the spec", retryable=False
+                )
             resp = requests.post(
                 f"{self.BASE}/videos/text2video",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -354,13 +393,17 @@ class KlingProvider(BaseMediaProvider):
                 timeout=_HTTP_TIMEOUT,
             )
             if resp.status_code >= 400:
-                return MediaResult(ok=False, error=f"Kling {resp.status_code}: {resp.text[:300]}")
+                return MediaResult(
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Kling {resp.status_code}: {resp.text[:300]}",
+                )
             task_id = ((resp.json() or {}).get("data") or {}).get("task_id", "")
             if not task_id:
                 return MediaResult(ok=False, error="Kling returned no task_id")
             return MediaResult(ok=True, external_id=task_id, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Kling submit failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -377,7 +420,9 @@ class KlingProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"Kling status {resp.status_code}: {resp.text[:200]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Kling status {resp.status_code}: {resp.text[:200]}",
                 )
             data = (resp.json() or {}).get("data") or {}
             status = str(data.get("task_status") or "")
@@ -401,7 +446,7 @@ class KlingProvider(BaseMediaProvider):
                 ok=True, external_id=external_id, done=False
             )  # submitted / processing
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Kling poll failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -419,7 +464,9 @@ class VeoProvider(BaseMediaProvider):
             _require_env("GOOGLE_VERTEX_ACCESS_TOKEN")
         except _MissingCredential as e:
             return MediaResult(
-                ok=False, error=f"Veo not configured ({e}); use Kling or set quality!=premium"
+                ok=False,
+                error=f"Veo not configured ({e}); use Kling or set quality!=premium",
+                retryable=False,
             )
         # Real Vertex AI predict/operation wiring lands when account access is
         # confirmed (spec §9 open question). Until then, fail closed rather than
@@ -427,6 +474,7 @@ class VeoProvider(BaseMediaProvider):
         return MediaResult(
             ok=False,
             error="Veo (Vertex AI) submission not implemented yet — access unconfirmed. Use Kling (default).",
+            retryable=False,
         )
 
     def poll(
@@ -466,13 +514,17 @@ class SyncProvider(BaseMediaProvider):
                 timeout=_HTTP_TIMEOUT,
             )
             if resp.status_code >= 400:
-                return MediaResult(ok=False, error=f"Sync.so {resp.status_code}: {resp.text[:300]}")
+                return MediaResult(
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Sync.so {resp.status_code}: {resp.text[:300]}",
+                )
             job_id = (resp.json() or {}).get("id", "")
             if not job_id:
                 return MediaResult(ok=False, error="Sync.so returned no job id")
             return MediaResult(ok=True, external_id=job_id, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Sync.so submit failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -489,7 +541,9 @@ class SyncProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"Sync.so status {resp.status_code}: {resp.text[:200]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Sync.so status {resp.status_code}: {resp.text[:200]}",
                 )
             data = resp.json() or {}
             status = str(data.get("status") or "")
@@ -509,7 +563,7 @@ class SyncProvider(BaseMediaProvider):
                 )
             return MediaResult(ok=True, external_id=external_id, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Sync.so poll failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -613,7 +667,9 @@ class ElevenLabsIsolatorProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"ElevenLabs isolate {resp.status_code}: {resp.text[:300]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"ElevenLabs isolate {resp.status_code}: {resp.text[:300]}",
                 )
             return MediaResult(
                 ok=True,
@@ -623,7 +679,7 @@ class ElevenLabsIsolatorProvider(BaseMediaProvider):
                 mime="audio/mpeg",
             )
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("ElevenLabs isolate failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -662,14 +718,16 @@ class AuphonicProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"Auphonic {resp.status_code}: {resp.text[:300]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Auphonic {resp.status_code}: {resp.text[:300]}",
                 )
             uuid = ((resp.json() or {}).get("data") or {}).get("uuid", "")
             if not uuid:
                 return MediaResult(ok=False, error="Auphonic returned no production uuid")
             return MediaResult(ok=True, external_id=uuid, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Auphonic submit failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -686,7 +744,9 @@ class AuphonicProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"Auphonic status {resp.status_code}: {resp.text[:200]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Auphonic status {resp.status_code}: {resp.text[:200]}",
                 )
             data = (resp.json() or {}).get("data") or {}
             status_string = str(data.get("status_string") or "")
@@ -706,7 +766,7 @@ class AuphonicProvider(BaseMediaProvider):
                 )
             return MediaResult(ok=True, external_id=external_id, done=False)  # processing
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Auphonic poll failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -732,7 +792,9 @@ class ElevenLabsDubProvider(BaseMediaProvider):
                     ok=False, error="dubbing needs a source (source_asset_id or source_url)"
                 )
             if not target_lang:
-                return MediaResult(ok=False, error="dubbing requires 'target_lang' in the spec")
+                return MediaResult(
+                    ok=False, error="dubbing requires 'target_lang' in the spec", retryable=False
+                )
             resp = requests.post(
                 f"{self.BASE}/dubbing",
                 headers={"xi-api-key": api_key},
@@ -741,14 +803,16 @@ class ElevenLabsDubProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"ElevenLabs dub {resp.status_code}: {resp.text[:300]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"ElevenLabs dub {resp.status_code}: {resp.text[:300]}",
                 )
             dubbing_id = (resp.json() or {}).get("dubbing_id", "")
             if not dubbing_id:
                 return MediaResult(ok=False, error="ElevenLabs dub returned no dubbing_id")
             return MediaResult(ok=True, external_id=f"{dubbing_id}|{target_lang}", done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("ElevenLabs dub failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -766,7 +830,9 @@ class ElevenLabsDubProvider(BaseMediaProvider):
             )
             if status_resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"ElevenLabs dub status {status_resp.status_code}"
+                    ok=False,
+                    retryable=_retryable_status(status_resp.status_code),
+                    error=f"ElevenLabs dub status {status_resp.status_code}",
                 )
             status = str((status_resp.json() or {}).get("status") or "")
             if status == "dubbed":
@@ -776,7 +842,11 @@ class ElevenLabsDubProvider(BaseMediaProvider):
                     timeout=_HTTP_TIMEOUT,
                 )
                 if audio.status_code >= 400:
-                    return MediaResult(ok=False, error=f"ElevenLabs dub audio {audio.status_code}")
+                    return MediaResult(
+                        ok=False,
+                        retryable=_retryable_status(audio.status_code),
+                        error=f"ElevenLabs dub audio {audio.status_code}",
+                    )
                 return MediaResult(
                     ok=True,
                     done=True,
@@ -791,7 +861,7 @@ class ElevenLabsDubProvider(BaseMediaProvider):
                 )
             return MediaResult(ok=True, external_id=external_id, done=False)  # dubbing in progress
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("ElevenLabs dub poll failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -814,7 +884,9 @@ class FluxProvider(BaseMediaProvider):
             api_key = _require_env("BFL_API_KEY")
             prompt = spec.get("prompt") or spec.get("script") or ""
             if not prompt:
-                return MediaResult(ok=False, error="Flux requires a 'prompt' in the spec")
+                return MediaResult(
+                    ok=False, error="Flux requires a 'prompt' in the spec", retryable=False
+                )
             model = spec.get("model", "flux-pro-1.1")
             resp = requests.post(
                 f"{self.BASE}/{model}",
@@ -830,7 +902,11 @@ class FluxProvider(BaseMediaProvider):
                 timeout=_HTTP_TIMEOUT,
             )
             if resp.status_code >= 400:
-                return MediaResult(ok=False, error=f"Flux {resp.status_code}: {resp.text[:300]}")
+                return MediaResult(
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Flux {resp.status_code}: {resp.text[:300]}",
+                )
             job_id = (resp.json() or {}).get("id", "")
             if not job_id:
                 return MediaResult(ok=False, error="Flux returned no job id")
@@ -842,7 +918,7 @@ class FluxProvider(BaseMediaProvider):
             # get_result is the documented, id-addressable path. See BUGS.md Decision #225.
             return MediaResult(ok=True, external_id=job_id, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Flux submit failed: %s", e)
             return MediaResult(ok=False, error=str(e))
@@ -869,7 +945,9 @@ class FluxProvider(BaseMediaProvider):
             )
             if resp.status_code >= 400:
                 return MediaResult(
-                    ok=False, error=f"Flux status {resp.status_code}: {resp.text[:200]}"
+                    ok=False,
+                    retryable=_retryable_status(resp.status_code),
+                    error=f"Flux status {resp.status_code}: {resp.text[:200]}",
                 )
             data = resp.json() or {}
             status = str(data.get("status") or "")
@@ -888,7 +966,7 @@ class FluxProvider(BaseMediaProvider):
             # Pending / Processing / anything else → still in flight.
             return MediaResult(ok=True, external_id=external_id, done=False)
         except _MissingCredential as e:
-            return MediaResult(ok=False, error=str(e))
+            return MediaResult(ok=False, error=str(e), retryable=False)
         except Exception as e:  # noqa: BLE001
             logger.warning("Flux poll failed: %s", e)
             return MediaResult(ok=False, error=str(e))
