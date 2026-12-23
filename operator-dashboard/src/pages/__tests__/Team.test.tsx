@@ -62,8 +62,8 @@ const MINE = {
 
 /** Render the Team page inside the shared providers. */
 function renderTeam() {
-  const { wrapper } = renderWithProviders();
-  return render(<Team />, { wrapper });
+  const { wrapper, client } = renderWithProviders();
+  return { ...render(<Team />, { wrapper }), client };
 }
 
 beforeEach(() => {
@@ -166,7 +166,7 @@ describe('Your invitations', () => {
     );
     expect(api.acceptInvite).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9'));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith('You joined Globex');
   });
@@ -222,5 +222,59 @@ describe('Your invitations', () => {
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Your invitations' })).not.toBeInTheDocument()
     );
+  });
+});
+
+describe('review round 3', () => {
+  it('warns a sole owner that their current team will be deleted', async () => {
+    api.getMyTeam.mockResolvedValue({
+      team: { ...OWNER_TEAM.team, members: [OWNER_TEAM.team.members[0]] },
+    } as never);
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    renderTeam();
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(
+      "You'll leave Acme Team and join Globex as viewer. Your existing private work stays private."
+    );
+    expect(dialog).toHaveTextContent(
+      "You're the only member of Acme Team, so it will be deleted and its pending invites cancelled."
+    );
+  });
+
+  it('does not add the delete warning when the team has other members', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    renderTeam();
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).not.toHaveTextContent(/will be deleted/);
+  });
+
+  it('drops membership-scoped caches after switching teams', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
+    const { client } = renderTeam();
+    client.setQueryData(['projects', 'list'], [{ id: 'old-team-project' }]);
+    client.setQueryData(['clients'], [{ id: 'old-team-client' }]);
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalled());
+    await waitFor(() => expect(client.getQueryData(['projects', 'list'])).toBeUndefined());
+    expect(client.getQueryData(['clients'])).toBeUndefined();
+  });
+
+  it('shows an error with Retry when pending invites fail to load', async () => {
+    // a 4xx is not retried, so the failure shows at once (5xx would retry first)
+    api.listInvites.mockRejectedValue({ response: { status: 403 } });
+    renderTeam();
+    const alert = await screen.findByText("Couldn't load pending invites.");
+    expect(alert).toBeInTheDocument();
+    api.listInvites.mockResolvedValue({ invites: [PENDING] });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading pending invites' }));
+    expect(await screen.findByRole('table', { name: 'Pending invites' })).toBeInTheDocument();
   });
 });

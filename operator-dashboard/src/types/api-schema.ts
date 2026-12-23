@@ -1008,8 +1008,9 @@ export interface paths {
          *
          *     404 unless it is the caller's pending, unexpired invite; 403 when the email
          *     verification gate is on and the caller is unverified; 409 when the caller owns a
-         *     team that still has other members (or is already on the team). Old solo work stays
-         *     private to the caller (Decision #213).
+         *     team that still has other members, is already on the team, or sent an
+         *     ``expected_role`` that no longer matches (a manager changed the invite). Old solo
+         *     work stays private to the caller (Decision #213).
          */
         post: operations["accept_invite_api_teams_invites__invite_id__accept_post"];
         delete?: never;
@@ -5618,6 +5619,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcceptInviteRequest
+         * @description Optional body for accept: the role the invitee was shown, re-checked under the lock.
+         */
+        AcceptInviteRequest: {
+            /** Expected Role */
+            expected_role?: string | null;
+        };
         /** AccountStatus */
         AccountStatus: {
             /** State */
@@ -10552,7 +10561,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AcceptInviteRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

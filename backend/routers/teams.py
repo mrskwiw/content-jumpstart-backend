@@ -169,6 +169,12 @@ class InviteCreatedResponse(BaseModel):
     invite: InviteResponse
 
 
+class AcceptInviteRequest(BaseModel):
+    """Optional body for accept: the role the invitee was shown, re-checked under the lock."""
+
+    expected_role: Optional[str] = None
+
+
 class InviteListResponse(BaseModel):
     invites: List[InviteResponse]
 
@@ -387,6 +393,7 @@ def revoke_invite(
 def accept_invite(
     invite_id: str,
     request: Request,
+    body: Optional[AcceptInviteRequest] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -394,11 +401,17 @@ def accept_invite(
 
     404 unless it is the caller's pending, unexpired invite; 403 when the email
     verification gate is on and the caller is unverified; 409 when the caller owns a
-    team that still has other members (or is already on the team). Old solo work stays
-    private to the caller (Decision #213).
+    team that still has other members, is already on the team, or sent an
+    ``expected_role`` that no longer matches (a manager changed the invite). Old solo
+    work stays private to the caller (Decision #213).
     """
     try:
-        invite, left_team_id = team_invite_service.accept(db, invite_id, current_user)
+        invite, left_team_id = team_invite_service.accept(
+            db,
+            invite_id,
+            current_user,
+            expected_role=body.expected_role if body is not None else None,
+        )
     except team_invite_service.InviteNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found"

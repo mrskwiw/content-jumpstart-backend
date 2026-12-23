@@ -282,7 +282,12 @@ def _lock_teams(db: Session, team_ids: List[str]) -> None:
 
 
 def accept(
-    db: Session, invite_id: str, user: User, *, now: Optional[datetime] = None
+    db: Session,
+    invite_id: str,
+    user: User,
+    *,
+    expected_role: Optional[str] = None,
+    now: Optional[datetime] = None,
 ) -> Tuple[TeamInvite, Optional[str]]:
     """Move the caller into the invite's team with the invited role.
 
@@ -294,7 +299,8 @@ def accept(
     Raises:
         InviteNotFound: not the caller's pending, unexpired invite.
         InviteForbidden: the email-verification gate is on and the caller is unverified.
-        InviteConflict: owner of a team with others, already on that team, or a race.
+        InviteConflict: owner of a team with others, already on that team, the role
+            changed since the caller saw it (``expected_role``), or a race.
     """
     at = _now(now)
     invite = _get_for_invitee(db, invite_id, user, at)
@@ -309,6 +315,10 @@ def accept(
     # Re-read everything under the locks.
     db.expire_all()
     invite = _get_for_invitee(db, invite_id, user, at)
+    if expected_role is not None and invite.role != expected_role:
+        raise InviteConflict(
+            f"This invitation changed: the role is now {invite.role}. Review it and try again."
+        )
     current = team_service.get_membership(db, str(user.id))
     if (str(current.team_id) if current is not None else None) != current_team_id:
         raise InviteConflict("Your team changed while accepting; please try again")

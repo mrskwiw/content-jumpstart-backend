@@ -758,3 +758,28 @@ def test_leaving_by_accepting_elsewhere_revokes_invites_from_the_old_team(client
     )
     db_session.expire_all()
     assert db_session.get(TeamInvite, stale["id"]).status == "revoked"
+
+
+# ── review round 3 (Codex on 5127532) ───────────────────────────────────────────
+
+
+def test_accept_refuses_when_the_role_changed_since_it_was_shown(client, db_session):
+    owner, team = _owner_with_team(db_session)
+    invitee = _user(db_session, "inv-role")
+    inv = _invite(client, owner.id, invitee.email, role="editor").json()["invite"]
+    _invite(client, owner.id, invitee.email, role="viewer")  # manager changes it meanwhile
+    r = client.post(
+        f"/api/teams/invites/{inv['id']}/accept",
+        json={"expected_role": "editor"},
+        headers=_hdr(invitee.id),
+    )
+    assert r.status_code == 409
+    assert "changed" in r.json()["detail"]
+    assert team_service.get_membership(db_session, invitee.id) is None
+    r = client.post(
+        f"/api/teams/invites/{inv['id']}/accept",
+        json={"expected_role": "viewer"},
+        headers=_hdr(invitee.id),
+    )
+    assert r.status_code == 200, r.text
+    assert team_service.user_role(db_session, invitee.id) == "viewer"

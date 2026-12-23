@@ -14,7 +14,7 @@ import { formatInviteDate } from './inviteText';
  */
 export default function PendingInvites() {
   const queryClient = useQueryClient();
-  const { data } = useQuery({
+  const { data, isError, refetch, isFetching } = useQuery({
     queryKey: TEAM_KEYS.invites,
     queryFn: () => teamsApi.listInvites(),
     retry: shouldRetryQuery,
@@ -28,6 +28,27 @@ export default function PendingInvites() {
     },
     onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to revoke invite')),
   });
+
+  if (isError) {
+    // Never present a failed load as "no invites": a live invite would be unrevocable.
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50/40 p-4 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300"
+      >
+        <span>Couldn't load pending invites.</span>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+          aria-label="Retry loading pending invites"
+          className="rounded-md border border-red-300 px-3 py-1 text-xs hover:bg-red-100 disabled:opacity-50 dark:border-red-800 dark:hover:bg-red-900/30"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   const invites = data?.invites ?? [];
   if (invites.length === 0) return null;

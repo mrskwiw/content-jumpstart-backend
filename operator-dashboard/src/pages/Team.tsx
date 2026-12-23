@@ -155,7 +155,10 @@ export default function Team() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-6">
-      <YourInvitations currentTeamName={team.name} />
+      <YourInvitations
+        currentTeamName={team.name}
+        currentTeamDisbands={team.my_role === 'owner' && team.members.length === 1}
+      />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">

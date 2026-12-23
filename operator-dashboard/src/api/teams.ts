@@ -62,10 +62,17 @@ export const teamsApi = {
     return data;
   },
 
-  /** Accept an invite: leave the current team and join the inviting one. */
-  async acceptInvite(inviteId: string): Promise<AcceptInviteResponse> {
+  /**
+   * Accept an invite: leave the current team and join the inviting one.
+   *
+   * @param inviteId - The invite to accept
+   * @param expectedRole - The role the user confirmed; the server refuses (409) if a
+   *   manager changed the invite since it was shown
+   */
+  async acceptInvite(inviteId: string, expectedRole?: InviteRole): Promise<AcceptInviteResponse> {
     const { data } = await apiClient.post<AcceptInviteResponse>(
-      `/api/teams/invites/${encodeURIComponent(inviteId)}/accept`
+      `/api/teams/invites/${encodeURIComponent(inviteId)}/accept`,
+      expectedRole ? { expected_role: expectedRole } : undefined
     );
     return data;
   },

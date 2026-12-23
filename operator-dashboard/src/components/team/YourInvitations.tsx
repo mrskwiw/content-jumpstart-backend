@@ -7,12 +7,14 @@ import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverl
 import { getApiErrorMessage } from '@/utils/apiError';
 import { shouldRetryQuery } from '@/providers/queryClient';
 import type { MyTeamInvite } from '@/types/team';
-import { acceptConfirmText, formatInviteDate } from './inviteText';
+import { acceptConfirmText, disbandNotice, formatInviteDate } from './inviteText';
 
 /** Props for {@link YourInvitations}. */
 export interface YourInvitationsProps {
   /** Name of the team the user is on now, or null when solo (changes the confirm copy). */
   currentTeamName: string | null;
+  /** True when the user is the only member (and owner) of their team: accepting deletes it. */
+  currentTeamDisbands?: boolean;
 }
 
 /**
@@ -23,7 +25,10 @@ export interface YourInvitationsProps {
  * @param props - The user's current team name
  * @returns The section, or null when there are no invitations
  */
-export default function YourInvitations({ currentTeamName }: YourInvitationsProps) {
+export default function YourInvitations({
+  currentTeamName,
+  currentTeamDisbands = false,
+}: YourInvitationsProps) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<MyTeamInvite | null>(null);
   const [acceptError, setAcceptError] = useState<string | null>(null);
@@ -34,19 +39,32 @@ export default function YourInvitations({ currentTeamName }: YourInvitationsProp
     retry: shouldRetryQuery,
   });
 
-  /** Refresh everything an accept/decline can change (team, invites, badge). */
+  /** Refresh everything a decline can change (invites, badge). */
   const refreshTeam = () => queryClient.invalidateQueries({ queryKey: ['team'] });
 
+  /**
+   * After a team switch every cached client/project/post list may belong to the old
+   * team, so drop it all (cancel in-flight reads, reset to empty and refetch what's
+   * on screen) instead of letting former-team rows render from cache.
+   */
+  const resetAfterSwitch = async () => {
+    await queryClient.cancelQueries();
+    await queryClient.resetQueries();
+  };
+
   const accept = useMutation({
-    mutationFn: (invite: MyTeamInvite) => teamsApi.acceptInvite(invite.id),
+    mutationFn: (invite: MyTeamInvite) => teamsApi.acceptInvite(invite.id, invite.role),
     onSuccess: (_res, invite) => {
       setConfirming(null);
       setAcceptError(null);
-      void refreshTeam();
+      void resetAfterSwitch();
       toast.success(`You joined ${invite.team_name}`);
     },
-    onError: (err: unknown) =>
-      setAcceptError(getApiErrorMessage(err, 'Failed to accept the invitation')),
+    onError: (err: unknown) => {
+      setAcceptError(getApiErrorMessage(err, 'Failed to accept the invitation'));
+      // The invite may have changed (e.g. a new role): show its current terms.
+      void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.myInvites });
+    },
   });
 
   const decline = useMutation({
@@ -132,6 +150,11 @@ export default function YourInvitations({ currentTeamName }: YourInvitationsProp
             <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
               {acceptConfirmText(confirming, currentTeamName)}
             </p>
+            {currentTeamDisbands && currentTeamName && (
+              <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">
+                {disbandNotice(currentTeamName)}
+              </p>
+            )}
             {acceptError && (
               <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
                 {acceptError}

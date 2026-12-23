@@ -1617,7 +1617,7 @@
           "Teams"
         ],
         "summary": "Accept Invite",
-        "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the email\nverification gate is on and the caller is unverified; 409 when the caller owns a\nteam that still has other members (or is already on the team). Old solo work stays\nprivate to the caller (Decision #213).",
+        "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the email\nverification gate is on and the caller is unverified; 409 when the caller owns a\nteam that still has other members, is already on the team, or sent an\n``expected_role`` that no longer matches (a manager changed the invite). Old solo\nwork stays private to the caller (Decision #213).",
         "operationId": "accept_invite_api_teams_invites__invite_id__accept_post",
         "security": [
           {
@@ -1635,6 +1635,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AcceptInviteRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -12161,6 +12178,24 @@
   },
   "components": {
     "schemas": {
+      "AcceptInviteRequest": {
+        "properties": {
+          "expected_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Role"
+          }
+        },
+        "type": "object",
+        "title": "AcceptInviteRequest",
+        "description": "Optional body for accept: the role the invitee was shown, re-checked under the lock."
+      },
       "AccountStatus": {
         "properties": {
           "state": {

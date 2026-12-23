@@ -23,3 +23,13 @@ export function acceptConfirmText(invite: MyTeamInvite, currentTeamName: string 
   const lead = currentTeamName ? `You'll leave ${currentTeamName} and ${join}` : `You'll ${join}`;
   return `${lead} Your existing private work stays private.`;
 }
+
+/**
+ * Extra warning for a sole owner: accepting disbands the team they're leaving.
+ *
+ * @param currentTeamName - The team that will be deleted
+ * @returns The warning sentence
+ */
+export function disbandNotice(currentTeamName: string): string {
+  return `You're the only member of ${currentTeamName}, so it will be deleted and its pending invites cancelled.`;
+}
