@@ -11,7 +11,6 @@ from pathlib import Path
 from backend.services import settings_service
 
 _REAL_BACKEND_ENV = (Path(__file__).resolve().parents[2] / "backend" / ".env").resolve()
-_WEB_SEARCH_AT_IMPORT = os.environ.get("WEB_SEARCH_PROVIDER")
 
 
 def test_settings_env_file_is_never_the_real_backend_env():
@@ -31,8 +30,11 @@ def test_dry_run_vars_do_not_survive_into_the_next_test():
         assert name not in os.environ, name
 
 
-def test_web_search_env_is_restored_after_a_test():
-    assert os.environ.get("WEB_SEARCH_PROVIDER") == _WEB_SEARCH_AT_IMPORT
+def test_web_search_env_is_cleared_before_every_test():
+    # The autouse fixture removes every web-search var before each test, whatever the
+    # developer's environment or backend/.env holds, so a leak can't carry over and a
+    # configured machine sees the same clean state as CI.
+    assert "WEB_SEARCH_PROVIDER" not in os.environ
 
 
 def test_importing_the_agent_cli_does_not_load_dotenv(monkeypatch):
