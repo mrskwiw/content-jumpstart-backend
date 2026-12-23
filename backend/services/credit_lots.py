@@ -27,9 +27,9 @@ with one ``UPDATE``. ``grant`` only inserts new rows.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sqlalchemy import case, or_, update
+from sqlalchemy import ColumnElement, case, func, or_, update
 from sqlalchemy.orm import Session
 
 from ..models.credit_lot import CreditLot
@@ -46,12 +46,31 @@ class CreditPoolBusyError(Exception):
 MAX_POOL_ATTEMPTS = 5
 
 
+def _utc(at: datetime) -> datetime:
+    """``at`` as an aware UTC datetime; a naive value is read as UTC (BUGS #321).
+
+    ``expires_at`` is ``TIMESTAMP WITH TIME ZONE`` on Postgres (aware values come back)
+    and zone-less on SQLite, so every value compared with it or written to it goes
+    through here: aware UTC binds mean the same instant on both, whatever the Postgres
+    session time zone is.
+    """
+    return at.replace(tzinfo=timezone.utc) if at.tzinfo is None else at.astimezone(timezone.utc)
+
+
 def _now(now: datetime | None) -> datetime:
-    return now if now is not None else datetime.utcnow()
+    return _utc(now) if now is not None else datetime.now(timezone.utc)
 
 
-def _is_live(lot: CreditLot, now: datetime) -> bool:
-    return lot.remaining > 0 and (lot.expires_at is None or lot.expires_at > now)
+def _live(at: datetime) -> list[ColumnElement[bool]]:
+    """SQL filters for a live lot at ``at``: credits left and not yet expired.
+
+    Liveness is decided in SQL, never by comparing loaded datetimes in Python, so a lot's
+    expiry is compared by the database whether the driver returns it aware or naive.
+    """
+    return [
+        CreditLot.remaining > 0,
+        or_(CreditLot.expires_at.is_(None), CreditLot.expires_at > at),
+    ]
 
 
 def grant(
@@ -70,7 +89,7 @@ def grant(
         source=source,
         amount=amount,
         remaining=amount,
-        expires_at=expires_at,
+        expires_at=_utc(expires_at) if expires_at is not None else None,
     )
     db.add(lot)
     db.flush()  # persist within the caller's transaction; caller commits
@@ -78,17 +97,21 @@ def grant(
 
 
 def available_balance(db: Session, user_id: str, now: datetime | None = None) -> int:
-    """Sum of ``remaining`` across live (non-expired) lots."""
-    at = _now(now)
-    lots = db.query(CreditLot).filter(CreditLot.user_id == user_id).all()
-    return sum(lot.remaining for lot in lots if _is_live(lot, at))
+    """Sum of ``remaining`` across the user's live (non-expired) lots."""
+    total = (
+        db.query(func.coalesce(func.sum(CreditLot.remaining), 0))
+        .filter(CreditLot.user_id == user_id, *_live(_now(now)))
+        .scalar()
+    )
+    return int(total or 0)
 
 
 def pool_available(db: Session, now: datetime | None = None) -> int:
     """Sum of ``remaining`` across every user's live lots (the instance pool)."""
-    at = _now(now)
-    lots = db.query(CreditLot).filter(CreditLot.remaining > 0).all()
-    return sum(int(lot.remaining) for lot in lots if _is_live(lot, at))
+    total = (
+        db.query(func.coalesce(func.sum(CreditLot.remaining), 0)).filter(*_live(_now(now))).scalar()
+    )
+    return int(total or 0)
 
 
 def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
@@ -114,10 +137,7 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
         # Expired lots are filtered in SQL so they are never locked.
         lots = (
             db.query(CreditLot)
-            .filter(
-                CreditLot.remaining > 0,
-                or_(CreditLot.expires_at.is_(None), CreditLot.expires_at > at),
-            )
+            .filter(*_live(at))
             .order_by(null_last, CreditLot.expires_at, CreditLot.created_at, CreditLot.id)
             .with_for_update()
             .populate_existing()
