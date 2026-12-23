@@ -134,18 +134,19 @@ def test_a_legacy_backup_without_a_pid_is_treated_as_stale(tmp_path):
     guard.finish()
 
 
-def test_a_concurrent_runs_backup_is_left_alone_and_becomes_the_shared_baseline(tmp_path):
-    # the other run started with ORIGINAL; one of its tests already changed the file
-    env, guard = _guard(tmp_path, content=b"LEAKED=1\n")
+def test_a_live_sessions_backup_makes_this_session_passive_for_that_file(tmp_path):
+    env, guard = _guard(tmp_path, content=b"CURRENT=1\n")
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         theirs = tmp_path / f".env.pytest-backup-{other.pid}-0123456789ab"
-        theirs.write_bytes(b"ORIGINAL=1\n")
-        guard.start()
-        assert guard.snapshots[env] == b"ORIGINAL=1\n"
-        guard.finish()
-        assert theirs.read_bytes() == b"ORIGINAL=1\n"
-        assert env.read_bytes() == b"ORIGINAL=1\n"
+        theirs.write_bytes(b"STALE_OR_THEIRS=1\n")
+        with pytest.warns(UserWarning, match="Another test run is guarding"):
+            guard.start()
+        assert env not in guard.snapshots and env in guard.passive
+        env.write_bytes(b"CHANGED=1\n")
+        assert guard.finish() is None  # not ours to restore, and never their bytes
+        assert env.read_bytes() == b"CHANGED=1\n"
+        assert theirs.read_bytes() == b"STALE_OR_THEIRS=1\n"
     finally:
         other.kill()
         other.wait()
@@ -190,24 +191,35 @@ def test_finish_without_start_is_a_noop(tmp_path):
     assert guard.finish() is None
 
 
-def test_two_overlapping_guard_lifecycles_end_with_the_original(tmp_path):
+def _overlap(tmp_path, monkeypatch, initial):
+    """Session A starts, a test of A changes the file, then session B starts."""
     env = tmp_path / ".env"
-    env.write_bytes(b"X=1\n")
-    # both sessions live in this process, so the first gets another (live) pid
+    if initial is not None:
+        env.write_bytes(initial)
+    # both sessions live in this process, so A gets another pid that reads as alive
     first = envguard.EnvGuard([env], identity="999999-0123456789ab")
     first.start()
-    env.write_bytes(b"Y=1\n")  # a test of the first session leaks
+    env.write_bytes(b"LEAKED=1\n")
+    monkeypatch.setattr(envguard, "_pid_alive", lambda pid: True)
     second = envguard.EnvGuard([env])
-    real_alive = envguard._pid_alive
-    envguard._pid_alive = lambda pid: True
-    try:
+    with pytest.warns(UserWarning):
         second.start()
-    finally:
-        envguard._pid_alive = real_alive
-    assert second.snapshots[env] == b"X=1\n"
-    first.finish()
-    second.finish()
-    assert env.read_bytes() == b"X=1\n"
+    return env, first, second
+
+
+@pytest.mark.parametrize("initial", [b"X=1\n", None])
+@pytest.mark.parametrize("first_finishes_first", [True, False])
+def test_overlapping_sessions_end_with_the_original_state(
+    tmp_path, monkeypatch, initial, first_finishes_first
+):
+    env, first, second = _overlap(tmp_path, monkeypatch, initial)
+    order = (first, second) if first_finishes_first else (second, first)
+    for session in order:
+        session.finish()
+    if initial is None:
+        assert not os.path.exists(env)  # never resurrected
+    else:
+        assert env.read_bytes() == initial
 
 
 def test_a_reused_pid_never_truncates_or_deletes_the_crash_backup(tmp_path):
@@ -251,7 +263,18 @@ def test_recoveries_never_overwrite_each_other(tmp_path):
     assert kept == [b"CRASH=1\n", b"LEGACY=1\n"]
 
 
-def test_a_save_during_teardown_is_kept_and_reported(tmp_path, monkeypatch):
+def test_short_writes_still_write_every_byte(tmp_path, monkeypatch):
+    real_write = os.write
+    monkeypatch.setattr(envguard.os, "write", lambda fd, data: real_write(fd, bytes(data[:2])))
+    env, guard = _guard(tmp_path, content=b"LONGER_VALUE=12345\n")
+    guard.start()
+    assert guard.backup_path(env).read_bytes() == b"LONGER_VALUE=12345\n"
+    env.write_bytes(b"X\n")
+    guard.finish()
+    assert env.read_bytes() == b"LONGER_VALUE=12345\n"
+
+
+def test_a_restore_conflict_keeps_the_original_too(tmp_path, monkeypatch):
     env, guard = _guard(tmp_path)
     guard.start()
     env.write_bytes(b"EDIT=1\n")
@@ -264,17 +287,44 @@ def test_a_save_during_teardown_is_kept_and_reported(tmp_path, monkeypatch):
 
     monkeypatch.setattr(envguard.os, "replace", replace_then_editor_saves)
     message = guard.finish()
-    assert env.read_bytes() == b"NEWER=1\n"
-    assert _one(tmp_path, ".env.pytest-replaced-*").read_bytes() == b"EDIT=1\n"
-    assert "NOT restored" in message
+    versions = {
+        "live": env.read_bytes(),
+        "replaced": _one(tmp_path, ".env.pytest-replaced-*").read_bytes(),
+        "original": _one(tmp_path, ".env.pytest-recovered-*").read_bytes(),
+    }
+    assert versions == {"live": b"NEWER=1\n", "replaced": b"EDIT=1\n", "original": b"A=1\n"}
+    assert str(_one(tmp_path, ".env.pytest-recovered-*")) in message
 
 
-def test_short_writes_still_write_every_byte(tmp_path, monkeypatch):
-    real_write = os.write
-    monkeypatch.setattr(envguard.os, "write", lambda fd, data: real_write(fd, bytes(data[:2])))
-    env, guard = _guard(tmp_path, content=b"LONGER_VALUE=12345\n")
-    guard.start()
-    assert guard.backup_path(env).read_bytes() == b"LONGER_VALUE=12345\n"
-    env.write_bytes(b"X\n")
+def test_a_backup_from_the_previous_pid_only_format_is_recognised(tmp_path):
+    env, guard = _guard(tmp_path, content=b"NOW=1\n")
+    (tmp_path / f".env.pytest-backup-{_dead_pid()}").write_bytes(b"BEFORE=1\n")
+    with pytest.warns(UserWarning, match="NOT restored automatically"):
+        guard.start()
     guard.finish()
-    assert env.read_bytes() == b"LONGER_VALUE=12345\n"
+    assert _one(tmp_path, ".env.pytest-recovered-*").read_bytes() == b"BEFORE=1\n"
+
+
+def test_backups_are_never_visible_half_written(tmp_path, monkeypatch):
+    seen = []
+    real_write = os.write
+
+    def watching_write(fd, data):
+        seen.extend(p.name for p in tmp_path.glob(".env.pytest-backup*"))
+        return real_write(fd, data)
+
+    monkeypatch.setattr(envguard.os, "write", watching_write)
+    env, guard = _guard(tmp_path)
+    guard.start()
+    assert seen == []  # nothing under a backup name while bytes were being written
+    assert guard.backup_path(env).read_bytes() == b"A=1\n"
+    guard.finish()
+
+
+def test_a_missing_file_leaves_an_absent_marker_while_the_session_runs(tmp_path):
+    env = tmp_path / ".env"
+    guard = envguard.EnvGuard([env])
+    guard.start()
+    assert len(list(tmp_path.glob(".env.pytest-backup-*.absent"))) == 1
+    guard.finish()
+    assert list(tmp_path.iterdir()) == []
