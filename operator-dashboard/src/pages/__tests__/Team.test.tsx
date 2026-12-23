@@ -280,7 +280,7 @@ describe('review round 3', () => {
 });
 
 describe('review round 4', () => {
-  it('after a role-change 409 the open dialog shows and submits the new terms', async () => {
+  it('after a role change the dialog asks for review before accepting the new terms', async () => {
     api.listMyInvites.mockResolvedValue({ invites: [{ ...MINE, role: 'admin' }] });
     api.acceptInvite.mockRejectedValueOnce({
       response: { status: 409, data: { detail: 'This invitation changed: the role is now viewer.' } },
@@ -292,11 +292,54 @@ describe('review round 4', () => {
     expect(dialog).toHaveTextContent('as admin');
     api.listMyInvites.mockResolvedValue({ invites: [MINE] }); // now viewer
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await within(dialog).findByRole('alert');
-    await waitFor(() => expect(dialog).toHaveTextContent('as viewer'));
+    await within(dialog).findByText('This invitation changed: the role is now viewer.', {
+      selector: '[role="status"]',
+    });
+    // the confirmation stays bound to what the user saw: Accept is off until they review
+    expect(within(dialog).getByRole('button', { name: 'Accept and switch teams' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review updated invitation' }));
+    expect(dialog).toHaveTextContent('as viewer');
     api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
     await waitFor(() => expect(api.acceptInvite).toHaveBeenLastCalledWith('tinv-9', 'viewer'));
+  });
+
+  it('a withdrawn invite cannot be accepted from an open dialog', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Invite not found' } },
+    });
+    renderTeam();
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    const dialog = await screen.findByRole('dialog');
+    api.listMyInvites.mockResolvedValue({ invites: [] }); // revoked elsewhere
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await within(dialog).findByText('This invitation is no longer available.');
+    expect(within(dialog).getByRole('button', { name: 'Accept and switch teams' })).toBeDisabled();
+  });
+
+  it('an ambiguous accept failure resets membership-scoped caches', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockRejectedValue({ code: 'ERR_NETWORK' });
+    const { client } = renderTeam();
+    client.setQueryData(['clients'], [{ id: 'old-team-client' }]);
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() => expect(client.getQueryData(['clients'])).toBeUndefined());
+  });
+
+  it('hides cached invite rows when the refresh is refused (403)', async () => {
+    api.listInvites.mockResolvedValue({ invites: [PENDING] });
+    const { client } = renderTeam();
+    await screen.findByRole('table', { name: 'Pending invites' });
+    api.listInvites.mockRejectedValue({ response: { status: 403 } });
+    await client.refetchQueries({ queryKey: ['team', 'invites'], exact: true });
+    await waitFor(() =>
+      expect(screen.queryByRole('table', { name: 'Pending invites' })).not.toBeInTheDocument()
+    );
   });
 
   it('re-fetches the team after an accept fails (the switch may have committed)', async () => {
@@ -312,11 +355,11 @@ describe('review round 4', () => {
     await waitFor(() => expect(api.getMyTeam.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
-  it('keeps known invites (and Revoke) visible when a refresh fails', async () => {
+  it('keeps known invites (and Revoke) visible when a refresh fails transiently', async () => {
     api.listInvites.mockResolvedValue({ invites: [PENDING] });
     const { client } = renderTeam();
     await screen.findByRole('table', { name: 'Pending invites' });
-    api.listInvites.mockRejectedValue({ response: { status: 403 } });
+    api.listInvites.mockRejectedValue({ response: { status: 429 } });
     await client.refetchQueries({ queryKey: ['team', 'invites'], exact: true });
     expect(await screen.findByText("Couldn't load pending invites.")).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Pending invites' });

@@ -1,9 +1,10 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { TEAM_KEYS, teamsApi } from "@/api/teams";
-import { getApiErrorMessage } from "@/utils/apiError";
-import { shouldRetryQuery } from "@/providers/queryClient";
-import { formatInviteDate } from "./inviteText";
+import { useEffect } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { TEAM_KEYS, teamsApi } from '@/api/teams';
+import { getApiErrorMessage, getErrorStatus } from '@/utils/apiError';
+import { shouldRetryQuery } from '@/providers/queryClient';
+import { formatInviteDate } from './inviteText';
 
 /**
  * The manager's "Pending invites" table (BUGS #320): who was invited, with what
@@ -14,20 +15,27 @@ import { formatInviteDate } from "./inviteText";
  */
 export default function PendingInvites() {
   const queryClient = useQueryClient();
-  const { data, isError, refetch, isFetching } = useQuery({
+  const { data, error, isError, refetch, isFetching } = useQuery({
     queryKey: TEAM_KEYS.invites,
     queryFn: () => teamsApi.listInvites(),
     retry: shouldRetryQuery,
   });
 
+  // Refused outright (e.g. the caller was demoted): cached rows must not stay on screen,
+  // and the page's idea of the caller's role is stale, so refresh it.
+  const status = isError ? getErrorStatus(error) : undefined;
+  const refused = status === 401 || status === 403 || status === 404;
+  useEffect(() => {
+    if (refused) void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.me });
+  }, [refused, queryClient]);
+
   const revoke = useMutation({
     mutationFn: (inviteId: string) => teamsApi.revokeInvite(inviteId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.invites });
-      toast.success("Invite revoked");
+      toast.success('Invite revoked');
     },
-    onError: (err: unknown) =>
-      toast.error(getApiErrorMessage(err, "Failed to revoke invite")),
+    onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to revoke invite')),
   });
 
   // Never present a failed load as "no invites": a live invite would look unrevocable.
@@ -50,7 +58,7 @@ export default function PendingInvites() {
     </div>
   ) : null;
 
-  const invites = data?.invites ?? [];
+  const invites = refused ? [] : (data?.invites ?? []);
   if (invites.length === 0) return errorAlert;
 
   return (
@@ -72,12 +80,8 @@ export default function PendingInvites() {
           <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700">
             {invites.map((inv) => (
               <tr key={inv.id} className="bg-white dark:bg-neutral-900">
-                <td className="px-4 py-3 text-neutral-900 dark:text-neutral-100">
-                  {inv.email}
-                </td>
-                <td className="px-4 py-3 text-neutral-700 dark:text-neutral-300">
-                  {inv.role}
-                </td>
+                <td className="px-4 py-3 text-neutral-900 dark:text-neutral-100">{inv.email}</td>
+                <td className="px-4 py-3 text-neutral-700 dark:text-neutral-300">{inv.role}</td>
                 <td className="px-4 py-3 text-neutral-700 dark:text-neutral-300">
                   {formatInviteDate(inv.expires_at)}
                 </td>

@@ -4,7 +4,7 @@ import { Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { TEAM_KEYS, teamsApi } from '@/api/teams';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
-import { getApiErrorMessage } from '@/utils/apiError';
+import { getApiErrorMessage, getErrorStatus } from '@/utils/apiError';
 import { shouldRetryQuery } from '@/providers/queryClient';
 import type { MyTeamInvite } from '@/types/team';
 import { acceptConfirmText, disbandNotice, formatInviteDate } from './inviteText';
@@ -62,10 +62,15 @@ export default function YourInvitations({
     },
     onError: (err: unknown) => {
       setAcceptError(getApiErrorMessage(err, 'Failed to accept the invitation'));
-      // The invite may have changed (e.g. a new role) — the dialog re-reads its terms
-      // from the refreshed list — and on a lost response the switch may already have
-      // committed, so the team itself is re-fetched too.
-      void queryClient.invalidateQueries({ queryKey: ['team'] });
+      const status = getErrorStatus(err);
+      if (status === undefined || status >= 500) {
+        // Ambiguous: the switch may have committed before the response was lost, so
+        // treat it like a switch and drop every membership-scoped cache.
+        void resetAfterSwitch();
+      } else {
+        // A definite refusal: refresh the team domain (the invite may have changed).
+        void queryClient.invalidateQueries({ queryKey: ['team'] });
+      }
     },
   });
 
@@ -86,8 +91,11 @@ export default function YourInvitations({
   };
 
   const invites = data?.invites ?? [];
-  // The dialog shows (and submits) the invite's current terms, not a stale snapshot.
-  const shown = confirming ? (invites.find((i) => i.id === confirming.id) ?? confirming) : null;
+  // The dialog stays bound to the terms the user opened. If a refresh shows different
+  // terms, Accept is disabled until they review them; if the invite is gone, it stays off.
+  const fresh = confirming ? invites.find((i) => i.id === confirming.id) : undefined;
+  const gone = confirming !== null && data !== undefined && fresh === undefined;
+  const changed = confirming !== null && fresh !== undefined && fresh.role !== confirming.role;
   if (invites.length === 0 && !confirming) return null;
 
   return (
@@ -108,9 +116,12 @@ export default function YourInvitations({
             className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white p-3 dark:bg-neutral-900"
           >
             <div className="text-sm">
-              <div className="font-medium text-neutral-900 dark:text-neutral-100">{inv.team_name}</div>
+              <div className="font-medium text-neutral-900 dark:text-neutral-100">
+                {inv.team_name}
+              </div>
               <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                {inv.invited_by ? `${inv.invited_by} invited you` : 'You were invited'} as {inv.role}
+                {inv.invited_by ? `${inv.invited_by} invited you` : 'You were invited'} as{' '}
+                {inv.role}
                 {' · expires '}
                 {formatInviteDate(inv.expires_at)}
               </div>
@@ -142,21 +153,43 @@ export default function YourInvitations({
       </ul>
 
       <AccessibleOverlay
-        open={shown !== null}
+        open={confirming !== null}
         onClose={closeConfirm}
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       >
-        {shown && (
+        {confirming && (
           <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-neutral-900">
             <OverlayTitle className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              Join {shown.team_name}?
+              Join {confirming.team_name}?
             </OverlayTitle>
             <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
-              {acceptConfirmText(shown, currentTeamName)}
+              {acceptConfirmText(confirming, currentTeamName)}
             </p>
             {currentTeamDisbands && currentTeamName && (
               <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">
                 {disbandNotice(currentTeamName)}
+              </p>
+            )}
+            {changed && fresh && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+                  This invitation changed: the role is now {fresh.role}.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAcceptError(null);
+                    setConfirming(fresh);
+                  }}
+                  className="text-sm font-medium text-primary-700 underline dark:text-primary-300"
+                >
+                  Review updated invitation
+                </button>
+              </div>
+            )}
+            {gone && (
+              <p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-400">
+                This invitation is no longer available.
               </p>
             )}
             {acceptError && (
@@ -174,8 +207,8 @@ export default function YourInvitations({
               </button>
               <button
                 type="button"
-                onClick={() => accept.mutate(shown)}
-                disabled={accept.isPending}
+                onClick={() => accept.mutate(confirming)}
+                disabled={accept.isPending || changed || gone}
                 className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
               >
                 Accept and switch teams
