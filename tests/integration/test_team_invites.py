@@ -320,7 +320,7 @@ def test_accept_from_a_solo_personal_team_keeps_old_work_private(client, db_sess
     inv = _invite(client, owner.id, invitee.email, role="editor").json()["invite"]
     r = client.post(
         f"/api/teams/invites/{inv['id']}/accept",
-        json={"expected_disband": True},
+        json={"expected_team_id": old_team.id, "expected_disband": True},
         headers=_hdr(invitee.id),
     )
     assert r.status_code == 200, r.text
@@ -380,14 +380,14 @@ def test_accept_invalidates_resource_caches(client, db_session, monkeypatch):
 
     owner, _ = _owner_with_team(db_session)
     invitee = _user(db_session, "inv-cache")
-    team_service.ensure_personal_team(db_session, invitee)
+    own = team_service.ensure_personal_team(db_session, invitee)
     inv = _invite(client, owner.id, invitee.email).json()["invite"]
     calls = []
     monkeypatch.setattr(crud_mod, "invalidate_related_caches", lambda *a, **k: calls.append(a))
     assert (
         client.post(
             f"/api/teams/invites/{inv['id']}/accept",
-            json={"expected_disband": True},
+            json={"expected_team_id": own.id, "expected_disband": True},
             headers=_hdr(invitee.id),
         ).status_code
         == 200

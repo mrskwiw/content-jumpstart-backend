@@ -156,3 +156,36 @@ def test_reinvite_after_expiry_reuses_the_row_whether_or_not_it_was_declined(
     assert again["created_at"] == first["created_at"]
     assert again["status"] == "pending"
     assert db_session.query(TeamInvite).filter_by(team_id=team.id).count() == 1
+
+
+# ── review of b0e4001: disband consent is bound to the reviewed team ────────────
+
+
+def test_disband_consent_without_the_team_id_is_refused(client, db_session):
+    owner = _user(db_session, "rv-o4")
+    solo = _user(db_session, "rv-s4")
+    team_service.create_team(db_session, owner, "Target")
+    own = team_service.ensure_personal_team(db_session, solo)
+    inv = _invite(client, owner.id, solo.email).json()["invite"]
+    r = _accept(client, solo.id, inv["id"], expected_disband=True)
+    assert r.status_code == 409, r.text
+    db_session.expire_all()
+    assert db_session.get(Team, own.id) is not None
+    assert db_session.get(TeamInvite, inv["id"]).status == "pending"
+
+
+def test_consent_to_disband_team_a_cannot_delete_its_replacement_b(client, db_session):
+    owner = _user(db_session, "rv-o5")
+    solo = _user(db_session, "rv-s5")
+    team_service.create_team(db_session, owner, "Target")
+    team_a = team_service.create_team(db_session, solo, "A")
+    team_a_id = team_a.id
+    inv = _invite(client, owner.id, solo.email).json()["invite"]
+    # the dialog was confirmed for A; meanwhile A is deleted and B created elsewhere
+    team_service.delete_team(db_session, team_a_id)
+    team_b = team_service.create_team(db_session, solo, "B")
+    r = _accept(client, solo.id, inv["id"], expected_team_id=team_a_id, expected_disband=True)
+    assert r.status_code == 409, r.text
+    db_session.expire_all()
+    assert db_session.get(Team, team_b.id) is not None
+    assert db_session.get(TeamInvite, inv["id"]).status == "pending"

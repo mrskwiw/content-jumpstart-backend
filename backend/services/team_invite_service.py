@@ -384,7 +384,8 @@ def accept(
         expected_disband: whether the caller was warned that accepting disbands their
             current team (they are its sole owner). Compared under the lock, so leaving
             a team can't turn into deleting it, nor the reverse. A disband needs it to be
-            True; None skips the check only for a switch that deletes nothing.
+            True *and* ``expected_team_id`` to name the team being disbanded; None skips
+            the check only for a switch that deletes nothing.
 
     Raises:
         InviteNotFound: not the caller's pending, unexpired invite.
@@ -433,7 +434,12 @@ def accept(
             raise InviteConflict("Transfer ownership of your current team first")
     # Past the check above, an owner is alone in their team: accepting disbands it.
     would_disband = current is not None and current.role == ROLE_OWNER
-    # Deleting a team needs explicit consent: a missing flag never authorises it.
+    # Deleting a team needs explicit consent bound to that team: a missing flag, or a
+    # flag without the team id the dialog showed, never authorises it.
+    if would_disband and (expected_team_id is UNSET or expected_team_id != current_team_id):
+        raise InviteConflict(
+            "Accepting would disband your current team. Review the invitation and try again."
+        )
     if (expected_disband is not None or would_disband) and expected_disband != would_disband:
         change = "now disband" if would_disband else "no longer disband"
         raise InviteConflict(
