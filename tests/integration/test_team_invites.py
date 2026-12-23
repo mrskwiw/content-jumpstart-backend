@@ -1,4 +1,5 @@
-"""BUGS #320 — pending team invites (spec: docs/spec-team-invites.md v1.0).
+"""BUGS #320 — pending team invites (spec: docs/spec-team-invites.md v1.0; v1.1 changes in
+test_team_invites_fix1.py).
 
 Inviting never reveals whether an address is registered: every valid invite answers
 ``202 {"status": "invited", "invite": {...}}`` and the member list only changes once the
@@ -91,7 +92,7 @@ def test_invite_answers_identically_for_every_kind_of_email(client, db_session):
     owner, team = _owner_with_team(db_session)
     _user(db_session, "inv-free")  # registered, team-free
     member = _user(db_session, "inv-member")
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
     _invite(client, owner.id, "inv-again@example.com")  # already invited
     before = _member_ids(client, owner.id)
 
@@ -159,7 +160,7 @@ def test_invalid_role_is_400(client, db_session, role):
 def test_non_manager_cannot_invite(client, db_session):
     owner, team = _owner_with_team(db_session)
     viewer = _user(db_session, "inv-viewer")
-    team_service.add_member(db_session, team.id, viewer, "viewer")
+    team_service._add_member(db_session, team.id, viewer, "viewer")
     assert _invite(client, viewer.id, "x@example.com").status_code == 403
     solo = _user(db_session, "inv-solo")
     assert _invite(client, solo.id, "x@example.com").status_code == 404
@@ -240,7 +241,7 @@ def test_list_pending_invites(client, db_session):
 def test_list_requires_manager(client, db_session):
     owner, team = _owner_with_team(db_session)
     viewer = _user(db_session, "inv-lv")
-    team_service.add_member(db_session, team.id, viewer, "viewer")
+    team_service._add_member(db_session, team.id, viewer, "viewer")
     assert client.get("/api/teams/invites", headers=_hdr(viewer.id)).status_code == 403
 
 
@@ -303,7 +304,7 @@ def test_mine_hides_expired_revoked_and_declined(client, db_session):
 def test_accept_from_a_solo_personal_team_keeps_old_work_private(client, db_session):
     owner, team = _owner_with_team(db_session)
     teammate = _user(db_session, "inv-tm")
-    team_service.add_member(db_session, team.id, teammate, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, teammate, ROLE_EDITOR)
 
     invitee = _user(db_session, "inv-acc")
     old_team = team_service.ensure_personal_team(db_session, invitee)
@@ -359,7 +360,7 @@ def test_accept_from_no_team_and_from_a_non_owner_membership(client, db_session)
 
     other_owner, other_team = _owner_with_team(db_session, "inv-o2", "Other")
     mover = _user(db_session, "inv-mover")
-    team_service.add_member(db_session, other_team.id, mover, "admin")
+    team_service._add_member(db_session, other_team.id, mover, "admin")
     inv2 = _invite(client, owner.id, mover.email).json()["invite"]
     assert (
         client.post(f"/api/teams/invites/{inv2['id']}/accept", headers=_hdr(mover.id)).status_code
@@ -390,7 +391,7 @@ def test_owner_of_a_team_with_other_members_gets_409(client, db_session):
     owner, _ = _owner_with_team(db_session)
     busy, busy_team = _owner_with_team(db_session, "inv-busy", "Busy")
     helper = _user(db_session, "inv-helper")
-    team_service.add_member(db_session, busy_team.id, helper, "viewer")
+    team_service._add_member(db_session, busy_team.id, helper, "viewer")
     inv = _invite(client, owner.id, busy.email).json()["invite"]
     r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(busy.id))
     assert r.status_code == 409
@@ -473,7 +474,7 @@ def test_service_refuses_unverified_accept_when_gate_on(db_session, monkeypatch)
 def test_accept_when_already_on_that_team_is_409(client, db_session):
     owner, team = _owner_with_team(db_session)
     member = _user(db_session, "inv-already")
-    team_service.add_member(db_session, team.id, member, "viewer")
+    team_service._add_member(db_session, team.id, member, "viewer")
     inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
     r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(member.id))
     assert r.status_code == 409
@@ -550,7 +551,7 @@ def test_email_task_calls_send_team_invite(monkeypatch):
         team_name="Acme",
         role="editor",
         team_link="https://app.example.test/dashboard/team",
-        expires_on="December 30, 2026 (UTC)",
+        expires_on="December 30, 2026 at 15:00 (UTC)",
     )
 
 
@@ -684,7 +685,7 @@ def test_removing_a_member_revokes_their_pending_invites(client, db_session):
     """A stale invite must not let a removed member back in without a new decision."""
     owner, team = _owner_with_team(db_session)
     member = _user(db_session, "inv-rm")
-    team_service.add_member(db_session, team.id, member, "viewer")
+    team_service._add_member(db_session, team.id, member, "viewer")
     inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
     assert (
         client.delete(f"/api/teams/members/{member.id}", headers=_hdr(owner.id)).status_code == 200
@@ -699,7 +700,7 @@ def test_removing_a_member_revokes_their_pending_invites(client, db_session):
 def test_leaving_a_team_revokes_your_pending_invites_to_it(client, db_session):
     owner, team = _owner_with_team(db_session)
     member = _user(db_session, "inv-leave")
-    team_service.add_member(db_session, team.id, member, "viewer")
+    team_service._add_member(db_session, team.id, member, "viewer")
     inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
     assert (
         client.delete(f"/api/teams/members/{member.id}", headers=_hdr(member.id)).status_code == 200
@@ -712,7 +713,7 @@ def test_service_rechecks_manager_role_under_the_lock(db_session):
     """The router's role check can be stale; the service re-reads it after locking."""
     owner, team = _owner_with_team(db_session)
     demoted = _user(db_session, "inv-demoted")
-    team_service.add_member(db_session, team.id, demoted, "admin")
+    team_service._add_member(db_session, team.id, demoted, "admin")
     inv = team_invite_service.create_or_refresh(
         db_session, team.id, "a@example.com", "viewer", demoted
     )
@@ -749,7 +750,7 @@ def test_leaving_by_accepting_elsewhere_revokes_invites_from_the_old_team(client
     owner, team = _owner_with_team(db_session)
     old_owner, old_team = _owner_with_team(db_session, "inv-oldo", "Old")
     mover = _user(db_session, "inv-mv2")
-    team_service.add_member(db_session, old_team.id, mover, "viewer")
+    team_service._add_member(db_session, old_team.id, mover, "viewer")
     stale = _invite(client, old_owner.id, mover.email, role="admin").json()["invite"]
     inv = _invite(client, owner.id, mover.email).json()["invite"]
     assert (

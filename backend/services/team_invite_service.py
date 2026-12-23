@@ -1,4 +1,4 @@
-"""Pending team invites (BUGS #320; spec ``docs/spec-team-invites.md`` v1.0).
+"""Pending team invites (BUGS #320; spec ``docs/spec-team-invites.md`` v1.1).
 
 A manager invites an email address; the row is stored whatever the address is
 (registered, unknown, already a member, already invited), so the inviting side never
@@ -12,14 +12,23 @@ clients/projects to ``team_id NULL``. Those rows keep ``user_id`` = the accepter
 stay visible to the accepter alone (per-user path) and are NOT exposed to the new team —
 the same privacy boundary as Decision #213.
 
+Accepting always needs a verified email address, whatever REQUIRE_EMAIL_VERIFICATION
+says (spec v1.1): an invite is only as good as proof of the mailbox it was sent to.
+
+A declined invite stays on the managers' list, shown exactly like a pending one, until
+it expires, so declining is not a signal that the address has an account (spec v1.1).
+Re-inviting the address revives that row. Re-invite emails are throttled per row with
+``last_emailed_at`` (:data:`EMAIL_RESEND_INTERVAL`).
+
 Expiry is derived from ``expires_at`` and always compared with an aware UTC "now"
 (SQLite hands back naive values, Postgres aware ones — see BUGS #321).
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple, cast
+from typing import List, NamedTuple, Optional, cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -36,10 +45,19 @@ from backend.models.team import (
     TeamInvite,
 )
 from backend.services import team_service
-from backend.services.verification_gate import email_verification_enforced
+
+logger = logging.getLogger(__name__)
 
 INVITE_TTL = timedelta(days=7)
 MAX_PENDING_PER_TEAM = 50
+EMAIL_RESEND_INTERVAL = timedelta(minutes=10)
+"""A re-invite re-sends the email only if none went out for that row within this window."""
+
+UNVERIFIED_ACCEPT_MESSAGE = "Verify your email address to accept this invitation."
+
+# Sentinel for "the caller did not say which team they expect to leave" (skip the check);
+# ``None`` itself means "I expect to be on no team".
+UNSET: object = object()
 
 
 class InviteError(Exception):
@@ -89,10 +107,44 @@ def _answer(invite: TeamInvite, status: str, at: datetime) -> None:
 
 
 def _live_pending(db: Session, now: datetime):
-    """Query of pending invites that have not yet expired at ``now``."""
+    """Query of pending invites that have not yet expired at ``now`` (the invitee's view)."""
     return db.query(TeamInvite).filter(
         TeamInvite.status == INVITE_PENDING, TeamInvite.expires_at > now
     )
+
+
+# What managers see as "pending": a decline is not revealed until the invite expires.
+_LISTED_STATUSES = (INVITE_PENDING, INVITE_DECLINED)
+
+
+def _live_listed(db: Session, now: datetime):
+    """Query of unexpired invites that managers see as pending (pending or declined)."""
+    return db.query(TeamInvite).filter(
+        TeamInvite.status.in_(_LISTED_STATUSES), TeamInvite.expires_at > now
+    )
+
+
+def manager_status(invite: TeamInvite) -> str:
+    """The status a team's managers are shown: a declined invite reads as ``pending``."""
+    status = str(invite.status)
+    return INVITE_PENDING if status == INVITE_DECLINED else status
+
+
+class IssuedInvite(NamedTuple):
+    """Result of :func:`issue`: the stored invite and whether to email it now."""
+
+    invite: TeamInvite
+    send_email: bool
+
+
+class AcceptResult(NamedTuple):
+    """Result of :func:`accept`."""
+
+    invite: TeamInvite
+    left_team_id: Optional[str]
+    """The team the caller left, if any."""
+    disbanded_team_name: Optional[str]
+    """Name of the caller's former team when accepting deleted it (sole owner), else None."""
 
 
 # ── manager side ────────────────────────────────────────────────────────────────
@@ -139,6 +191,75 @@ def revoke_pending_for_member(db: Session, team_id: str, user_id: str) -> int:
     return len(rows)
 
 
+def issue(
+    db: Session,
+    team_id: str,
+    email: str,
+    role: str,
+    inviter: User,
+    *,
+    now: Optional[datetime] = None,
+) -> IssuedInvite:
+    """Invite ``email`` into ``team_id`` with ``role``, or refresh its invite.
+
+    Never looks up whether the address has an account. The row reused, in order: the
+    (team, email) pending row, expired or not; else an unexpired declined row, which is
+    revived to pending (managers still see it as pending, spec v1.1). Either gets the new
+    role, inviter and a fresh 7-day expiry instead of a second row.
+
+    ``send_email`` is True when no email went out for the row in the last
+    :data:`EMAIL_RESEND_INTERVAL`; ``last_emailed_at`` is then stamped in the same
+    commit, so two concurrent re-invites can't both send. The caller's response must not
+    depend on it. Serialised per team with ``lock_team`` so the cap, the one-pending-row
+    rule and the throttle hold under concurrency.
+
+    Raises:
+        InvalidInviteRole: ``role`` is not admin/editor/viewer.
+        InviteConflict: the team already has ``MAX_PENDING_PER_TEAM`` live listed invites.
+        InviteForbidden: ``inviter`` no longer manages ``team_id`` (re-read under the lock).
+    """
+    if not is_valid_role(role):
+        raise InvalidInviteRole(f"invalid role: {role!r}")
+    at = _now(now)
+    address = normalise_email(email)
+    team_service.lock_team(db, team_id)
+    _require_manager_locked(db, team_id, inviter)
+    same_address = db.query(TeamInvite).filter(
+        TeamInvite.team_id == team_id, TeamInvite.email == address
+    )
+    existing = same_address.filter(TeamInvite.status == INVITE_PENDING).first()
+    if existing is None:
+        existing = (
+            same_address.filter(TeamInvite.status == INVITE_DECLINED, TeamInvite.expires_at > at)
+            .order_by(TeamInvite.expires_at.desc())
+            .first()
+        )
+    is_live = existing is not None and as_utc(cast(datetime, existing.expires_at)) > at
+    if not is_live:
+        # A new row, or reviving an expired one, raises the listed count: enforce the cap.
+        live = _live_listed(db, at).filter(TeamInvite.team_id == team_id).count()
+        if live >= MAX_PENDING_PER_TEAM:
+            raise InviteConflict(
+                f"This team already has {MAX_PENDING_PER_TEAM} pending invites; "
+                "revoke some before inviting more"
+            )
+    if existing is None:
+        existing = TeamInvite(team_id=team_id, email=address, status=INVITE_PENDING, created_at=at)
+        db.add(existing)
+    setattr(existing, "status", INVITE_PENDING)
+    setattr(existing, "responded_at", None)
+    setattr(existing, "role", role)
+    setattr(existing, "invited_by_user_id", inviter.id)
+    setattr(existing, "expires_at", at + INVITE_TTL)
+    last = cast(Optional[datetime], existing.last_emailed_at)
+    send_email = last is None or as_utc(last) <= at - EMAIL_RESEND_INTERVAL
+    if send_email:
+        setattr(existing, "last_emailed_at", at)
+    db.commit()
+    db.refresh(existing)
+    return IssuedInvite(existing, send_email)
+
+
 def create_or_refresh(
     db: Session,
     team_id: str,
@@ -148,57 +269,14 @@ def create_or_refresh(
     *,
     now: Optional[datetime] = None,
 ) -> TeamInvite:
-    """Invite ``email`` into ``team_id`` with ``role``, or refresh its pending invite.
-
-    Never looks up whether the address has an account. A pending row for the same
-    (team, email) — expired or not — gets the new role, inviter and a fresh 7-day expiry
-    instead of a second row. Serialised per team with ``lock_team`` so the pending cap
-    and the one-pending-row rule hold under concurrency.
-
-    Raises:
-        InvalidInviteRole: ``role`` is not admin/editor/viewer.
-        InviteConflict: the team already has ``MAX_PENDING_PER_TEAM`` live pending invites.
-        InviteForbidden: ``inviter`` no longer manages ``team_id`` (re-read under the lock).
-    """
-    if not is_valid_role(role):
-        raise InvalidInviteRole(f"invalid role: {role!r}")
-    at = _now(now)
-    address = normalise_email(email)
-    team_service.lock_team(db, team_id)
-    _require_manager_locked(db, team_id, inviter)
-    existing = (
-        db.query(TeamInvite)
-        .filter(
-            TeamInvite.team_id == team_id,
-            TeamInvite.email == address,
-            TeamInvite.status == INVITE_PENDING,
-        )
-        .first()
-    )
-    is_live = existing is not None and as_utc(cast(datetime, existing.expires_at)) > at
-    if not is_live:
-        # A new row, or reviving an expired one, raises the live count: enforce the cap.
-        live = _live_pending(db, at).filter(TeamInvite.team_id == team_id).count()
-        if live >= MAX_PENDING_PER_TEAM:
-            raise InviteConflict(
-                f"This team already has {MAX_PENDING_PER_TEAM} pending invites; "
-                "revoke some before inviting more"
-            )
-    if existing is None:
-        existing = TeamInvite(team_id=team_id, email=address, status=INVITE_PENDING, created_at=at)
-        db.add(existing)
-    setattr(existing, "role", role)
-    setattr(existing, "invited_by_user_id", inviter.id)
-    setattr(existing, "expires_at", at + INVITE_TTL)
-    db.commit()
-    db.refresh(existing)
-    return existing
+    """:func:`issue` without the email decision: returns only the stored invite."""
+    return issue(db, team_id, email, role, inviter, now=now).invite
 
 
 def list_pending(db: Session, team_id: str, *, now: Optional[datetime] = None) -> List[TeamInvite]:
-    """The team's pending, unexpired invites, newest first."""
+    """The team's unexpired invites as managers see them (pending or declined), newest first."""
     return (
-        _live_pending(db, _now(now))
+        _live_listed(db, _now(now))
         .filter(TeamInvite.team_id == team_id)
         .order_by(TeamInvite.created_at.desc(), TeamInvite.id)
         .all()
@@ -206,11 +284,11 @@ def list_pending(db: Session, team_id: str, *, now: Optional[datetime] = None) -
 
 
 def revoke(db: Session, team_id: str, invite_id: str, actor: User) -> TeamInvite:
-    """Mark the team's pending invite ``invite_id`` revoked.
+    """Mark the team's pending (or declined, still listed) invite ``invite_id`` revoked.
 
     Raises:
         InviteForbidden: ``actor`` no longer manages ``team_id`` (re-read under the lock).
-        InviteNotFound: no pending invite with that id belongs to ``team_id``.
+        InviteNotFound: no pending or declined invite with that id belongs to ``team_id``.
     """
     team_service.lock_team(db, team_id)
     _require_manager_locked(db, team_id, actor)
@@ -219,7 +297,7 @@ def revoke(db: Session, team_id: str, invite_id: str, actor: User) -> TeamInvite
         .filter(
             TeamInvite.id == invite_id,
             TeamInvite.team_id == team_id,
-            TeamInvite.status == INVITE_PENDING,
+            TeamInvite.status.in_(_LISTED_STATUSES),
         )
         .first()
     )
@@ -287,25 +365,31 @@ def accept(
     user: User,
     *,
     expected_role: Optional[str] = None,
+    expected_team_id: object = UNSET,
     now: Optional[datetime] = None,
-) -> Tuple[TeamInvite, Optional[str]]:
+) -> AcceptResult:
     """Move the caller into the invite's team with the invited role.
 
-    Returns ``(invite, left_team_id)``. Locks the target team and the caller's current
-    team, then: an owner whose team still has other members → :class:`InviteConflict`;
-    an owner alone in their team → that team is disbanded (resources revert to the
-    caller's private solo path); any other membership is simply left. One commit.
+    Locks the target team and the caller's current team, then: an owner whose team still
+    has other members → :class:`InviteConflict`; an owner alone in their team → that
+    team is disbanded (resources revert to the caller's private solo path); any other
+    membership is simply left. One commit.
+
+    Args:
+        expected_role: the role the caller was shown; compared under the lock.
+        expected_team_id: the team the caller was on when shown the confirmation
+            (``None`` = no team); compared under the lock. Omit to skip the check.
 
     Raises:
         InviteNotFound: not the caller's pending, unexpired invite.
-        InviteForbidden: the email-verification gate is on and the caller is unverified.
-        InviteConflict: owner of a team with others, already on that team, the role
-            changed since the caller saw it (``expected_role``), or a race.
+        InviteForbidden: the caller's email address is not verified (always required).
+        InviteConflict: owner of a team with others, already on that team, the role or
+            the caller's team changed since the confirmation was shown, or a race.
     """
     at = _now(now)
     invite = _get_for_invitee(db, invite_id, user, at)
-    if email_verification_enforced() and not user.email_verified:
-        raise InviteForbidden("Please verify your email address to accept this invite.")
+    if not user.email_verified:
+        raise InviteForbidden(UNVERIFIED_ACCEPT_MESSAGE)
 
     target_team_id = str(invite.team_id)
     current = team_service.get_membership(db, str(user.id))
@@ -322,10 +406,15 @@ def accept(
     current = team_service.get_membership(db, str(user.id))
     if (str(current.team_id) if current is not None else None) != current_team_id:
         raise InviteConflict("Your team changed while accepting; please try again")
+    if expected_team_id is not UNSET and expected_team_id != current_team_id:
+        raise InviteConflict(
+            "Your team changed since you opened this invitation. Review it and try again."
+        )
     if db.get(Team, target_team_id) is None:
         raise InviteNotFound("invite not found")
 
     left_team_id: Optional[str] = None
+    disbanded_team_name: Optional[str] = None
     if current is not None:
         if current_team_id == target_team_id:
             raise InviteConflict("You are already a member of this team")
@@ -341,6 +430,7 @@ def accept(
             team_service.sweep_team(db, current_team_id)
             old_team = db.get(Team, current_team_id)
             if old_team is not None:
+                disbanded_team_name = str(old_team.name)
                 db.delete(old_team)
         else:
             db.delete(current)
@@ -354,12 +444,13 @@ def accept(
     try:
         db.commit()
     except IntegrityError:
+        logger.exception("Accepting invite %s failed on a constraint; answering 409", invite_id)
         db.rollback()
         raise InviteConflict(
             "Could not switch teams due to concurrent activity; please retry"
         ) from None
     team_service.invalidate_resource_caches()
-    return invite, left_team_id
+    return AcceptResult(invite, left_team_id, disbanded_team_name)
 
 
 def delete_invites_to(db: Session, email: str) -> int:

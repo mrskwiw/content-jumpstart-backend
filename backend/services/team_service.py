@@ -127,8 +127,12 @@ def ensure_personal_team(db: Session, user: User, *, commit: bool = True) -> Tea
 # ── membership management ───────────────────────────────────────────────────────
 
 
-def add_member(db: Session, team_id: str, target_user: User, role: str) -> TeamMember:
-    """Add an existing user to a team with a role.
+def _add_member(db: Session, team_id: str, target_user: User, role: str) -> TeamMember:
+    """Add an existing user to a team with a role, without their consent. Tests only.
+
+    No route calls this any more: people join through an accepted invite (BUGS #320,
+    :func:`team_invite_service.accept`). It stays, private, as a direct fixture helper
+    for the membership tests.
 
     Policy (BUGS.md Decision #213): an invitee's PRE-EXISTING solo resources are NOT
     auto-migrated into the team — that would be a non-consented ownership transfer of
@@ -248,6 +252,11 @@ def sweep_team(db: Session, team_id: str) -> None:
     for model in (Client, Project):
         for row in db.query(model).filter(model.team_id == team_id).all():
             row.team_id = None
+    # Write the re-homing now. Client/Project have no relationship() to Team, so the
+    # unit of work does not order these UPDATEs before the caller's DELETE of the team;
+    # on Postgres the FK then rejects the delete (seen when accepting an invite out of a
+    # solo team that owns resources, BUGS #320 fix round 1).
+    db.flush()
     db.query(TeamInvite).filter(TeamInvite.team_id == team_id).delete(synchronize_session=False)
     db.query(TeamMember).filter(TeamMember.team_id == team_id).delete()
 

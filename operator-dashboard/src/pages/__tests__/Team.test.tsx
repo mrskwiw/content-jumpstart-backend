@@ -166,7 +166,7 @@ describe('Your invitations', () => {
     );
     expect(api.acceptInvite).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer'));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith('You joined Globex');
   });
@@ -301,7 +301,9 @@ describe('review round 4', () => {
     expect(dialog).toHaveTextContent('as viewer');
     api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await waitFor(() => expect(api.acceptInvite).toHaveBeenLastCalledWith('tinv-9', 'viewer'));
+    await waitFor(() =>
+      expect(api.acceptInvite).toHaveBeenLastCalledWith('tinv-9', 'viewer', 't1')
+    );
   });
 
   it('a withdrawn invite cannot be accepted from an open dialog', async () => {
@@ -364,5 +366,114 @@ describe('review round 4', () => {
     expect(await screen.findByText("Couldn't load pending invites.")).toBeInTheDocument();
     const table = screen.getByRole('table', { name: 'Pending invites' });
     expect(within(table).getByRole('button', { name: 'Revoke invite to new@example.com' })).toBeInTheDocument();
+  });
+});
+
+describe('fix round 1', () => {
+  /** Open the accept dialog for the Globex invite and return it. */
+  async function openAccept() {
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Accept invite to Globex' }));
+    return screen.findByRole('dialog');
+  }
+
+  it('M1: accept sends the team the user is on now', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
+    renderTeam();
+    const dialog = await openAccept();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1'));
+  });
+
+  it('M1: a solo user sends null as the expected team', async () => {
+    api.getMyTeam.mockResolvedValue({ team: null });
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
+    renderTeam();
+    const dialog = await openAccept();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', null));
+  });
+
+  it('M2: an ambiguous accept failure is also toasted', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockRejectedValue({
+      response: { status: 503, data: { detail: 'Service unavailable' } },
+    });
+    renderTeam();
+    const dialog = await openAccept();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Service unavailable'));
+  });
+
+  it('M2: a definite refusal is shown inline only', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockRejectedValue({
+      response: { status: 409, data: { detail: 'Transfer ownership of your current team first' } },
+    });
+    renderTeam();
+    const dialog = await openAccept();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await within(dialog).findByRole('alert');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('M3: rows refused with a 403 stay hidden through a failed retry until a fresh load', async () => {
+    api.listInvites.mockResolvedValue({ invites: [PENDING] });
+    const { client } = renderTeam();
+    await screen.findByRole('table', { name: 'Pending invites' });
+    api.listInvites.mockRejectedValue({ response: { status: 403 } });
+    await client.refetchQueries({ queryKey: ['team', 'invites'], exact: true });
+    await waitFor(() =>
+      expect(screen.queryByRole('table', { name: 'Pending invites' })).not.toBeInTheDocument()
+    );
+    // a retry that fails differently must not bring the cached rows back
+    api.listInvites.mockRejectedValue({ response: { status: 429 } });
+    await client.refetchQueries({ queryKey: ['team', 'invites'], exact: true });
+    await screen.findByText("Couldn't load pending invites.");
+    expect(screen.queryByRole('table', { name: 'Pending invites' })).not.toBeInTheDocument();
+    // a successful load after the refusal shows rows again
+    api.listInvites.mockResolvedValue({ invites: [PENDING] });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading pending invites' }));
+    expect(await screen.findByRole('table', { name: 'Pending invites' })).toBeInTheDocument();
+  });
+
+  it("M5: a member who doesn't own the team is told they lose access to its work", async () => {
+    api.getMyTeam.mockResolvedValue({
+      team: { ...OWNER_TEAM.team, my_role: 'editor' },
+    } as never);
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    renderTeam();
+    const dialog = await openAccept();
+    expect(dialog).toHaveTextContent("You'll lose access to Acme Team's clients and projects.");
+  });
+
+  it('M5: the owner is not told that', async () => {
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    renderTeam();
+    const dialog = await openAccept();
+    expect(dialog).not.toHaveTextContent(/lose access/);
+  });
+
+  it('M8: expiry shows a time and a zone, in both lists', async () => {
+    api.listInvites.mockResolvedValue({ invites: [PENDING] });
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    renderTeam();
+    const table = await screen.findByRole('table', { name: 'Pending invites' });
+    const zoned = /\d{1,2}:\d{2}.*([A-Z]{2,}|GMT[+-]\d)/;
+    expect(within(table).getByText(zoned)).toBeInTheDocument();
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    expect(within(section).getByText(zoned)).toBeInTheDocument();
+  });
+
+  it('M10: a failed load of your invitations shows an alert with Retry', async () => {
+    api.listMyInvites.mockRejectedValue({ response: { status: 403 } });
+    renderTeam();
+    expect(await screen.findByText("Couldn't load your invitations.")).toBeInTheDocument();
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading your invitations' }));
+    const section = await screen.findByRole('region', { name: 'Your invitations' });
+    expect(within(section).getByText('Globex')).toBeInTheDocument();
   });
 });

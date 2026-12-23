@@ -216,6 +216,9 @@ READ_LIMIT = "600/minute"
 WRITE_LIMIT = "120/minute"
 """Ceiling for cheap CRUD writes (save/archive/delete; no AI or third-party spend)."""
 
+INVITE_LIMIT = "30/hour"
+"""Team invites per user (BUGS #320): each can email an arbitrary address."""
+
 
 # Create limiter instance (default for all endpoints)
 limiter = Limiter(

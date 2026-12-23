@@ -73,7 +73,9 @@ class TeamInvite(Base):
 
     Stored for any address, registered or not, so inviting never reveals who has an
     account. The invitee consents by accepting in-app. At most one ``pending`` row per
-    (team, email): re-inviting refreshes it. All timestamps are aware UTC.
+    (team, email): re-inviting refreshes it. A ``declined`` row stays on the managers'
+    list, shown as pending, until it expires, so a decline is no registration signal.
+    All timestamps are aware UTC.
     """
 
     __tablename__ = "team_invites"
@@ -87,6 +89,9 @@ class TeamInvite(Base):
     created_at = Column(DateTime(timezone=True), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     responded_at = Column(DateTime(timezone=True), nullable=True)
+    # When an invite email for this row was last queued: a re-invite re-sends only if
+    # this is older than the throttle window (fix round 1, I1).
+    last_emailed_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index(

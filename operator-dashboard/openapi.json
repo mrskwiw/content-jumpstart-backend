@@ -1425,7 +1425,7 @@
           "Teams"
         ],
         "summary": "List Invites",
-        "description": "The caller's team's pending, unexpired invites (owner/admin only).",
+        "description": "The caller's team's unexpired invites (owner/admin only).\n\nA declined invite is listed exactly like a pending one until it expires, so the\nlist never shows who declined (spec v1.1).",
         "operationId": "list_invites_api_teams_invites_get",
         "responses": {
           "200": {
@@ -1450,7 +1450,7 @@
           "Teams"
         ],
         "summary": "Create Invite",
-        "description": "Invite an email into the caller's team (owner/admin only).\n\nAlways ``202 {\"status\": \"invited\", \"invite\": {...}}`` for a valid role, whoever the\naddress belongs to; the member list changes only when the invitee accepts. Invalid\nrole \u2192 400; the team's pending-invite cap (50) \u2192 409. Rate limit: WRITE_LIMIT.",
+        "description": "Invite an email into the caller's team (owner/admin only).\n\nAlways ``202 {\"status\": \"invited\", \"invite\": {...}}`` for a valid role, whoever the\naddress belongs to; the member list changes only when the invitee accepts. Invalid\nrole \u2192 400; the team's pending-invite cap (50) \u2192 409. Rate limit: INVITE_LIMIT\n(30/hour per user, shared with ``POST /members``). A re-invite re-sends the email\nonly if none went out for that invite in the last 10 minutes.",
         "operationId": "create_invite_api_teams_invites_post",
         "requestBody": {
           "content": {
@@ -1617,7 +1617,7 @@
           "Teams"
         ],
         "summary": "Accept Invite",
-        "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the email\nverification gate is on and the caller is unverified; 409 when the caller owns a\nteam that still has other members, is already on the team, or sent an\n``expected_role`` that no longer matches (a manager changed the invite). Old solo\nwork stays private to the caller (Decision #213).",
+        "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the caller's\nemail address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409\nwhen the caller owns a team that still has other members, is already on the team,\nor sent an ``expected_role`` / ``expected_team_id`` that no longer matches. Old solo\nwork stays private to the caller (Decision #213). A disbanded solo team is audited.",
         "operationId": "accept_invite_api_teams_invites__invite_id__accept_post",
         "security": [
           {
@@ -12190,11 +12190,22 @@
               }
             ],
             "title": "Expected Role"
+          },
+          "expected_team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Team Id"
           }
         },
         "type": "object",
         "title": "AcceptInviteRequest",
-        "description": "Optional body for accept: the role the invitee was shown, re-checked under the lock."
+        "description": "Optional body for accept: the terms the invitee was shown, re-checked under the lock.\n\n``expected_team_id`` is the team the invitee was on when the confirmation was shown;\nsend ``null`` for \"no team\". Leaving the key out skips that check."
       },
       "AccountStatus": {
         "properties": {

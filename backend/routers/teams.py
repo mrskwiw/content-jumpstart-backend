@@ -10,6 +10,7 @@ the answer is the same whoever the address belongs to, and the invitee accepts i
 
 import logging
 import os
+import unicodedata
 from datetime import datetime
 from typing import List, Literal, Optional, cast
 
@@ -22,7 +23,7 @@ from backend.middleware.auth_dependency import get_current_user
 from backend.models import Team, User
 from backend.models.team import ROLE_OWNER, TeamInvite
 from backend.services import audit_service, crud, team_invite_service, team_service
-from backend.utils.http_rate_limiter import WRITE_LIMIT, standard_limiter
+from backend.utils.http_rate_limiter import INVITE_LIMIT, standard_limiter
 
 logger = logging.getLogger(__name__)
 
@@ -170,9 +171,14 @@ class InviteCreatedResponse(BaseModel):
 
 
 class AcceptInviteRequest(BaseModel):
-    """Optional body for accept: the role the invitee was shown, re-checked under the lock."""
+    """Optional body for accept: the terms the invitee was shown, re-checked under the lock.
+
+    ``expected_team_id`` is the team the invitee was on when the confirmation was shown;
+    send ``null`` for "no team". Leaving the key out skips that check.
+    """
 
     expected_role: Optional[str] = None
+    expected_team_id: Optional[str] = None
 
 
 class InviteListResponse(BaseModel):
@@ -209,17 +215,45 @@ def _invite_out(db: Session, invite: TeamInvite) -> InviteResponse:
         id=str(invite.id),
         email=str(invite.email),
         role=str(invite.role),
-        status=str(invite.status),
+        # A declined invite reads as pending until it expires (spec v1.1, M4).
+        status=team_invite_service.manager_status(invite),
         invited_by=_display_name(db, invite.invited_by_user_id),
         created_at=team_invite_service.as_utc(cast(datetime, invite.created_at)),
         expires_at=team_invite_service.as_utc(cast(datetime, invite.expires_at)),
     )
 
 
-def _invite_link() -> str:
-    """The in-app Team page an invitee opens to accept (no token: accepting needs login)."""
-    base = os.getenv("FRONTEND_URL") or os.getenv("APP_BASE_URL") or "https://content-jumpstart.com"
+EMAIL_NAME_MAX = 100
+"""Longest team or inviter name put into an invite email (characters)."""
+
+
+def _email_safe(value: str) -> str:
+    """``value`` without control/format characters, trimmed and capped for an email.
+
+    Team and inviter names are user-chosen; stripping every Unicode "C*" character
+    (controls such as CR/LF, bidi overrides, zero-width marks) keeps them from forging
+    lines or reordering text in the message.
+    """
+    cleaned = "".join(ch for ch in value if not unicodedata.category(ch).startswith("C"))
+    return cleaned.strip()[:EMAIL_NAME_MAX]
+
+
+def _invite_link() -> Optional[str]:
+    """The in-app Team page an invitee opens to accept (no token: accepting needs login).
+
+    ``FRONTEND_URL``, else ``APP_BASE_URL``, + ``/dashboard/team``; None when neither is
+    set (the email then goes out without a link — there is no hardcoded fallback host).
+    """
+    base = os.getenv("FRONTEND_URL") or os.getenv("APP_BASE_URL")
+    if not base:
+        return None
     return f"{base.rstrip('/')}/dashboard/team"
+
+
+def _format_expiry(expires_at: datetime) -> str:
+    """The invite expiry for an email, with its time zone: ``December 30, 2026 at 15:00 (UTC)``."""
+    at = team_invite_service.as_utc(expires_at)
+    return f"{at.strftime('%B')} {at.day}, {at.year} at {at.strftime('%H:%M')} (UTC)"
 
 
 def _send_team_invite_email(
@@ -230,6 +264,8 @@ def _send_team_invite_email(
     Best-effort like ``_send_verification_email``: skipped (logged) when no outbound
     email transport is configured, and any failure is logged, never raised, so the
     invite response never depends on email. Sent to any address, registered or not.
+    Names are sanitised (:func:`_email_safe`); without a configured base URL the email
+    has no link and a warning is logged.
     """
     try:
         from agent.email_system import EmailSystem
@@ -238,15 +274,21 @@ def _send_team_invite_email(
         if not system.can_deliver():
             logger.info("Team invite email skipped: no outbound email transport configured")
             return
-        expires = team_invite_service.as_utc(expires_at)
-        system.send_team_invite(
+        link = _invite_link()
+        if link is None:
+            logger.warning(
+                "Team invite email sent without a link: set FRONTEND_URL or APP_BASE_URL"
+            )
+        ok, detail = system.send_team_invite(
             to_email=to_email,
-            inviter_name=inviter_name,
-            team_name=team_name,
+            inviter_name=_email_safe(inviter_name) or "A teammate",
+            team_name=_email_safe(team_name),
             role=role,
-            team_link=_invite_link(),
-            expires_on=f"{expires.strftime('%B')} {expires.day}, {expires.year} (UTC)",
+            team_link=link,
+            expires_on=_format_expiry(expires_at),
         )
+        if not ok:
+            logger.warning("Team invite email was not sent: %s", detail)
     except Exception:  # noqa: BLE001 - email is best-effort
         logger.exception("Failed to send team invite email")
 
@@ -268,7 +310,7 @@ def _create_invite(
     if not team_invite_service.is_valid_role(body.role):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role")
     try:
-        invite = team_invite_service.create_or_refresh(
+        invite, send_email = team_invite_service.issue(
             db, team_id, str(body.email), body.role, current_user
         )
     except team_invite_service.InviteConflict as exc:
@@ -277,17 +319,19 @@ def _create_invite(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     team = db.get(Team, team_id)
     team_name = str(team.name) if team else team_id
-    try:
-        background_tasks.add_task(
-            _send_team_invite_email,
-            to_email=str(invite.email),
-            inviter_name=_display_name(db, str(current_user.id)) or "A teammate",
-            team_name=team_name,
-            role=str(invite.role),
-            expires_at=team_invite_service.as_utc(cast(datetime, invite.expires_at)),
-        )
-    except Exception:  # noqa: BLE001 - the email must never change the answer
-        logger.exception("Could not queue the team invite email")
+    # Re-invites inside the throttle window send nothing; the answer is the same.
+    if send_email:
+        try:
+            background_tasks.add_task(
+                _send_team_invite_email,
+                to_email=str(invite.email),
+                inviter_name=_display_name(db, str(current_user.id)) or "A teammate",
+                team_name=team_name,
+                role=str(invite.role),
+                expires_at=team_invite_service.as_utc(cast(datetime, invite.expires_at)),
+            )
+        except Exception:  # noqa: BLE001 - the email must never change the answer
+            logger.exception("Could not queue the team invite email")
     # The typed address stays out of the audit trail (it may be anyone's).
     audit_service.record(
         db,
@@ -303,8 +347,12 @@ def _create_invite(
     return InviteCreatedResponse(invite=_invite_out(db, invite))
 
 
+# /invites and its /members alias share one per-user bucket (INVITE_LIMIT, 30/hour).
+_invite_rate_limit = standard_limiter.shared_limit(INVITE_LIMIT, scope="team-invite")
+
+
 @router.post("/invites", response_model=InviteCreatedResponse, status_code=status.HTTP_202_ACCEPTED)
-@standard_limiter.limit(WRITE_LIMIT)
+@_invite_rate_limit
 def create_invite(
     request: Request,
     body: AddMemberRequest,
@@ -316,13 +364,15 @@ def create_invite(
 
     Always ``202 {"status": "invited", "invite": {...}}`` for a valid role, whoever the
     address belongs to; the member list changes only when the invitee accepts. Invalid
-    role → 400; the team's pending-invite cap (50) → 409. Rate limit: WRITE_LIMIT.
+    role → 400; the team's pending-invite cap (50) → 409. Rate limit: INVITE_LIMIT
+    (30/hour per user, shared with ``POST /members``). A re-invite re-sends the email
+    only if none went out for that invite in the last 10 minutes.
     """
     return _create_invite(request, body, background_tasks, db, current_user)
 
 
 @router.post("/members", response_model=InviteCreatedResponse, status_code=status.HTTP_202_ACCEPTED)
-@standard_limiter.limit(WRITE_LIMIT)
+@_invite_rate_limit
 def add_member(
     request: Request,
     body: AddMemberRequest,
@@ -336,7 +386,11 @@ def add_member(
 
 @router.get("/invites", response_model=InviteListResponse)
 def list_invites(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """The caller's team's pending, unexpired invites (owner/admin only)."""
+    """The caller's team's unexpired invites (owner/admin only).
+
+    A declined invite is listed exactly like a pending one until it expires, so the
+    list never shows who declined (spec v1.1).
+    """
     team_id = _require_manager(db, current_user)
     invites = team_invite_service.list_pending(db, team_id)
     return InviteListResponse(invites=[_invite_out(db, i) for i in invites])
@@ -384,6 +438,7 @@ def revoke_invite(
         action_type="delete",
         resource_type="team_invite",
         resource_id=invite.id,
+        details=f"team={team_id}",
         request=request,
     )
     return {"status": "success", "message": "Invite revoked"}
@@ -399,18 +454,22 @@ def accept_invite(
 ):
     """Accept an invite addressed to the caller and move into that team.
 
-    404 unless it is the caller's pending, unexpired invite; 403 when the email
-    verification gate is on and the caller is unverified; 409 when the caller owns a
-    team that still has other members, is already on the team, or sent an
-    ``expected_role`` that no longer matches (a manager changed the invite). Old solo
-    work stays private to the caller (Decision #213).
+    404 unless it is the caller's pending, unexpired invite; 403 when the caller's
+    email address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409
+    when the caller owns a team that still has other members, is already on the team,
+    or sent an ``expected_role`` / ``expected_team_id`` that no longer matches. Old solo
+    work stays private to the caller (Decision #213). A disbanded solo team is audited.
     """
+    expected_team_id: object = team_invite_service.UNSET
+    if body is not None and "expected_team_id" in body.model_fields_set:
+        expected_team_id = body.expected_team_id
     try:
-        invite, left_team_id = team_invite_service.accept(
+        invite, left_team_id, disbanded_team_name = team_invite_service.accept(
             db,
             invite_id,
             current_user,
             expected_role=body.expected_role if body is not None else None,
+            expected_team_id=expected_team_id,
         )
     except team_invite_service.InviteNotFound as exc:
         raise HTTPException(
@@ -430,6 +489,18 @@ def accept_invite(
         details=f"team={invite.team_id} role={invite.role} left={left_team_id or '-'}",
         request=request,
     )
+    if disbanded_team_name is not None:
+        audit_service.record(
+            db,
+            current_user,
+            action="Deleted team",
+            action_type="delete",
+            resource_type="team",
+            resource_id=left_team_id,
+            resource_name=disbanded_team_name,
+            details=f"disbanded on accepting invite {invite.id}",
+            request=request,
+        )
     return {"status": "success", "team_id": invite.team_id, "role": invite.role}
 
 
@@ -454,6 +525,7 @@ def decline_invite(
         action_type="update",
         resource_type="team_invite",
         resource_id=invite.id,
+        details=f"team={invite.team_id}",
         request=request,
     )
     return {"status": "success", "message": "Invite declined"}

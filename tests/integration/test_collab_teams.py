@@ -29,6 +29,7 @@ def _mk_user(db, uid, email, superuser=False):
         full_name=email,
         is_active=True,
         is_superuser=superuser,
+        email_verified=True,  # accepting a team invite needs it (BUGS #320 spec v1.1)
     )
     db.add(u)
     db.commit()
@@ -250,7 +251,7 @@ def test_invite_keeps_invitees_prior_solo_work_private(db_session):
     old_solo = _mk_client(db_session, invitee)  # created while solo → team_id NULL
     assert old_solo.team_id is None
 
-    team_service.add_member(db_session, team.id, invitee, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, invitee, ROLE_EDITOR)
     db_session.refresh(old_solo)
     assert old_solo.team_id is None  # stays private — not auto-transferred
     # The owner (teammate) cannot see the invitee's private prior work…
@@ -303,7 +304,7 @@ def test_transfer_ownership_then_owner_can_leave(db_session):
     owner = _mk_user(db_session, "cb-to", "cbto@example.com")
     team = team_service.ensure_personal_team(db_session, owner)
     member = _mk_user(db_session, "cb-tm", "cbtm@example.com")
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
 
     # A non-owner cannot transfer.
     assert (
@@ -331,7 +332,7 @@ def test_delete_team_reverts_resources_to_solo(db_session):
     c = _mk_client(db_session, owner)  # team_id = team.id
     assert c.team_id == team.id
     member = _mk_user(db_session, "cb-dtm", "cbdtm@example.com")
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
 
     # A non-owner cannot delete the team.
     assert client.delete("/api/teams", headers=_hdr(member.id)).status_code == 403
@@ -373,7 +374,7 @@ def test_adopt_resources_brings_solo_work_into_team(db_session):
     team = team_service.ensure_personal_team(db_session, owner)
     member = _mk_user(db_session, "cb-am", "cbam@example.com")
     solo = _mk_client(db_session, member)  # solo client from before joining
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
     db_session.refresh(solo)
     assert solo.team_id is None  # not auto-migrated on invite (Decision #213)
 

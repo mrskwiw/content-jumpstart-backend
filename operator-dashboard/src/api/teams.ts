@@ -3,6 +3,7 @@
  */
 import apiClient from './client';
 import type {
+  AcceptInviteRequest,
   AcceptInviteResponse,
   InviteCreatedResponse,
   InviteRole,
@@ -68,11 +69,21 @@ export const teamsApi = {
    * @param inviteId - The invite to accept
    * @param expectedRole - The role the user confirmed; the server refuses (409) if a
    *   manager changed the invite since it was shown
+   * @param expectedTeamId - The team the user was on when they confirmed (null = no
+   *   team); the server refuses (409) if it changed, e.g. a team made in another tab.
+   *   Leave it out to skip that check.
    */
-  async acceptInvite(inviteId: string, expectedRole?: InviteRole): Promise<AcceptInviteResponse> {
+  async acceptInvite(
+    inviteId: string,
+    expectedRole?: InviteRole,
+    expectedTeamId?: string | null
+  ): Promise<AcceptInviteResponse> {
+    const body: AcceptInviteRequest = {};
+    if (expectedRole) body.expected_role = expectedRole;
+    if (expectedTeamId !== undefined) body.expected_team_id = expectedTeamId;
     const { data } = await apiClient.post<AcceptInviteResponse>(
       `/api/teams/invites/${encodeURIComponent(inviteId)}/accept`,
-      expectedRole ? { expected_role: expectedRole } : undefined
+      Object.keys(body).length > 0 ? body : undefined
     );
     return data;
   },

@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS team_invites (
     status              VARCHAR(16) NOT NULL DEFAULT 'pending', -- pending|accepted|declined|revoked
     created_at          TIMESTAMP WITH TIME ZONE NOT NULL,
     expires_at          TIMESTAMP WITH TIME ZONE NOT NULL,
-    responded_at        TIMESTAMP WITH TIME ZONE
+    responded_at        TIMESTAMP WITH TIME ZONE,
+    last_emailed_at     TIMESTAMP WITH TIME ZONE             -- re-invite email throttle
 );
 CREATE INDEX IF NOT EXISTS ix_team_invites_team_id    ON team_invites(team_id);
 CREATE INDEX IF NOT EXISTS ix_team_invites_email      ON team_invites(email);

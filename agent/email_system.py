@@ -292,8 +292,7 @@ Hi,
 
 {inviter_name} invited you to join the team "{team_name}" on Content Jumpstart as {role}.
 
-To accept or decline, sign in and open your Team page:
-{team_link}
+{how_to_respond}
 
 This invitation expires on {expires_on}.
 
@@ -302,7 +301,7 @@ If you don't have an account yet, ask your administrator to create one with this
 Best regards,
 The Content Jumpstart Team
                 """.strip(),
-                variables=["inviter_name", "team_name", "role", "team_link", "expires_on"],
+                variables=["inviter_name", "team_name", "role", "how_to_respond", "expires_on"],
             ),
             EmailType.REVISION_CONFIRMATION: EmailTemplate(
                 template_id="revision_confirmation",
@@ -753,20 +752,26 @@ The Content Jumpstart Team
         inviter_name: str,
         team_name: str,
         role: str,
-        team_link: str,
+        team_link: Optional[str],
         expires_on: str,
     ) -> tuple[bool, Optional[str]]:
         """Send a team-invite notice (BUGS #320).
 
         Goes to any address, registered or not. ``team_link`` is the in-app Team page
-        (no token: accepting happens there and needs a signed-in account);
-        ``expires_on`` is the human-readable expiry date.
+        (no token: accepting happens there and needs a signed-in account), or None when
+        no base URL is configured, in which case the email says where to go without a
+        link. ``expires_on`` is the human-readable expiry, with its time zone.
         """
+        how_to_respond = (
+            f"To accept or decline, sign in and open your Team page:\n{team_link}"
+            if team_link
+            else "To accept or decline, sign in to Content Jumpstart and open your Team page."
+        )
         variables = {
             "inviter_name": inviter_name,
             "team_name": team_name,
             "role": role,
-            "team_link": team_link,
+            "how_to_respond": how_to_respond,
             "expires_on": expires_on,
         }
         message = self.create_email_from_template(

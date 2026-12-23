@@ -63,6 +63,13 @@ export interface MyTeamInviteList {
   invites: MyTeamInvite[];
 }
 
+/** Optional body of POST /api/teams/invites/{id}/accept: the terms the user confirmed. */
+export interface AcceptInviteRequest {
+  expected_role?: InviteRole;
+  /** The team the user was on when they confirmed; null = no team. Omit to skip the check. */
+  expected_team_id?: string | null;
+}
+
 /** POST /api/teams/invites/{id}/accept */
 export interface AcceptInviteResponse {
   status: string;

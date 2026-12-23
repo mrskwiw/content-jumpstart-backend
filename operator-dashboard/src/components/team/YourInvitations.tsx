@@ -13,6 +13,13 @@ import { acceptConfirmText, disbandNotice, formatInviteDate } from './inviteText
 export interface YourInvitationsProps {
   /** Name of the team the user is on now, or null when solo (changes the confirm copy). */
   currentTeamName: string | null;
+  /**
+   * Id of the team the user is on now, or null when solo. Sent with Accept so the server
+   * refuses if the user's team changed after the dialog was shown (e.g. in another tab).
+   */
+  currentTeamId: string | null;
+  /** True when the user owns their current team (no "you'll lose access" sentence). */
+  ownsCurrentTeam?: boolean;
   /** True when the user is the only member (and owner) of their team: accepting deletes it. */
   currentTeamDisbands?: boolean;
 }
@@ -20,20 +27,23 @@ export interface YourInvitationsProps {
 /**
  * "Your invitations" (BUGS #320): every invite addressed to the signed-in user, with
  * Accept (confirmed in a dialog, since it moves them between teams) and Decline.
- * A refusal such as a 409 is shown inside the dialog. Renders nothing while empty.
+ * A refusal such as a 409 is shown inside the dialog; an ambiguous failure is also
+ * toasted. A failed load shows an alert with Retry. Renders nothing while empty.
  *
- * @param props - The user's current team name
- * @returns The section, or null when there are no invitations
+ * @param props - The user's current team (name, id, ownership, whether it disbands)
+ * @returns The section, the load-error alert, or null when there are no invitations
  */
 export default function YourInvitations({
   currentTeamName,
+  currentTeamId,
+  ownsCurrentTeam = false,
   currentTeamDisbands = false,
 }: YourInvitationsProps) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<MyTeamInvite | null>(null);
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
-  const { data } = useQuery({
+  const { data, isError, refetch, isFetching } = useQuery({
     queryKey: TEAM_KEYS.myInvites,
     queryFn: () => teamsApi.listMyInvites(),
     retry: shouldRetryQuery,
@@ -53,7 +63,8 @@ export default function YourInvitations({
   };
 
   const accept = useMutation({
-    mutationFn: (invite: MyTeamInvite) => teamsApi.acceptInvite(invite.id, invite.role),
+    mutationFn: (invite: MyTeamInvite) =>
+      teamsApi.acceptInvite(invite.id, invite.role, currentTeamId),
     onSuccess: (_res, invite) => {
       setConfirming(null);
       setAcceptError(null);
@@ -61,11 +72,14 @@ export default function YourInvitations({
       toast.success(`You joined ${invite.team_name}`);
     },
     onError: (err: unknown) => {
-      setAcceptError(getApiErrorMessage(err, 'Failed to accept the invitation'));
+      const message = getApiErrorMessage(err, 'Failed to accept the invitation');
+      setAcceptError(message);
       const status = getErrorStatus(err);
       if (status === undefined || status >= 500) {
         // Ambiguous: the switch may have committed before the response was lost, so
-        // treat it like a switch and drop every membership-scoped cache.
+        // treat it like a switch and drop every membership-scoped cache. The reset can
+        // unmount the dialog (and its inline error), so toast the message too.
+        toast.error(message);
         void resetAfterSwitch();
       } else {
         // A definite refusal: refresh the team domain (the invite may have changed).
@@ -96,7 +110,26 @@ export default function YourInvitations({
   const fresh = confirming ? invites.find((i) => i.id === confirming.id) : undefined;
   const gone = confirming !== null && data !== undefined && fresh === undefined;
   const changed = confirming !== null && fresh !== undefined && fresh.role !== confirming.role;
-  if (invites.length === 0 && !confirming) return null;
+
+  // Never present a failed load as "no invitations": say so and offer a retry.
+  const errorAlert = isError ? (
+    <div
+      role="alert"
+      className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50/40 p-4 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-300"
+    >
+      <span>Couldn't load your invitations.</span>
+      <button
+        type="button"
+        onClick={() => void refetch()}
+        disabled={isFetching}
+        aria-label="Retry loading your invitations"
+        className="rounded-md border border-red-300 px-3 py-1 text-xs hover:bg-red-100 disabled:opacity-50 dark:border-red-800 dark:hover:bg-red-900/30"
+      >
+        Retry
+      </button>
+    </div>
+  ) : null;
+  if (invites.length === 0 && !confirming) return errorAlert;
 
   return (
     <section
@@ -109,6 +142,7 @@ export default function YourInvitations({
       >
         <Mail className="h-4 w-4" aria-hidden="true" /> Your invitations
       </h2>
+      {errorAlert && <div className="mb-3">{errorAlert}</div>}
       <ul className="space-y-2">
         {invites.map((inv) => (
           <li
@@ -163,7 +197,7 @@ export default function YourInvitations({
               Join {confirming.team_name}?
             </OverlayTitle>
             <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
-              {acceptConfirmText(confirming, currentTeamName)}
+              {acceptConfirmText(confirming, currentTeamName, ownsCurrentTeam)}
             </p>
             {currentTeamDisbands && currentTeamName && (
               <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">

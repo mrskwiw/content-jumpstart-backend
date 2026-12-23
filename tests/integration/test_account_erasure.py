@@ -367,7 +367,7 @@ class TestCodexReview991994c:
     @pytest.mark.parametrize(
         "call",
         [
-            lambda ts, db: ts.add_member(db, "team-lk", db.get(User, "lk-new"), "editor"),
+            lambda ts, db: ts._add_member(db, "team-lk", db.get(User, "lk-new"), "editor"),
             lambda ts, db: ts.change_role(db, "team-lk", "lk-mem", "admin"),
             lambda ts, db: ts.remove_member(db, "team-lk", "lk-mem"),
             lambda ts, db: ts.transfer_ownership(db, "team-lk", "lk-own", "lk-mem"),

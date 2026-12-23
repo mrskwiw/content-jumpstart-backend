@@ -2,6 +2,7 @@
 Database configuration and session management.
 """
 
+import logging
 from typing import Generator
 
 from sqlalchemy import create_engine, text
@@ -14,6 +15,8 @@ from sqlalchemy.exc import OperationalError
 from backend.config import settings
 from backend.utils.query_profiler import enable_sqlalchemy_profiling
 from src.config.pricing import PricingConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _build_engine() -> Engine:
@@ -181,6 +184,9 @@ MEDIA_VISUAL_COLUMNS = (
     ("media_jobs", "post_id", "VARCHAR"),
     ("media_jobs", "credits_charged", "INTEGER NOT NULL DEFAULT 0"),
     ("scheduled_posts", "claimed_at", "TIMESTAMP WITH TIME ZONE"),  # BUGS #293 publish lease
+    # BUGS #320 fix round 1: re-invite email throttle. For a database that already
+    # built team_invites from an earlier v13 build; create_all includes it otherwise.
+    ("team_invites", "last_emailed_at", "TIMESTAMP WITH TIME ZONE"),
 )
 
 
@@ -232,9 +238,9 @@ def ensure_team_invites_rls(conn, dialect: str, tables: set) -> None:
     try:
         conn.execute(text("ALTER TABLE team_invites ENABLE ROW LEVEL SECURITY"))
         conn.commit()
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        print(f">> RLS on team_invites not enabled: {e}")
+        logger.error("RLS on team_invites not enabled", exc_info=True)
 
 
 def init_db():

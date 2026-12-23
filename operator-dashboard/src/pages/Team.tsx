@@ -112,7 +112,7 @@ export default function Team() {
   if (!team) {
     return (
       <div className="mx-auto max-w-xl space-y-6 p-6">
-        <YourInvitations currentTeamName={null} />
+        <YourInvitations currentTeamName={null} currentTeamId={null} />
         <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center dark:border-neutral-700 dark:bg-neutral-900">
           <Users className="mx-auto mb-3 h-10 w-10 text-neutral-400" />
           <h1 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
@@ -157,6 +157,8 @@ export default function Team() {
     <div className="mx-auto max-w-4xl space-y-6 p-6">
       <YourInvitations
         currentTeamName={team.name}
+        currentTeamId={team.team_id}
+        ownsCurrentTeam={team.my_role === 'owner'}
         currentTeamDisbands={team.my_role === 'owner' && team.members.length === 1}
       />
       <div className="flex items-center justify-between">

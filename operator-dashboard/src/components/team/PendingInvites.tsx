@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { TEAM_KEYS, teamsApi } from '@/api/teams';
@@ -9,13 +9,14 @@ import { formatInviteDate } from './inviteText';
 /**
  * The manager's "Pending invites" table (BUGS #320): who was invited, with what
  * role, when it expires, and a Revoke action. Lists only what managers typed —
- * never whether an address has an account. Renders nothing while empty.
+ * never whether an address has an account (a declined invite looks pending until it
+ * expires). Renders nothing while empty.
  *
  * @returns The table, or null when there are no pending invites
  */
 export default function PendingInvites() {
   const queryClient = useQueryClient();
-  const { data, error, isError, refetch, isFetching } = useQuery({
+  const { data, error, isError, refetch, isFetching, dataUpdatedAt, errorUpdatedAt } = useQuery({
     queryKey: TEAM_KEYS.invites,
     queryFn: () => teamsApi.listInvites(),
     retry: shouldRetryQuery,
@@ -25,9 +26,18 @@ export default function PendingInvites() {
   // and the page's idea of the caller's role is stale, so refresh it.
   const status = isError ? getErrorStatus(error) : undefined;
   const refused = status === 401 || status === 403 || status === 404;
+  // When the refusal happened. Rows stay hidden until data newer than that arrives, so a
+  // later failure of another kind (a 429 on Retry) can't bring the cached rows back.
+  // Recorded while rendering (React's "adjust state when a value changes" pattern),
+  // not in an effect, so the rows never flash back for one render.
+  const [refusedAt, setRefusedAt] = useState<number | null>(null);
+  if (refused && (refusedAt === null || errorUpdatedAt > refusedAt)) {
+    setRefusedAt(errorUpdatedAt);
+  }
   useEffect(() => {
     if (refused) void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.me });
-  }, [refused, queryClient]);
+  }, [refused, errorUpdatedAt, queryClient]);
+  const hideRows = refused || (refusedAt !== null && dataUpdatedAt <= refusedAt);
 
   const revoke = useMutation({
     mutationFn: (inviteId: string) => teamsApi.revokeInvite(inviteId),
@@ -58,7 +68,7 @@ export default function PendingInvites() {
     </div>
   ) : null;
 
-  const invites = refused ? [] : (data?.invites ?? []);
+  const invites = hideRows ? [] : (data?.invites ?? []);
   if (invites.length === 0) return errorAlert;
 
   return (

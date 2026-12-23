@@ -245,10 +245,17 @@
       }
     },
     "13": {
-      "description": "BUGS #320: new table team_invites (pending team invites by email: team_id, normalised email, role, invited_by_user_id, status pending|accepted|declined|revoked, created_at/expires_at/responded_at TIMESTAMPTZ, partial unique index on (team_id, email) WHERE status = 'pending'). A new table, so existing databases get it whole from Base.metadata.create_all in init_db; on Postgres init_db also enables deny-all RLS on it. No columns to add.",
+      "description": "BUGS #320: new table team_invites (pending team invites by email: team_id, normalised email, role, invited_by_user_id, status pending|accepted|declined|revoked, created_at/expires_at/responded_at TIMESTAMPTZ, last_emailed_at TIMESTAMPTZ nullable (re-invite email throttle, fix round 1), partial unique index on (team_id, email) WHERE status = 'pending'). A new table, so existing databases get it whole from Base.metadata.create_all in init_db; on Postgres init_db also enables deny-all RLS on it. last_emailed_at is also added on boot to a team_invites table built by an earlier v13 build (ensure_media_visual_columns).",
       "team_invites": {
         "create_table": "Base.metadata.create_all (init_db); see scripts/schema.sql",
-        "add_columns": []
+        "add_columns": [
+          {
+            "name": "last_emailed_at",
+            "type": "TIMESTAMP WITH TIME ZONE",
+            "nullable": true,
+            "default": null
+          }
+        ]
       }
     }
   }
