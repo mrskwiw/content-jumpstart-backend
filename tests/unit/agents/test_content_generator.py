@@ -526,6 +526,18 @@ class TestContentGeneratorAgent:
         assert Post._detect_cta("Share this post") is True
         assert Post._detect_cta("No call to action here") is False
 
+    @pytest.mark.parametrize("platform", [Platform.LINKEDIN, Platform.TWITTER, Platform.FACEBOOK])
+    def test_built_prompt_forbids_invented_facts_and_offtopic_hashtags(
+        self, content_generator, sample_client_brief, platform
+    ):
+        """Bug #307: built prompt must ban invented stats/quotes/customers and off-topic hashtags"""
+        prompt = content_generator._build_system_prompt(sample_client_brief, platform)
+
+        assert "Do NOT invent statistics" in prompt
+        assert "quotes, testimonials, named customers" in prompt
+        assert "not in the client brief or research context" in prompt
+        assert "hashtag must relate to the client's industry" in prompt
+
     def test_build_system_prompt_called(self, content_generator, sample_client_brief):
         """Test system prompt building is called during generation"""
         with (

@@ -2,7 +2,10 @@ import { vsAverageLabel } from '@/utils/vsAverage';
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { auditApi } from '@/api/audit';
+import { downloadBlob } from '@/api/privacyApi';
+import { getApiErrorMessage } from '@/utils/apiError';
 import type { AuditEntry, ComplianceStats } from '@/api/audit';
 import {
   FileText,
@@ -130,19 +133,22 @@ export default function AuditTrail() {
   const [selectedUser, setSelectedUser] = useState<string>('all');
   const [dateRange, setDateRange] = useState<string>('all');
   const [showExportModal, setShowExportModal] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   // Fetch audit logs from real API
-  const { data: auditLogs = [] } = useQuery<AuditLog[]>({
+  const logsQuery = useQuery<AuditLog[]>({
     queryKey: ['audit-logs'],
     queryFn: () => auditApi.list({ limit: 500 }),
   });
+  const auditLogs = useMemo(() => logsQuery.data ?? [], [logsQuery.data]);
 
   // Fetch compliance stats from real API
-  const { data: complianceStats } = useQuery<ComplianceStats>({
+  const statsQuery = useQuery<ComplianceStats>({
     queryKey: ['compliance-stats'],
     queryFn: () => auditApi.stats(),
   });
+  const complianceStats = statsQuery.data;
 
   // Filter logs
   const filteredLogs = useMemo(() => {
@@ -211,23 +217,29 @@ export default function AuditTrail() {
     return Array.from(users.values());
   }, [auditLogs]);
 
-  const handleExport = (format: 'csv' | 'json') => {
+  /**
+   * Fetch the export with the user's token and save it (Bug #314). Failures are shown in
+   * the dialog instead of being swallowed.
+   */
+  const handleExport = async (format: 'csv' | 'json') => {
     const filters = {
       action_type: selectedActionType !== 'all' ? selectedActionType : undefined,
       resource_type: selectedResourceType !== 'all' ? selectedResourceType : undefined,
       status: selectedStatus !== 'all' ? selectedStatus : undefined,
     };
-    const url = auditApi.exportUrl(format, filters);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `audit_log.${format}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setShowExportModal(false);
+    setExportError(null);
+    try {
+      const blob = await auditApi.download(format, filters);
+      downloadBlob(blob, `audit_log.${format}`);
+      setShowExportModal(false);
+    } catch (err) {
+      setExportError(getApiErrorMessage(err, 'The export failed. Please try again.'));
+    }
   };
 
-  if (!complianceStats) {
+  // A failed stats load renders the page with an error in place of the cards (final
+  // review F2); only a load still in flight shows the spinner.
+  if (!complianceStats && !statsQuery.isError) {
     return (
       <LoadingSpinner message="Loading audit trail..." />
     );
@@ -242,61 +254,70 @@ export default function AuditTrail() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Total Events</p>
-            <FileText className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
+      {complianceStats ? (
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Total Events</p>
+              <FileText className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
+            </div>
+            <p className="mt-2 text-3xl font-bold text-neutral-900 dark:text-neutral-100">{complianceStats.totalEvents.toLocaleString()}</p>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">All time</p>
           </div>
-          <p className="mt-2 text-3xl font-bold text-neutral-900 dark:text-neutral-100">{complianceStats.totalEvents.toLocaleString()}</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">All time</p>
-        </div>
 
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Today</p>
-            <Calendar className="h-5 w-5 text-primary-400 dark:text-primary-500" />
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Today</p>
+              <Calendar className="h-5 w-5 text-primary-400 dark:text-primary-500" />
+            </div>
+            <p className="mt-2 text-3xl font-bold text-primary-600 dark:text-primary-400">{complianceStats.todayEvents}</p>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{vsAverageLabel(complianceStats.todayEvents, complianceStats.avgEventsPerDay)}</p>
           </div>
-          <p className="mt-2 text-3xl font-bold text-primary-600 dark:text-primary-400">{complianceStats.todayEvents}</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{vsAverageLabel(complianceStats.todayEvents, complianceStats.avgEventsPerDay)}</p>
-        </div>
 
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Failed Actions</p>
-            <XCircle className="h-5 w-5 text-red-400 dark:text-red-500" />
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Failed Actions</p>
+              <XCircle className="h-5 w-5 text-red-400 dark:text-red-500" />
+            </div>
+            <p className="mt-2 text-3xl font-bold text-red-600 dark:text-red-400">{complianceStats.failedActions}</p>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Last 30 days</p>
           </div>
-          <p className="mt-2 text-3xl font-bold text-red-600 dark:text-red-400">{complianceStats.failedActions}</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Last 30 days</p>
-        </div>
 
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Security Events</p>
-            <Shield className="h-5 w-5 text-amber-400 dark:text-amber-500" />
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Security Events</p>
+              <Shield className="h-5 w-5 text-amber-400 dark:text-amber-500" />
+            </div>
+            <p className="mt-2 text-3xl font-bold text-amber-600 dark:text-amber-400">{complianceStats.securityEvents}</p>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Last 30 days</p>
           </div>
-          <p className="mt-2 text-3xl font-bold text-amber-600 dark:text-amber-400">{complianceStats.securityEvents}</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Last 30 days</p>
-        </div>
 
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Avg Per Day</p>
-            <Clock className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Avg Per Day</p>
+              <Clock className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
+            </div>
+            <p className="mt-2 text-3xl font-bold text-neutral-900 dark:text-neutral-100">{complianceStats.avgEventsPerDay}</p>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">30-day average</p>
           </div>
-          <p className="mt-2 text-3xl font-bold text-neutral-900 dark:text-neutral-100">{complianceStats.avgEventsPerDay}</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">30-day average</p>
-        </div>
 
-        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Retention</p>
-            <Info className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Retention</p>
+              <Info className="h-5 w-5 text-neutral-400 dark:text-neutral-500" />
+            </div>
+            <p className="mt-2 text-3xl font-bold text-neutral-900 dark:text-neutral-100">{complianceStats.retentionDays}d</p>
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Then archived</p>
           </div>
-          <p className="mt-2 text-3xl font-bold text-neutral-900 dark:text-neutral-100">{complianceStats.retentionDays}d</p>
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Then archived</p>
         </div>
-      </div>
+      ) : (
+        <QueryErrorState
+          title="Couldn't load audit statistics"
+          error={statsQuery.error}
+          onRetry={() => void statsQuery.refetch()}
+          retrying={statsQuery.isFetching}
+        />
+      )}
 
       {/* Filters and Search */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
@@ -348,6 +369,8 @@ export default function AuditTrail() {
                 <option value="user">Users</option>
                 <option value="settings">Settings</option>
                 <option value="template">Templates</option>
+                <option value="team">Teams</option>
+                <option value="data">Data exports</option>
                 <option value="client">Clients</option>
               </select>
             </div>
@@ -400,12 +423,19 @@ export default function AuditTrail() {
 
           {/* Actions */}
           <div className="flex items-center justify-between border-t border-neutral-200 dark:border-neutral-700 pt-4">
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">
-              Showing <span className="font-semibold text-neutral-900 dark:text-neutral-100">{filteredLogs.length}</span> of{' '}
-              <span className="font-semibold text-neutral-900 dark:text-neutral-100">{auditLogs.length}</span> events
-            </p>
+            {logsQuery.isError ? (
+              <span />
+            ) : (
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                Showing <span className="font-semibold text-neutral-900 dark:text-neutral-100">{filteredLogs.length}</span> of{' '}
+                <span className="font-semibold text-neutral-900 dark:text-neutral-100">{auditLogs.length}</span> events
+              </p>
+            )}
             <button
-              onClick={() => setShowExportModal(true)}
+              onClick={() => {
+                setExportError(null);
+                setShowExportModal(true);
+              }}
               className="flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
             >
               <Download className="h-4 w-4" />
@@ -415,108 +445,119 @@ export default function AuditTrail() {
         </div>
       </div>
 
-      {/* Audit Logs Table */}
-      <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  Timestamp
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  User
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  Action
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  Resource
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  IP Address
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-                  Details
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700 bg-white dark:bg-neutral-900">
-              {filteredLogs.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center">
-                    <Filter className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-600" />
-                    <h3 className="mt-4 text-sm font-medium text-neutral-900 dark:text-neutral-100">No events found</h3>
-                    <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">Try adjusting your filters</p>
-                  </td>
-                </tr>
-              ) : (
-                filteredLogs.map(log => {
-                  const ActionIcon = getActionTypeIcon(log.actionType);
-                  const StatusIcon = getStatusIcon(log.status);
+      {logsQuery.isError && (
+        <QueryErrorState
+          title="Couldn't load audit events"
+          error={logsQuery.error}
+          onRetry={() => void logsQuery.refetch()}
+          retrying={logsQuery.isFetching}
+        />
+      )}
 
-                  return (
-                    <tr
-                      key={log.id}
-                      onClick={() => setSelectedLog(log)}
-                      className="cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800"
-                    >
-                      <td className="whitespace-nowrap px-6 py-4">
-                        <div>
-                          <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{formatTimeAgo(log.timestamp)}</p>
-                          <p className="text-xs text-neutral-500 dark:text-neutral-400">{formatDateTime(log.timestamp)}</p>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800">
-                            <User className="h-4 w-4 text-neutral-600 dark:text-neutral-400" />
-                          </div>
+      {/* Audit Logs Table */}
+      {!logsQuery.isError && (
+        <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800">
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    Timestamp
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    User
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    Action
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    Resource
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    IP Address
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    Status
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
+                    Details
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700 bg-white dark:bg-neutral-900">
+                {filteredLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-6 py-12 text-center">
+                      <Filter className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-600" />
+                      <h3 className="mt-4 text-sm font-medium text-neutral-900 dark:text-neutral-100">No events found</h3>
+                      <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">Try adjusting your filters</p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLogs.map(log => {
+                    const ActionIcon = getActionTypeIcon(log.actionType);
+                    const StatusIcon = getStatusIcon(log.status);
+
+                    return (
+                      <tr
+                        key={log.id}
+                        onClick={() => setSelectedLog(log)}
+                        className="cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                      >
+                        <td className="whitespace-nowrap px-6 py-4">
                           <div>
-                            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.user.name}</p>
-                            <p className="text-xs text-neutral-500 dark:text-neutral-400">{log.user.role}</p>
+                            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{formatTimeAgo(log.timestamp)}</p>
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400">{formatDateTime(log.timestamp)}</p>
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <div className={`rounded-lg p-2 ${getActionTypeColor(log.actionType)}`}>
-                            <ActionIcon className="h-4 w-4" />
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800">
+                              <User className="h-4 w-4 text-neutral-600 dark:text-neutral-400" />
+                            </div>
+                            <div>
+                              <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.user.name}</p>
+                              <p className="text-xs text-neutral-500 dark:text-neutral-400">{log.user.role}</p>
+                            </div>
                           </div>
-                          <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.action}</span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div>
-                          <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.resource}</p>
-                          <p className="text-xs text-neutral-500 dark:text-neutral-400 capitalize">{log.resourceType}</p>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4">
-                        <p className="font-mono text-xs text-neutral-600 dark:text-neutral-400">{log.ipAddress}</p>
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4">
-                        <div className="flex items-center gap-1.5">
-                          <StatusIcon className={`h-4 w-4 ${getStatusColor(log.status)}`} />
-                          <span className={`text-sm font-medium capitalize ${getStatusColor(log.status)}`}>
-                            {log.status}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <p className="text-sm text-neutral-600 dark:text-neutral-400 line-clamp-2">{log.details}</p>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-2">
+                            <div className={`rounded-lg p-2 ${getActionTypeColor(log.actionType)}`}>
+                              <ActionIcon className="h-4 w-4" />
+                            </div>
+                            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.action}</span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div>
+                            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.resource}</p>
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400 capitalize">{log.resourceType}</p>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-6 py-4">
+                          <p className="font-mono text-xs text-neutral-600 dark:text-neutral-400">{log.ipAddress}</p>
+                        </td>
+                        <td className="whitespace-nowrap px-6 py-4">
+                          <div className="flex items-center gap-1.5">
+                            <StatusIcon className={`h-4 w-4 ${getStatusColor(log.status)}`} />
+                            <span className={`text-sm font-medium capitalize ${getStatusColor(log.status)}`}>
+                              {log.status}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <p className="text-sm text-neutral-600 dark:text-neutral-400 line-clamp-2">{log.details}</p>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Export Modal */}
       {showExportModal && (
@@ -526,6 +567,12 @@ export default function AuditTrail() {
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
               Export {filteredLogs.length} filtered events for compliance reporting
             </p>
+
+            {exportError && (
+              <p role="alert" className="mt-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-300">
+                {exportError}
+              </p>
+            )}
 
             <div className="mt-6 space-y-3">
               <button

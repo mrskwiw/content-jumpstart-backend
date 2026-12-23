@@ -98,10 +98,13 @@ export async function exportMyData(): Promise<unknown> {
 /**
  * Delete (deactivate) the signed-in user's own account and revoke all of its
  * sessions (GDPR Article 17 / CCPA Right to Deletion). The server refuses with a
- * 400 and a readable `detail` when this is the last active administrator.
+ * 400 and a readable `detail` when this is the last active administrator, and
+ * with a 401 when `password` is wrong (re-authentication, BUGS #296).
+ *
+ * @param password - The signed-in user's current password.
  */
-export async function deleteMyAccount(): Promise<void> {
-  await apiClient.delete('/api/privacy/account');
+export async function deleteMyAccount(password: string): Promise<void> {
+  await apiClient.delete('/api/privacy/account', { data: { password } });
 }
 
 /** Export bookkeeping the wipe checks ("export first"). */
@@ -119,6 +122,16 @@ export interface WorkspaceExportStatus {
 export interface ReceivedExport<T> {
   body: T;
   exportId: string | null;
+  /** Files archive only: files actually in the zip (X-Files-Included). */
+  included?: number;
+  /** Files archive only: referenced files already gone from storage (X-Files-Missing). */
+  missing?: number;
+}
+
+function countHeader(headers: unknown, name: string): number | undefined {
+  const raw = (headers as Record<string, unknown> | undefined)?.[name];
+  const n = typeof raw === 'string' ? Number.parseInt(raw, 10) : NaN;
+  return Number.isFinite(n) ? n : undefined;
 }
 
 function exportIdOf(headers: unknown): string | null {
@@ -138,7 +151,12 @@ export async function exportInstanceForExit(): Promise<ReceivedExport<unknown>> 
  */
 export async function exportInstanceFiles(): Promise<ReceivedExport<Blob>> {
   const response = await apiClient.get('/api/privacy/instance/files', { responseType: 'blob' });
-  return { body: response.data as Blob, exportId: exportIdOf(response.headers) };
+  return {
+    body: response.data as Blob,
+    exportId: exportIdOf(response.headers),
+    included: countHeader(response.headers, 'x-files-included'),
+    missing: countHeader(response.headers, 'x-files-missing'),
+  };
 }
 
 /** GET /api/privacy/instance/close: what closing the workspace would erase. */

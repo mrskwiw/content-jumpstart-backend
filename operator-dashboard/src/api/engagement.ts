@@ -112,8 +112,10 @@ export const engagementApi = {
     const { data } = await apiClient.get<TopPost[]>('/api/analytics/top-posts');
     return data;
   },
-  async reportPdf(): Promise<Blob> {
+  /** @param tz IANA time zone the report's "Generated" stamp should use (server falls back to UTC). */
+  async reportPdf(tz?: string): Promise<Blob> {
     const { data } = await apiClient.get<Blob>('/api/analytics/report.pdf', {
+      params: tz ? { tz } : undefined,
       responseType: 'blob',
     });
     return data;

@@ -853,6 +853,15 @@ def _pg_seed(Session, credits=100):
         db.close()
 
 
+def _pool(Session):
+    """The instance pool (Bug #316): a charge may draw any user's lots, so check the total."""
+    db = Session()
+    try:
+        return credit_service.pool_balance(db)
+    finally:
+        db.close()
+
+
 def _race(Session, user_id, pid, keys):
     """Run one confirm per key in its own thread and session, all released at once."""
     barrier = threading.Barrier(len(keys))
@@ -896,6 +905,7 @@ def slow_writer(monkeypatch):
 @pytest.mark.parametrize("attempt", range(3))
 def test_claude_not_called_twice_same_key_concurrent(pg, dry, slow_writer, attempt):
     user_id, pid = _pg_seed(pg)
+    pool_before = _pool(pg)
     results = _race(pg, user_id, pid, ["same-key-1", "same-key-1"])
     assert slow_writer["n"] == 1
     made = [r for r in results if isinstance(r, dict) and not r["replayed"]]
@@ -906,7 +916,7 @@ def test_claude_not_called_twice_same_key_concurrent(pg, dry, slow_writer, attem
     ), other
     db = pg()
     try:
-        assert credit_service.live_balance(db, user_id) == 100 - 2 * CAPTION
+        assert credit_service.pool_balance(db) == pool_before - 2 * CAPTION  # charged once
     finally:
         db.close()
 
@@ -915,6 +925,7 @@ def test_claude_not_called_twice_same_key_concurrent(pg, dry, slow_writer, attem
 @pytest.mark.parametrize("attempt", range(3))
 def test_concurrent_identical_requests_one_batch(pg, dry, slow_writer, attempt):
     user_id, pid = _pg_seed(pg)
+    pool_before = _pool(pg)
     results = _race(pg, user_id, pid, ["tab-one-key", "tab-two-key"])
     made = [r for r in results if isinstance(r, dict)]
     dups = [r for r in results if isinstance(r, request_records.Duplicate)]
@@ -924,7 +935,7 @@ def test_concurrent_identical_requests_one_batch(pg, dry, slow_writer, attempt):
     db = pg()
     try:
         assert db.query(Run).filter(Run.project_id == pid).count() == 1
-        assert credit_service.live_balance(db, user_id) == 100 - 2 * CAPTION
+        assert credit_service.pool_balance(db) == pool_before - 2 * CAPTION  # charged once
         charges = (
             db.query(CreditTransaction)
             .filter(CreditTransaction.user_id == user_id)

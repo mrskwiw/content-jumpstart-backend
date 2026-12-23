@@ -1,3 +1,6 @@
+/** Largest percentage shown as a number; anything above reads as ">+500%". */
+const MAX_SHOWN_PCT = 500;
+
 /**
  * Label comparing today's count with the daily average, e.g. "+20% vs avg".
  *
@@ -13,5 +16,7 @@ export function vsAverageLabel(today: number, average: number): string {
     return 'No daily average yet';
   }
   const pct = Math.round((today / average - 1) * 100);
+  // A tiny baseline makes the ratio meaningless ("+2900%"); say so instead (Bug #314).
+  if (pct > MAX_SHOWN_PCT) return `>+${MAX_SHOWN_PCT}% vs avg`;
   return `${pct > 0 ? '+' : ''}${pct}% vs avg`;
 }

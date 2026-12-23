@@ -23,6 +23,7 @@ export interface MediaJob {
   cost_cents: number;
   error_message?: string | null;
   retry_count: number;
+  created_at?: string | null;
 }
 
 export interface MediaJobDetail extends MediaJob {
@@ -53,6 +54,8 @@ export interface GenerateBody {
   client_id?: string;
   project_id?: string;
   confirm: boolean;
+  /** Reuse on a retry or double click of one confirm: the server starts the run once (#308). */
+  idempotency_key?: string;
 }
 
 export interface PipelineShape {
@@ -71,6 +74,10 @@ export interface PipelinesInfo {
   pipelines: PipelineShape;
   availability: Record<string, PipelineAvailability>;
   image_credits: number;
+  /** True when MEDIA_DRY_RUN is on: providers are stubbed, nothing is rendered or billed. */
+  dry_run?: boolean;
+  /** Longest voiceover/talking-head script the server accepts, in characters. */
+  max_script_chars?: number;
 }
 
 /** One drafted image prompt for a post; size is chosen by the server per platform. */
@@ -241,6 +248,11 @@ export const mediaApi = {
   },
   async cancelRun(runId: string): Promise<{ run_id: string; canceled: number }> {
     const { data } = await apiClient.post(`/api/media/runs/${runId}/cancel`);
+    return data;
+  },
+  /** Re-run the failed/canceled stages of a run (finished stages are kept). */
+  async retryRun(runId: string): Promise<{ run_id: string; retried: number }> {
+    const { data } = await apiClient.post(`/api/media/runs/${runId}/retry`);
     return data;
   },
   // Fresh signed URL for an asset (JSON — usable from the browser without the 302).

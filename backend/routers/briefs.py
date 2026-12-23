@@ -33,7 +33,12 @@ from backend.database import get_db
 from backend.models import User
 from backend.models.brief_import import FieldExtraction, ParsedBriefResponse
 from backend.utils.logger import logger
-from backend.utils.http_rate_limiter import standard_limiter, lenient_limiter
+from backend.utils.http_rate_limiter import (
+    standard_limiter,
+    lenient_limiter,
+    READ_LIMIT,
+    WRITE_LIMIT,
+)
 from src.validators.prompt_injection_defense import sanitize_prompt_input
 
 router = APIRouter()
@@ -130,7 +135,7 @@ def _extract_brief_text(content: bytes, file_ext: str) -> str:
 
 
 @router.post("/create", response_model=BriefResponse, status_code=status.HTTP_201_CREATED)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def create_brief_from_text(
     request: Request,
     brief: BriefCreate,
@@ -140,7 +145,7 @@ async def create_brief_from_text(
     """
     Create brief from pasted text.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own the project
     """
     # Verify project exists
@@ -189,7 +194,7 @@ async def create_brief_from_text(
 
 
 @router.post("/upload", response_model=BriefResponse, status_code=status.HTTP_201_CREATED)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def upload_brief_file(
     request: Request,
     project_id: str,
@@ -200,7 +205,7 @@ async def upload_brief_file(
     """
     Upload brief file.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own the project
     """
     # Verify project exists
@@ -259,7 +264,7 @@ async def upload_brief_file(
 
 
 @router.get("/{brief_id}", response_model=BriefResponse)
-@lenient_limiter.limit("1000/hour")  # TR-004: Cheap read operation
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_brief(
     request: Request,
     brief_id: str,
@@ -270,7 +275,7 @@ async def get_brief(
     """
     Get brief by ID.
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own brief's project
     """
     # TR-021: brief already verified by dependency

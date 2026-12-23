@@ -32,6 +32,12 @@ def test_below_optimal_but_valid_is_warning_not_block():
     assert any("outside optimal" in w for w in r.warnings)
 
 
+def test_count_hashtags_requires_a_letter():
+    # Same rule as the publisher (_with_hashtags): "#1" / "#2026" are not hashtags.
+    assert count_hashtags("rank #1 in 2026, issue #2026") == 0
+    assert count_hashtags("#1 #ai #2026x #_") == 2
+
+
 def test_too_many_hashtags_hard_fail_on_linkedin():
     # LinkedIn policy max is 3
     body = "word " * 240 + "#a #b #c #d #e"
@@ -108,3 +114,21 @@ def test_report_reports_counts():
     assert r.word_count == 3
     assert r.hashtag_count == 1
     assert r.platform == "twitter"
+
+
+def test_count_hashtags_matches_what_the_publisher_sends():
+    """Final review M1: the counter and the LinkedIn publisher share one tokenizer, so a
+    URL fragment is never counted as a tag the publisher would send as text."""
+    from backend.services.distribution.publishers import escape_little_text
+
+    samples = [
+        "docs at example.com/#setup and #ai",
+        "see https://x.com/a/#frag #growth",
+        "www.site.io/#top #one #two",
+        "rank #1, &#39; and #नमस्ते",
+        "#a#b C# issue#4 #_x",
+    ]
+    for text in samples:
+        sent = escape_little_text(text).count("{hashtag|")
+        assert count_hashtags(text) == sent, text
+    assert count_hashtags("docs at example.com/#setup and #ai") == 1

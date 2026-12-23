@@ -16,7 +16,6 @@ Two guards came out of it, and these tests cover both:
 import importlib.util
 from pathlib import Path
 
-import pytest
 from sqlalchemy import create_engine, text
 
 from backend.services.schema_inspector import ModelDrift, check_model_drift
@@ -182,3 +181,15 @@ class TestModelDriftDescribe:
         described = drift.describe()
         assert "teams" in described
         assert "users missing: must_change_password" in described
+
+
+def test_schema_sql_adds_claimed_at_on_existing_databases():
+    """Final review M7: ``psql < schema.sql`` on a pre-v12 DB must add ``claimed_at`` —
+    ``CREATE TABLE IF NOT EXISTS`` alone skips an existing scheduled_posts."""
+    sql = (Path(__file__).resolve().parents[2] / "backend" / "schema" / "schema.sql").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        "ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS claimed_at "
+        "TIMESTAMP WITH TIME ZONE;" in sql
+    )

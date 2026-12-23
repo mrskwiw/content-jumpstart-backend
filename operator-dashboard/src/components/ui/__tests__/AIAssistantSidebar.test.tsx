@@ -93,4 +93,29 @@ describe('AIAssistantSidebar accessibility', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: /ai assistant/i })).toBeNull();
   });
+
+  // Bug #305: opening moves focus in, and Tab must not leave the overlaying drawer.
+  it('moves focus to the message box when opened', () => {
+    renderSidebar();
+    openDrawer();
+    expect(screen.getByRole('textbox', { name: /message the ai assistant/i })).toHaveFocus();
+  });
+
+  it('traps Tab: from the last control it wraps to the first, and Shift+Tab wraps back', () => {
+    renderSidebar();
+    openDrawer();
+    const drawer = document.getElementById('ai-assistant-drawer') as HTMLElement;
+    const focusable = Array.from(
+      drawer.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled])')
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+  });
 });

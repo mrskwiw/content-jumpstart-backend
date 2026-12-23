@@ -96,3 +96,33 @@ describe('PendingImagePosts with two unfinished requests', () => {
     expect(pendingImagePostsRequests('p1')).toHaveLength(1);
   });
 });
+
+describe('PendingImagePosts notice scoping (BUGS #294)', () => {
+  it("keeps the 'already made' notice out of the next request's banner", async () => {
+    imagePostsRequest(input);
+    imagePostsRequest({ ...input, count: 5 });
+    create.mockRejectedValueOnce({
+      response: { status: 409, data: { detail: 'dup', duplicate_of: 'run-9' } },
+    });
+    render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    const notice = await screen.findByText('Another request already made these image posts, or is making them now.');
+    // The next request's banner is still offered, and the notice is not part of it.
+    const banner = screen.getByText(/may not have been created/i).closest('[role="status"]');
+    expect(banner).not.toBeNull();
+    expect(banner).not.toContainElement(notice);
+  });
+
+  it("drops the notice once the user acts on the next request", async () => {
+    imagePostsRequest(input);
+    imagePostsRequest({ ...input, count: 5 });
+    create
+      .mockRejectedValueOnce({ response: { status: 409, data: { detail: 'dup', duplicate_of: 'run-9' } } })
+      .mockResolvedValueOnce({ run: { id: 'r' }, post_ids: [], replayed: true });
+    render(<PendingImagePosts projectId="p1" onDone={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    await screen.findByText(/already made these image posts/i);
+    fireEvent.click(screen.getByRole('button', { name: /finish image posts/i }));
+    await waitFor(() => expect(screen.queryByText(/already made these image posts/i)).not.toBeInTheDocument());
+  });
+});

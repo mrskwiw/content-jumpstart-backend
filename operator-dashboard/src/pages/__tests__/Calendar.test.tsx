@@ -7,10 +7,15 @@ import { renderWithProviders } from '@/__tests__/setup/test-utils';
 import { format } from 'date-fns';
 import Calendar from '../Calendar';
 import { distributionApi } from '@/api/distribution';
+import { downloadIcs } from '@/utils/ics';
 
 jest.mock('@/api/distribution', () => ({
   ...jest.requireActual('@/api/distribution'),
   distributionApi: { queue: jest.fn(), attachMedia: jest.fn() },
+}));
+jest.mock('@/utils/ics', () => ({
+  ...jest.requireActual('@/utils/ics'),
+  downloadIcs: jest.fn(),
 }));
 jest.mock('@/components/media/VisualComposer', () => ({
   VisualComposer: () => <div>composer</div>,
@@ -47,13 +52,15 @@ describe('Calendar Page', () => {
   });
 
   it('shows pending + failed posts (retrying vs gave up) but hides terminal posted rows', async () => {
+    // Actionable rows are dated now (inside the current week) so the This Week stat sees them.
+    const nowIso = new Date().toISOString();
     mockedQueue.mockResolvedValue([
       {
         id: 'sp1',
         platform: 'linkedin',
         content: 'Launch announcement for the new feature',
         status: 'pending',
-        scheduled_for: '2026-02-10T14:30:00Z',
+        scheduled_for: nowIso,
         posted_at: null,
         platform_url: null,
         error_message: null,
@@ -77,7 +84,7 @@ describe('Calendar Page', () => {
         platform: 'facebook',
         content: 'Post that hit an outage',
         status: 'failed',
-        scheduled_for: '2026-02-12T12:00:00Z',
+        scheduled_for: nowIso,
         posted_at: null,
         platform_url: null,
         error_message: 'rate limited',
@@ -89,7 +96,7 @@ describe('Calendar Page', () => {
         platform: 'instagram',
         content: 'Post that exhausted its retries',
         status: 'failed',
-        scheduled_for: '2026-02-13T12:00:00Z',
+        scheduled_for: nowIso,
         posted_at: null,
         platform_url: null,
         error_message: 'still failing',
@@ -104,29 +111,55 @@ describe('Calendar Page', () => {
     fireEvent.click(screen.getByText('List View'));
 
     // The pending post appears…
-    await waitFor(() => expect(screen.getByText('Linkedin post')).toBeInTheDocument());
-    expect(screen.getByText(/launch announcement/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText('Launch announcement for the new feature')).toBeInTheDocument()
+    );
     // …a still-retryable failed post is flagged "retrying"…
-    expect(screen.getByText('Facebook post')).toBeInTheDocument();
+    expect(screen.getByText('Post that hit an outage')).toBeInTheDocument();
     expect(screen.getByText(/failed — retrying/i)).toBeInTheDocument();
     // …an exhausted failed post is flagged "gave up" (distinct from retrying) — the label
     // appears both as the row badge and the sidebar bucket, so allow more than one…
-    expect(screen.getByText('Instagram post')).toBeInTheDocument();
+    expect(screen.getByText('Post that exhausted its retries')).toBeInTheDocument();
     expect(screen.getAllByText(/failed — gave up/i).length).toBeGreaterThanOrEqual(1);
     // …but the already-posted row is NOT shown as an upcoming schedule entry.
     expect(screen.queryByText('Twitter post')).not.toBeInTheDocument();
     expect(screen.queryByText(/already published/i)).not.toBeInTheDocument();
     expect(mockedQueue).toHaveBeenCalled();
 
-    // The "Scheduled Posts" stat counts only ACTIONABLE posts (pending + retrying), not the
-    // exhausted "gave up" failure — so operators aren't told there's live work the worker
-    // has abandoned. Actionable here = sp1 (pending) + sp3 (retrying) = 2.
+    // The "Scheduled Posts" stat counts only ACTIONABLE posts in the current week (pending +
+    // retrying), not the exhausted "gave up" failure. Actionable = sp1 (pending) + sp3 (retrying) = 2;
+    // counting sp4 too would make it 3, so this fails if gave-up posts leak into the stat.
     const statRow = screen.getByText('Scheduled Posts').closest('div.justify-between') as HTMLElement;
     expect(within(statRow).getByText('2')).toBeInTheDocument();
 
     // …but the exhausted failure is NOT hidden — it surfaces as its own "gave up" bucket so
     // the abandoned publish state stays visible for cleanup (count = 1, the instagram row).
     expect(screen.getByTitle(/exhausted their retries/i)).toHaveTextContent('1');
+  });
+
+  it('hides cancelled and draft posts: neither is scheduled to publish (BUGS #309)', async () => {
+    const row = (id: string, status: string, content: string) => ({
+      id,
+      platform: 'linkedin',
+      content,
+      status,
+      scheduled_for: '2026-02-10T14:30:00Z',
+      posted_at: null,
+      platform_url: null,
+      error_message: null,
+      retry_count: 0,
+      is_active: false,
+    });
+    mockedQueue.mockResolvedValue([
+      row('a', 'pending', 'Real upcoming post'),
+      row('b', 'canceled', 'Cancelled one'),
+      row('c', 'draft', 'Unscheduled draft'),
+    ]);
+    renderWithProviders(<Calendar />);
+    fireEvent.click(screen.getByText('List View'));
+    await waitFor(() => expect(screen.getByText(/real upcoming post/i)).toBeInTheDocument());
+    expect(screen.queryByText(/cancelled one/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/unscheduled draft/i)).not.toBeInTheDocument();
   });
 
   it('keeps the gave-up cleanup bucket visible even when the Posts filter is toggled off', async () => {
@@ -232,7 +265,7 @@ describe('Calendar Page', () => {
         renderWithProviders(<Calendar />);
         // Month view is the default; no day selected yet, so no button.
         const cell = await screen.findByTestId(dayTestId(180));
-        await within(cell).findByText('Linkedin post');
+        await within(cell).findByText('Lighthouse post');
         expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
         fireEvent.click(cell);
         const panel = await screen.findByTestId('selected-day-events');
@@ -246,7 +279,7 @@ describe('Calendar Page', () => {
         mockedQueue.mockResolvedValue([{ ...base, id: 'sp1', scheduled_for: inMinutes(10) }]);
         renderWithProviders(<Calendar />);
         const cell = await screen.findByTestId(dayTestId(10));
-        await within(cell).findByText('Linkedin post');
+        await within(cell).findByText('Lighthouse post');
         fireEvent.click(cell);
         const panel = await screen.findByTestId('selected-day-events');
         const btn = within(panel).getByRole('button', { name: /add visual/i });
@@ -261,8 +294,104 @@ describe('Calendar Page', () => {
       ]);
       renderWithProviders(<Calendar />);
       fireEvent.click(screen.getByText('List View'));
-      await screen.findAllByText('Linkedin post');
+      await screen.findAllByText('Lighthouse post');
       expect(screen.queryByRole('button', { name: /add visual/i })).not.toBeInTheDocument();
     });
+  });
+
+  describe('actions and views (#310)', () => {
+    const inDays = (d: number): string => new Date(Date.now() + d * 86_400_000).toISOString();
+    const post = (id: string, content: string, scheduled_for: string, extra = {}) => ({
+      id,
+      platform: 'stub',
+      content,
+      status: 'pending',
+      scheduled_for,
+      posted_at: null,
+      platform_url: null,
+      error_message: null,
+      retry_count: 0,
+      is_active: true,
+      ...extra,
+    });
+
+    it('disables Add Event with an honest Coming soon label', () => {
+      renderWithProviders(<Calendar />);
+      const btn = screen.getByRole('button', { name: /add event/i });
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveTextContent(/coming soon/i);
+    });
+
+    it('Export ICS downloads the visible scheduled posts', async () => {
+      mockedQueue.mockResolvedValue([
+        post('a', 'First, post', inDays(2)),
+        post('b', 'Canceled', inDays(3), { status: 'canceled' }),
+      ]);
+      renderWithProviders(<Calendar />);
+      await screen.findAllByText('First, post');
+      fireEvent.click(screen.getByRole('button', { name: /export ics/i }));
+      expect(downloadIcs).toHaveBeenCalledTimes(1);
+      const items = (downloadIcs as jest.MockedFunction<typeof downloadIcs>).mock.calls[0][0];
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ uid: 'a', description: 'First, post' });
+    });
+
+    it('shows post content, not a "Stub post" placeholder title', async () => {
+      mockedQueue.mockResolvedValue([post('a', 'Real content here', inDays(1))]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('List View'));
+      expect((await screen.findAllByText('Real content here')).length).toBeGreaterThan(0);
+      expect(screen.queryByText('Stub post')).not.toBeInTheDocument();
+    });
+
+    it('Week View renders the real week with its posts (no placeholder)', async () => {
+      mockedQueue.mockResolvedValue([post('a', 'Midweek announcement', new Date().toISOString())]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(screen.getByText('Week View'));
+      const grid = await screen.findByTestId('week-grid');
+      expect(within(grid).getAllByTestId(/^week-day-/)).toHaveLength(7);
+      expect(await within(grid).findByText('Midweek announcement')).toBeInTheDocument();
+      expect(screen.queryByText(/drag-and-drop scheduling/i)).not.toBeInTheDocument();
+    });
+
+    it('Upcoming Events uses the same data as List View (beyond 7 days too)', async () => {
+      mockedQueue.mockResolvedValue([post('a', 'Next month launch', inDays(20))]);
+      renderWithProviders(<Calendar />);
+      const side = screen.getByText('Upcoming Events').closest('div') as HTMLElement;
+      expect(await within(side).findByText('Next month launch')).toBeInTheDocument();
+      expect(within(side).queryByText('No upcoming events')).not.toBeInTheDocument();
+    });
+
+    it('This Week count is the same in every view', async () => {
+      mockedQueue.mockResolvedValue([
+        post('a', 'Today post', new Date().toISOString()),
+        post('b', 'Far future', inDays(40)),
+      ]);
+      renderWithProviders(<Calendar />);
+      await screen.findAllByText('Today post');
+      const count = () =>
+        within(screen.getByText('Scheduled Posts').closest('div.justify-between') as HTMLElement)
+          .getAllByText(/^\d+$/)[0].textContent;
+      const month = count();
+      fireEvent.click(screen.getByText('Week View'));
+      const week = count();
+      fireEvent.click(screen.getByText('List View'));
+      expect(new Set([month, week, count()]).size).toBe(1);
+      expect(month).toBe('1');
+    });
+
+    it('filter buttons expose aria-pressed', () => {
+      renderWithProviders(<Calendar />);
+      const posts = screen.getByRole('button', { name: /^posts/i });
+      expect(posts).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(posts);
+      expect(posts).toHaveAttribute('aria-pressed', 'false');
+    });
+  });
+
+  it('gives the icon-only month navigation buttons accessible names (#305)', () => {
+    renderWithProviders(<Calendar />);
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeInTheDocument();
   });
 });

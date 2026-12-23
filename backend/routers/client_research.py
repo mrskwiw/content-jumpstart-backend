@@ -68,7 +68,7 @@ async def research_client_brief(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail=(
                 f"Insufficient credits. Required: {CREDIT_COST} credits. "
-                f"Your balance: {credit_service.live_balance(db, current_user.id)} credits. "
+                f"Your balance: {credit_service.pool_balance(db)} credits. "
                 "Please purchase more credits."
             ),
         )

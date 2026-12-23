@@ -7,7 +7,7 @@ failure that can still retry.
 """
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -508,6 +508,70 @@ def test_teammates_visual_is_not_attached_by_default(db_session, dry):
     assert sp.media_url is None
 
 
+def test_teammates_visual_not_attached_warns_at_schedule_time(db_session, dry):
+    """BUGS #291: the post is scheduled text-only, and the caller is told so."""
+    u, job = _done_image(db_session, "v-d3w", "d3w")
+    post = db_session.get(Post, job.post_id)
+    post.media_asset_id = job.output_asset_id
+    db_session.commit()
+    boss = _user(db_session, "v-d3w-admin", superuser=True)
+    sp = _schedule(db_session, boss.id, post)
+    assert sp.media_url is None
+    assert len(sp.schedule_warnings) == 1
+    assert "teammate" in sp.schedule_warnings[0]
+    assert "without" in sp.schedule_warnings[0]
+
+
+def test_owned_visual_gives_no_schedule_warning(db_session, dry):
+    u, job = _done_image(db_session, "v-d3o", "d3o")
+    post = db_session.get(Post, job.post_id)
+    post.media_asset_id = job.output_asset_id
+    db_session.commit()
+    assert _schedule(db_session, u.id, post).schedule_warnings == []
+
+
+def test_post_without_a_visual_gives_no_schedule_warning(db_session, dry):
+    u, job = _done_image(db_session, "v-d3n", "d3n")
+    post = db_session.get(Post, job.post_id)
+    post.media_asset_id = None
+    db_session.commit()
+    assert _schedule(db_session, u.id, post).schedule_warnings == []
+
+
+def test_explicit_media_url_gives_no_schedule_warning(db_session, dry):
+    u, job = _done_image(db_session, "v-d3e", "d3e")
+    post = db_session.get(Post, job.post_id)
+    post.media_asset_id = job.output_asset_id
+    db_session.commit()
+    boss = _user(db_session, "v-d3e-admin", superuser=True)
+    sp = _schedule(db_session, boss.id, post, media_url="https://example.com/x.png")
+    assert sp.schedule_warnings == []
+
+
+def test_schedule_endpoint_returns_the_warning(client, db_session, dry):
+    u, job = _done_image(db_session, "v-d3r", "d3r")
+    post = db_session.get(Post, job.post_id)
+    post.media_asset_id = job.output_asset_id
+    db_session.commit()
+    boss = _user(db_session, "v-d3r-admin", superuser=True)
+    r = client.post(
+        "/api/distribution/schedule",
+        headers=_hdr(boss),
+        json={
+            "platform": "stub",
+            "content": "hello",
+            "scheduled_for": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "post_id": post.id,
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["has_media"] is False
+    assert any("teammate" in w for w in r.json()["warnings"])
+    # The warning belongs to the scheduling response only, not the later queue listing.
+    q = client.get("/api/distribution/queue", headers=_hdr(boss))
+    assert q.json()[0]["warnings"] == []
+
+
 # ── Codex review of acc5a63 ───────────────────────────────────────────────────
 
 
@@ -655,7 +719,10 @@ def test_same_key_from_another_user_is_independent(client, db_session, dry):
     )
     assert ra.status_code == 200 and rb.status_code == 200
     assert set(ra.json()["job_ids"]).isdisjoint(rb.json()["job_ids"])
-    assert _balance(db_session, b_user.id) == 90
+    # Credits are one shared pool (Bug #316): each charge was 10, drawn from the pool.
+    from backend.services import credit_service
+
+    assert credit_service.pool_balance(db_session) == 180
 
 
 # ── Codex review of 6862f89 ───────────────────────────────────────────────────

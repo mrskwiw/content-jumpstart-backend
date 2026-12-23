@@ -68,6 +68,8 @@ GUIDELINES:
 8. **No AI tells** - Avoid phrases like "in today's world", "dive deep", "unlock", "game-changer"
 9. **Paragraph breaks** - Use short paragraphs (2-3 lines max) for social posts
 10. **Complete content** - Write FULL posts, never partial or outline format
+11. **No invented facts** - Do NOT invent statistics, quotes, testimonials, named customers or results not in the client brief or research context. If none was provided, write the point without a number or story.
+12. **On-topic hashtags** - Each hashtag must relate to the client's industry, product and post topic; no hashtags from unrelated fields.
 
 VOICE MATCHING:
 
@@ -81,7 +83,7 @@ FIELD-BY-FIELD GENERATION CHECKLIST:
 
 1. **Hook (First Line):**
    - Must grab attention immediately
-   - Use: questions, bold statements, relatable scenarios, surprising stats
+   - Use: questions, bold statements, relatable scenarios, or stats from brief/research
    - Match client voice: professional hook vs casual hook
    - Test: Would YOU stop scrolling?
 
@@ -176,6 +178,8 @@ FINAL REMINDERS:
 - Strong HOOK
 - Clear CTA (statement, never a question, always the final line)
 - No AI phrases
+- NEVER invent statistics, quotes, testimonials or customers (dentistry example is illustrative only)
+- Keep hashtags on-topic for the client's industry
 - MINIMUM WORD COUNT: LinkedIn 200 words, Facebook 40 words"""
 
     BRIEF_PARSER = """You are an expert content strategist analyzing client briefs.

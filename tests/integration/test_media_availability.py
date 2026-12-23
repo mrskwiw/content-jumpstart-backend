@@ -69,6 +69,13 @@ def test_lists_every_type_including_standalone_audio(client, db_session, no_keys
     assert body["image_credits"] == 10
 
 
+def test_reports_dry_run_flag(client, db_session, no_keys):
+    """Bug #307: the UI needs to know when no real media/spend happens."""
+    assert _get(client, _user(db_session, "u-dry-off"))["dry_run"] is False
+    no_keys.setenv("MEDIA_DRY_RUN", "true")
+    assert _get(client, _user(db_session, "u-dry-on"))["dry_run"] is True
+
+
 def test_nothing_available_without_keys(client, db_session, no_keys):
     body = _get(client, _user(db_session, "u-none"))
     assert all(not v["available"] for v in body["availability"].values())

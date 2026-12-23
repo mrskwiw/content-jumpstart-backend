@@ -69,7 +69,7 @@ describe('DataTab', () => {
     await waitFor(() => expect(api.downloadJson).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('button', { name: /data downloaded/i })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /download files \(6, zip\)/i }));
+    await userEvent.click(screen.getByRole('button', { name: /download files \(6 referenced, zip\)/i }));
     await waitFor(() => expect(api.downloadBlob).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('button', { name: /files downloaded/i })).toBeInTheDocument();
   });
@@ -137,5 +137,20 @@ describe('DataTab', () => {
     await userEvent.type(screen.getByLabelText(/type .* to confirm/i), PHRASE);
     await userEvent.click(screen.getByRole('button', { name: /^close workspace$/i }));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('says how many files the zip really holds versus how many were referenced', async () => {
+    api.getWorkspaceClosePlan.mockResolvedValue(plan(7));
+    api.exportInstanceFiles.mockResolvedValue({
+      body: new Blob(['zip']),
+      exportId: 'files-id',
+      included: 3,
+      missing: 4,
+    });
+    const user = userEvent.setup();
+    renderWithRouter(<DataTab />);
+    await user.click(await screen.findByRole('button', { name: /download files \(7 referenced, zip\)/i }));
+    expect(await screen.findByText(/the zip contains 3 files/i)).toBeInTheDocument();
+    expect(screen.getByText(/4 referenced files were already gone from storage/i)).toBeInTheDocument();
   });
 });

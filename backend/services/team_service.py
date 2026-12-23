@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from backend.models import Client, Project, Team, TeamMember, User
 from backend.models.team import (
     MANAGE_ROLES,
+    TeamInvite,
     ROLE_ADMIN,
     ROLE_OWNER,
     TEAM_ROLES,
@@ -80,7 +81,7 @@ def _stamp_user_resources(db: Session, user_id: str, team_id: str) -> None:
             row.team_id = team_id
 
 
-def _invalidate_resource_caches() -> None:
+def invalidate_resource_caches() -> None:
     """Drop the crud read-caches for clients/projects after re-homing team_id, so
     authorization no longer sees a stale ``team_id=NULL`` and deny teammates."""
     from backend.services.crud import invalidate_related_caches
@@ -104,7 +105,7 @@ def create_team(db: Session, owner: User, name: str, *, commit: bool = True) -> 
     _stamp_user_resources(db, owner.id, team.id)
     if commit:
         db.commit()
-        _invalidate_resource_caches()
+        invalidate_resource_caches()
     return team
 
 
@@ -126,8 +127,12 @@ def ensure_personal_team(db: Session, user: User, *, commit: bool = True) -> Tea
 # ── membership management ───────────────────────────────────────────────────────
 
 
-def add_member(db: Session, team_id: str, target_user: User, role: str) -> TeamMember:
-    """Add an existing user to a team with a role.
+def _add_member(db: Session, team_id: str, target_user: User, role: str) -> TeamMember:
+    """Add an existing user to a team with a role, without their consent. Tests only.
+
+    No route calls this any more: people join through an accepted invite (BUGS #320,
+    :func:`team_invite_service.accept`). It stays, private, as a direct fixture helper
+    for the membership tests.
 
     Policy (BUGS.md Decision #213): an invitee's PRE-EXISTING solo resources are NOT
     auto-migrated into the team — that would be a non-consented ownership transfer of
@@ -180,6 +185,10 @@ def remove_member(db: Session, team_id: str, target_user_id: str) -> None:
     if member.role == ROLE_OWNER:
         raise TeamError("cannot remove the team owner")
     db.delete(member)
+    # BUGS #320: an invite issued while they were a member must not let them back in.
+    from backend.services.team_invite_service import revoke_pending_for_member
+
+    revoke_pending_for_member(db, team_id, target_user_id)
     db.commit()
 
 
@@ -232,6 +241,26 @@ def transfer_ownership(db: Session, team_id: str, current_owner_id: str, new_own
     db.commit()
 
 
+def sweep_team(db: Session, team_id: str) -> None:
+    """Clear every row that references ``team_id`` so the team itself can be deleted.
+
+    Resources revert to solo (``team_id NULL`` → only their creator sees them, Decision
+    #213), the team's invites (BUGS #320) and memberships are deleted. Does not commit
+    or delete the team: the caller does both, so it can fold this into a larger
+    transaction (accepting an invite out of a solo team).
+    """
+    for model in (Client, Project):
+        for row in db.query(model).filter(model.team_id == team_id).all():
+            row.team_id = None
+    # Write the re-homing now. Client/Project have no relationship() to Team, so the
+    # unit of work does not order these UPDATEs before the caller's DELETE of the team;
+    # on Postgres the FK then rejects the delete (seen when accepting an invite out of a
+    # solo team that owns resources, BUGS #320 fix round 1).
+    db.flush()
+    db.query(TeamInvite).filter(TeamInvite.team_id == team_id).delete(synchronize_session=False)
+    db.query(TeamMember).filter(TeamMember.team_id == team_id).delete()
+
+
 def delete_team(db: Session, team_id: str) -> None:
     """Disband a team: revert its resources to solo (creator-owned) and drop all
     memberships + the team. Each member keeps the resources they created (via the
@@ -248,14 +277,11 @@ def delete_team(db: Session, team_id: str) -> None:
 
     attempts = 3
     for attempt in range(attempts):
-        for model in (Client, Project):
-            for row in db.query(model).filter(model.team_id == team_id).all():
-                row.team_id = None
-        db.query(TeamMember).filter(TeamMember.team_id == team_id).delete()
+        sweep_team(db, team_id)
         team = db.query(Team).filter(Team.id == team_id).first()
         if team is None:  # already gone → nothing to delete; treat as success
             db.commit()
-            _invalidate_resource_caches()
+            invalidate_resource_caches()
             return
         db.delete(team)
         try:
@@ -282,7 +308,7 @@ def delete_team(db: Session, team_id: str) -> None:
                     "could not delete the team due to concurrent activity; please retry"
                 ) from None
             continue
-        _invalidate_resource_caches()  # only on a CONFIRMED successful teardown
+        invalidate_resource_caches()  # only on a CONFIRMED successful teardown
         return
 
 
@@ -298,5 +324,5 @@ def adopt_resources(db: Session, user_id: str, team_id: str) -> int:
             moved += 1
     if moved:
         db.commit()
-        _invalidate_resource_caches()
+        invalidate_resource_caches()
     return moved

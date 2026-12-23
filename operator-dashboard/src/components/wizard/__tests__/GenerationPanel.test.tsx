@@ -180,6 +180,22 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
     expect(localStorage.getItem(otherTab)).not.toBeNull();
   });
 
+  it("create it again never reuses another tab's stored key for the same input (BUGS #294)", async () => {
+    renderPanel();
+    await startAndHit(duplicate409);
+    await screen.findByText('You just made this batch.');
+    localStorage.setItem(
+      'wizard_image_posts_v2:proj-1:othertab12345',
+      JSON.stringify({ input: { projectId: 'proj-1', count: 2, captions: true, topics: [] }, key: 'othertab12345' }),
+    );
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Create it again' }));
+    });
+    const [, key, allow] = createImagePosts.mock.calls[1];
+    expect(key).not.toBe('othertab12345');
+    expect(allow).toBe(true);
+  });
+
   it('open content review navigates', async () => {
     renderPanel();
     await startAndHit(duplicate409);

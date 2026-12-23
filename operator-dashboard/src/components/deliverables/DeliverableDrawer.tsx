@@ -6,6 +6,7 @@ import { format } from 'date-fns';
 import { deliverablesApi } from '@/api/deliverables';
 import { downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
 import { formatFileSize } from '@/utils/formatters';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { Deliverable } from '@/types/domain';
 import { OverviewTab } from './tabs/OverviewTab';
 import { PreviewTab } from './tabs/PreviewTab';
@@ -52,14 +53,18 @@ export function DeliverableDrawer({ deliverable, onClose }: Props) {
   if (!deliverable) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/50 dark:bg-black/60">
+    <AccessibleOverlay
+      open
+      onClose={onClose}
+      className="fixed inset-0 z-40 flex justify-end bg-black/50 dark:bg-black/60"
+    >
       <div className="h-full w-full max-w-2xl bg-white dark:bg-neutral-900 shadow-xl flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-700 px-6 py-4">
           <div>
-            <p className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
               {getDeliverableName(deliverable.path)}
-            </p>
+            </OverlayTitle>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono mt-0.5">{deliverable.id}</p>
           </div>
           <button
@@ -167,7 +172,7 @@ export function DeliverableDrawer({ deliverable, onClose }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 

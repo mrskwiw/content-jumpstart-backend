@@ -49,14 +49,15 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  if (!pending) {
-    if (!notice) return null;
-    return (
-      <div role="status" className="rounded-md border border-neutral-200 bg-white p-3 text-sm text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
-        {notice}
-      </div>
-    );
-  }
+  // The notice is about a request that is already resolved, so it is its own status
+  // element, never part of the banner for the next unfinished request (BUGS #294).
+  const noticeEl = notice ? (
+    <div role="status" className="rounded-md border border-neutral-200 bg-white p-3 text-sm text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
+      {notice}
+    </div>
+  ) : null;
+
+  if (!pending) return noticeEl;
 
   const finish = async () => {
     setBusy(true);
@@ -86,27 +87,29 @@ export function PendingImagePosts({ projectId, onDone }: PendingImagePostsProps)
 
   const n = pending.input.count;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100">
-      <AlertTriangle className="h-4 w-4 shrink-0" />
-      <span className="flex-1">
-        {n} image {n === 1 ? 'post' : 'posts'} may not have been created. Finishing is safe: posts
-        that already exist aren't made or charged again.
-        {notice && <span className="mt-1 block">{notice}</span>}
-        {error && <span className="mt-1 block text-red-700 dark:text-red-300">{error}</span>}
-      </span>
-      <Button size="sm" onClick={finish} loading={busy}>
-        Finish image posts
-      </Button>
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => {
-          clearImagePostsRequest(pending.input, pending.key);
-          next();
-        }}
-      >
-        Dismiss
-      </Button>
+    <div className="space-y-2">
+      {noticeEl}
+      <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        <span className="flex-1">
+          {n} image {n === 1 ? 'post' : 'posts'} may not have been created. Finishing is safe: posts
+          that already exist aren't made or charged again.
+          {error && <span className="mt-1 block text-red-700 dark:text-red-300">{error}</span>}
+        </span>
+        <Button size="sm" onClick={finish} loading={busy}>
+          Finish image posts
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            clearImagePostsRequest(pending.input, pending.key);
+            next();
+          }}
+        >
+          Dismiss
+        </Button>
+      </div>
     </div>
   );
 }

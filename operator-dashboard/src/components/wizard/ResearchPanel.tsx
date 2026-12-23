@@ -720,12 +720,12 @@ export const ResearchPanel = memo(function ResearchPanel({ projectId, clientId, 
 
           {/* Status Message */}
           <div className="text-center">
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
               {inProgress && 'Running Research Tools'}
               {isComplete && failedCount === 0 && 'All Tools Completed Successfully'}
               {isComplete && failedCount > 0 && failedCount < totalTools && 'Completed with Some Failures'}
               {isComplete && failedCount === totalTools && 'All Tools Failed'}
-            </h3>
+            </h2>
             {inProgress && (
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
                 Currently executing:{' '}
@@ -814,7 +814,7 @@ export const ResearchPanel = memo(function ResearchPanel({ projectId, clientId, 
       <div className="mb-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <FlaskConical className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-neutral-100">Research Tools</h3>
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-neutral-100">Research Tools</h2>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -844,7 +844,7 @@ export const ResearchPanel = memo(function ResearchPanel({ projectId, clientId, 
             <Link2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
           </div>
           <div className="flex-1 space-y-2">
-            <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-200">Tool Dependencies</h4>
+            <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-200">Tool Dependencies</h3>
             <p className="text-xs text-blue-800 dark:text-blue-300">
               Some tools require data from other tools to function. Dependency badges show which prerequisites are needed:
             </p>
@@ -912,7 +912,7 @@ export const ResearchPanel = memo(function ResearchPanel({ projectId, clientId, 
             <div key={category.name} className="rounded-lg border border-slate-200 dark:border-slate-700 p-4">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex-1">
-                  <h4 className="text-sm font-semibold text-slate-900 dark:text-neutral-100">{category.label}</h4>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-neutral-100">{category.label}</h3>
                   <p className="text-xs text-slate-600 dark:text-neutral-400">{category.description}</p>
                   {category.name === 'seo' && clientData && clientData.keywords && clientData.keywords.length >= 5 && (
                     <div className="mt-2 rounded-md bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 border border-emerald-200 dark:border-emerald-800">
@@ -956,9 +956,9 @@ export const ResearchPanel = memo(function ResearchPanel({ projectId, clientId, 
                           <Circle className="h-5 w-5 flex-shrink-0 text-slate-300 dark:text-slate-600 group-hover:text-slate-400 dark:group-hover:text-slate-500" />
                         )}
                         <div className="flex-1 min-w-0">
-                          <h5 className={`text-sm font-semibold ${isSelected ? 'text-blue-900 dark:text-blue-200' : 'text-slate-900 dark:text-neutral-100'}`}>
+                          <h4 className={`text-sm font-semibold ${isSelected ? 'text-blue-900 dark:text-blue-200' : 'text-slate-900 dark:text-neutral-100'}`}>
                             {tool.label}
-                          </h5>
+                          </h4>
                           {tool.description && <p className="mt-1 text-xs text-slate-600 dark:text-neutral-400">{tool.description}</p>}
                           <div className="mt-2 flex items-center justify-between gap-2">
                             {getStatusBadge(tool.status)}

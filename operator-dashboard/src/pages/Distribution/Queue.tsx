@@ -1,26 +1,41 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { Badge, BadgeProps } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
-import { distributionApi, ScheduledPost } from '@/api/distribution';
+import { distributionApi } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
-
-const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
-  pending: 'secondary',
-  posting: 'warning',
-  posted: 'success',
-  failed: 'danger',
-  canceled: 'default',
-};
+import { getApiErrorMessage } from '@/utils/apiError';
+import { newIdempotencyKey } from '@/utils/idempotency';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
+import { usePreferences } from '@/hooks/usePreferences';
+import { getPreferredTimeZone } from '@/utils/preferences';
+import { QueueRow } from './QueueRow';
+import {
+  charCount,
+  DEFAULT_MAX_CHARS,
+  isPastLocalTime,
+  isValidMediaUrl,
+  localInputToIso,
+} from './queueInput';
 
 export default function Queue() {
   const qc = useQueryClient();
   const creds = useQuery({ queryKey: ['credentials'], queryFn: distributionApi.listCredentials });
   const queue = useQuery({ queryKey: ['queue'], queryFn: () => distributionApi.queue() });
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => clientsApi.list() });
+  // Per-platform character limits (BUGS #309); the form falls back to the default ceiling
+  // until they load or if they can't be fetched, and the server enforces them either way.
+  const platformInfo = useQuery({
+    queryKey: ['distribution', 'platform-info'],
+    queryFn: () => distributionApi.platformInfo(),
+  });
+  const limits = platformInfo.data?.limits ?? {};
+  // Times are entered and shown in the saved Preferences zone; re-render when it changes.
+  usePreferences();
+  const timeZone = getPreferredTimeZone();
 
   const [platform, setPlatform] = useState('stub');
   const [content, setContent] = useState('');
@@ -34,31 +49,90 @@ export default function Queue() {
   // with the platform's AI label (native flag on TikTok/YouTube, a short text label elsewhere).
   const [aiGenerated, setAiGenerated] = useState(true);
 
+  // Server warnings about the post just scheduled (e.g. a visual that couldn't be attached).
+  const [scheduleWarnings, setScheduleWarnings] = useState<string[]>([]);
+
+  // BUGS #308: one idempotency key per intended post. A double click or a retry resends the
+  // same key, so the server queues it once; any edit to the form is a different post.
+  const scheduleKey = useRef<string | null>(null);
+  // The timestamp is frozen with the key: the server hashes scheduled_for, so an "as soon as
+  // possible" retry must resend the first attempt's time to replay instead of conflicting.
+  const scheduleStamp = useRef<string | null>(null);
+  // Set synchronously on submit: a mutation's isPending flips a tick later, long enough
+  // for a fast double click to send two requests.
+  const scheduleInFlight = useRef(false);
+  const publishInFlight = useRef(false);
+  // The chosen time has passed: ask before publishing it at once (BUGS #309).
+  const [askPast, setAskPast] = useState(false);
+
+  useEffect(() => {
+    scheduleKey.current = null;
+    scheduleStamp.current = null;
+  }, [platform, content, scheduledFor, mediaUrl, clientId, aiGenerated]);
+  useEffect(() => {
+    setAskPast(false);
+  }, [scheduledFor]);
+
   const schedule = useMutation({
-    mutationFn: () =>
-      distributionApi.schedule({
+    mutationFn: (allowPast: boolean) => {
+      scheduleKey.current ??= newIdempotencyKey();
+      // The field is wall-clock time in the preferred zone (the zone the rows display).
+      scheduleStamp.current ??=
+        (scheduledFor ? localInputToIso(scheduledFor) : null) ?? new Date().toISOString();
+      return distributionApi.schedule({
         platform,
         content,
-        scheduled_for: new Date(scheduledFor || Date.now()).toISOString(),
-        media_url: mediaUrl || undefined,
+        scheduled_for: scheduleStamp.current,
+        media_url: mediaUrl.trim() || undefined,
         client_id: clientId || undefined,
         ai_generated: aiGenerated,
-      }),
-    onSuccess: () => {
+        idempotency_key: scheduleKey.current,
+        // An empty time means "as soon as possible"; a past time only after the user confirmed.
+        allow_past: allowPast || !scheduledFor ? true : undefined,
+      });
+    },
+    onSuccess: (created) => {
+      setScheduleWarnings(created.warnings ?? []);
       setContent('');
       setMediaUrl('');
+      setScheduledFor('');
       // Reset the client too (like content/mediaUrl): a sticky selection would silently
       // misattribute the next post to the previous client. Re-select per post.
       setClientId('');
       setAiGenerated(true); // back to the safe default for the next post
+      setAskPast(false);
+      scheduleKey.current = null;
+      scheduleStamp.current = null;
+      toast.success('Added to the publishing queue');
       qc.invalidateQueries({ queryKey: ['queue'] });
+    },
+    onSettled: () => {
+      scheduleInFlight.current = false;
     },
   });
 
   const publishNow = useMutation({
     mutationFn: (id: string) => distributionApi.publishNow(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['queue'] }),
+    // A 409 PublishConflict ("Already publishing", "Outcome unknown - check <platform>")
+    // changes server state; refresh so the row reflects it, and show the detail on the row.
+    onError: () => qc.invalidateQueries({ queryKey: ['queue'] }),
+    onSettled: () => {
+      publishInFlight.current = false;
+    },
   });
+
+  const limit = limits[platform] ?? DEFAULT_MAX_CHARS;
+  const count = charCount(content);
+  const overLimit = count > limit;
+  const mediaUrlInvalid = !isValidMediaUrl(mediaUrl);
+
+  /** Sends the post; a duplicate call while one is in flight is ignored. */
+  const submit = (allowPast: boolean) => {
+    if (scheduleInFlight.current) return;
+    scheduleInFlight.current = true;
+    schedule.mutate(allowPast);
+  };
 
   // Connected platforms plus the always-available stub (safe demo target).
   const platformOptions = ['stub', ...(creds.data ?? []).map((c) => c.platform)];
@@ -79,6 +153,12 @@ export default function Queue() {
         </p>
       </div>
 
+      {queue.isError && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          Couldn&apos;t load the queue, so posts already scheduled aren&apos;t shown below.
+        </p>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Schedule a post</CardTitle>
@@ -88,7 +168,13 @@ export default function Queue() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              schedule.mutate();
+              setScheduleWarnings([]);
+              if (!content.trim() || overLimit || mediaUrlInvalid) return;
+              if (!askPast && isPastLocalTime(scheduledFor)) {
+                setAskPast(true);
+                return;
+              }
+              submit(askPast);
             }}
           >
             <div className="grid gap-3 sm:grid-cols-2">
@@ -110,13 +196,17 @@ export default function Queue() {
               </label>
               <label className="text-sm">
                 <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
-                  Scheduled for
+                  Scheduled for{' '}
+                  <span className="font-normal text-slate-400">({timeZone})</span>
                 </span>
                 <Input
                   type="datetime-local"
                   value={scheduledFor}
                   onChange={(e) => setScheduledFor(e.target.value)}
                 />
+                <span className="mt-1 block text-xs text-slate-500">
+                  Leave empty to publish as soon as possible.
+                </span>
               </label>
               <label className="text-sm">
                 <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
@@ -146,7 +236,18 @@ export default function Queue() {
                 onChange={(e) => setContent(e.target.value)}
                 placeholder="What do you want to post?"
                 required
+                aria-invalid={overLimit || undefined}
+                aria-describedby="queue-content-count"
               />
+              <span
+                id="queue-content-count"
+                aria-live="polite"
+                className={`mt-1 block text-xs ${
+                  overLimit ? 'text-red-600 dark:text-red-400' : 'text-slate-500'
+                }`}
+              >
+                {count} / {limit} characters
+              </span>
             </label>
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -171,11 +272,59 @@ export default function Queue() {
                 value={mediaUrl}
                 onChange={(e) => setMediaUrl(e.target.value)}
                 placeholder="https://…"
+                aria-invalid={mediaUrlInvalid || undefined}
+                aria-describedby={mediaUrlInvalid ? 'queue-media-error' : undefined}
               />
+              {mediaUrlInvalid && (
+                <span id="queue-media-error" className="mt-1 block text-xs text-red-600 dark:text-red-400">
+                  Enter a link that starts with http:// or https://
+                </span>
+              )}
             </label>
-            <Button type="submit" loading={schedule.isPending} disabled={!content}>
+            {askPast && (
+              <div
+                role="alert"
+                className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
+              >
+                <p>That time has passed, so the post will publish within a minute.</p>
+                <div className="mt-2 flex gap-2">
+                  <Button type="button" size="sm" onClick={() => submit(true)}>
+                    Publish it now
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setAskPast(false)}
+                  >
+                    Change time
+                  </Button>
+                </div>
+              </div>
+            )}
+            <Button
+              type="submit"
+              loading={schedule.isPending}
+              disabled={!content.trim() || overLimit || mediaUrlInvalid || askPast}
+            >
               Add to queue
             </Button>
+            {schedule.isError && (
+              <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                {getApiErrorMessage(schedule.error)}
+              </p>
+            )}
+            {scheduleWarnings.length > 0 && (
+              <div
+                role="status"
+                data-testid="schedule-warnings"
+                className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
+              >
+                {scheduleWarnings.map((w) => (
+                  <p key={w}>{w}</p>
+                ))}
+              </div>
+            )}
           </form>
         </CardContent>
       </Card>
@@ -187,53 +336,41 @@ export default function Queue() {
         <CardContent>
           {queue.isLoading ? (
             <p className="text-sm text-slate-500">Loading…</p>
+          ) : queue.isError ? (
+            <QueryErrorState
+              title="Couldn't load the queue"
+              error={queue.error}
+              onRetry={() => void queue.refetch()}
+              retrying={queue.isFetching}
+            />
           ) : (queue.data ?? []).length === 0 ? (
             <p className="text-sm text-slate-500">Nothing queued yet.</p>
           ) : (
             <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
               {(queue.data ?? []).map((post) => (
-                <QueueRow key={post.id} post={post} onPublish={() => publishNow.mutate(post.id)} />
+                <QueueRow
+                  key={post.id}
+                  post={post}
+                  limits={limits}
+                  platformOptions={[...new Set(platformOptions)]}
+                  platformLabel={platformLabel}
+                  publishing={publishNow.isPending && publishNow.variables === post.id}
+                  onPublish={() => {
+                    if (publishInFlight.current) return;
+                    publishInFlight.current = true;
+                    publishNow.mutate(post.id);
+                  }}
+                  publishError={
+                    publishNow.isError && publishNow.variables === post.id
+                      ? getApiErrorMessage(publishNow.error)
+                      : null
+                  }
+                />
               ))}
             </ul>
           )}
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function QueueRow({ post, onPublish }: { post: ScheduledPost; onPublish: () => void }) {
-  return (
-    <li className="flex items-start justify-between gap-4 py-3">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <Badge variant={STATUS_VARIANT[post.status] ?? 'default'}>{post.status}</Badge>
-          <span className="text-xs font-medium uppercase text-slate-500">{post.platform}</span>
-          <span className="text-xs text-slate-400">
-            {new Date(post.scheduled_for).toLocaleString()}
-          </span>
-          {post.will_disclose && <Badge variant="default">AI-labelled</Badge>}
-        </div>
-        <p className="mt-1 truncate text-sm text-slate-700 dark:text-slate-300">{post.content}</p>
-        {post.error_message && (
-          <p className="mt-1 text-xs text-red-600 dark:text-red-400">{post.error_message}</p>
-        )}
-        {post.platform_url && (
-          <a
-            href={post.platform_url}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-1 inline-block text-xs text-blue-600 hover:underline dark:text-blue-400"
-          >
-            View published post →
-          </a>
-        )}
-      </div>
-      {post.status === 'pending' && (
-        <Button size="sm" variant="secondary" onClick={onPublish}>
-          Publish now
-        </Button>
-      )}
-    </li>
   );
 }

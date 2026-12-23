@@ -43,10 +43,8 @@ export default function NewClient() {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       navigate(`/dashboard/clients/${client.id}`);
     },
-    onError: (error: unknown) => {
-      console.error('Failed to create client:', error);
-      alert((error as Error)?.message || 'Failed to create client. Please try again.');
-    },
+    // No onError alert here: mutateAsync rejects into ClientProfilePanel.handleSubmit,
+    // which shows the single visible error (with the API's reason / 429 wait, Bug #301).
   });
 
   const handleSave = async (clientData: ClientBrief) => {

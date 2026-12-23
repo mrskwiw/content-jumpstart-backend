@@ -16,7 +16,7 @@ describe('Dialog', () => {
     it('should not render when open is false', () => {
       const { container } = render(
         <Dialog open={false} onOpenChange={jest.fn()}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -26,7 +26,7 @@ describe('Dialog', () => {
     it('should render when open is true', () => {
       render(
         <Dialog open={true} onOpenChange={jest.fn()}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -36,7 +36,7 @@ describe('Dialog', () => {
     it('should render backdrop overlay', () => {
       const { container } = render(
         <Dialog open={true} onOpenChange={jest.fn()}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -49,7 +49,7 @@ describe('Dialog', () => {
     it('should have dark mode class on dialog container', () => {
       const { container } = render(
         <Dialog open={true} onOpenChange={jest.fn()}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -60,7 +60,7 @@ describe('Dialog', () => {
     it('should apply light mode background by default', () => {
       const { container } = render(
         <Dialog open={true} onOpenChange={jest.fn()}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -74,7 +74,7 @@ describe('Dialog', () => {
       const handleOpenChange = jest.fn();
       const { container } = render(
         <Dialog open={true} onOpenChange={handleOpenChange}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -88,7 +88,7 @@ describe('Dialog', () => {
       const handleOpenChange = jest.fn();
       render(
         <Dialog open={true} onOpenChange={handleOpenChange}>
-          <div>Dialog content</div>
+          <><DialogTitle>Title</DialogTitle><div>Dialog content</div></>
         </Dialog>
       );
 
@@ -103,6 +103,7 @@ describe('DialogContent', () => {
   it('should render children', () => {
     render(
       <DialogContent>
+        <DialogTitle>Title</DialogTitle>
         <p>Content paragraph</p>
       </DialogContent>
     );
@@ -113,6 +114,7 @@ describe('DialogContent', () => {
   it('should apply spacing classes', () => {
     const { container } = render(
       <DialogContent>
+        <DialogTitle>Title</DialogTitle>
         <p>Content</p>
       </DialogContent>
     );
@@ -297,7 +299,7 @@ describe('Accessibility', () => {
   it('should have proper z-index for overlay', () => {
     const { container } = render(
       <Dialog open={true} onOpenChange={jest.fn()}>
-        <div>Content</div>
+        <><DialogTitle>Title</DialogTitle><div>Content</div></>
       </Dialog>
     );
 
@@ -308,7 +310,7 @@ describe('Accessibility', () => {
   it('should have proper positioning for centered dialog', () => {
     const { container } = render(
       <Dialog open={true} onOpenChange={jest.fn()}>
-        <div>Content</div>
+        <><DialogTitle>Title</DialogTitle><div>Content</div></>
       </Dialog>
     );
 
@@ -321,11 +323,23 @@ describe('Accessibility', () => {
   it('should have max width constraint on dialog', () => {
     const { container } = render(
       <Dialog open={true} onOpenChange={jest.fn()}>
-        <div>Content</div>
+        <><DialogTitle>Title</DialogTitle><div>Content</div></>
       </Dialog>
     );
 
     const dialogBox = container.querySelector('.max-w-lg');
     expect(dialogBox).toBeInTheDocument();
+  });
+
+  it('is a labelled modal dialog that closes on Escape (#305)', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Dialog open={true} onOpenChange={onOpenChange}>
+        <DialogTitle>Delete thing</DialogTitle>
+      </Dialog>
+    );
+    expect(screen.getByRole('dialog', { name: 'Delete thing' })).toHaveAttribute('aria-modal', 'true');
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

@@ -75,11 +75,11 @@ describe('Settings Page', () => {
       expect(screen.getByText(/anthropic claude api/i)).toBeInTheDocument();
     });
 
-    it('should render save actions footer', () => {
+    it('should not render a Save footer on tabs with nothing to save', () => {
       renderWithProviders(<Settings />);
 
-      expect(screen.getByText(/reset to defaults/i)).toBeInTheDocument();
-      expect(screen.getByText(/save changes/i)).toBeInTheDocument();
+      expect(screen.queryByText(/reset to defaults/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/save changes/i)).not.toBeInTheDocument();
     });
   });
 
@@ -273,15 +273,15 @@ describe('Settings Page', () => {
     it('discloses Coming Soon upfront for mock integrations instead of a misleading live status (Bug fix 2026-09-19)', () => {
       renderWithProviders(<Settings />);
 
-      // Anthropic Claude / Email / Storage / Analytics have no real configuration
+      // Email / Storage / Analytics have no real configuration
       // UI behind them — they must show "Coming Soon" on the card itself, not a
       // "Connected"/"Error" badge that only reveals the truth after a click.
       const comingSoonBadges = screen.getAllByText(/coming soon/i);
-      expect(comingSoonBadges.length).toBeGreaterThanOrEqual(4);
+      expect(comingSoonBadges.length).toBeGreaterThanOrEqual(3);
 
       // The corresponding buttons must be disabled, not a clickable "Configure".
       const comingSoonButtons = screen.getAllByRole('button', { name: /coming soon/i });
-      expect(comingSoonButtons.length).toBeGreaterThanOrEqual(4);
+      expect(comingSoonButtons.length).toBeGreaterThanOrEqual(3); // email, storage, analytics: Anthropic is live (Bug #317)
       comingSoonButtons.forEach((btn) => expect(btn).toBeDisabled());
     });
 
@@ -599,24 +599,16 @@ describe('Settings Page', () => {
   });
 
   describe('User Interactions', () => {
-    it('should handle save changes button', async () => {
+    it('should show Save / Reset on the Preferences tab and save', async () => {
       const user = userEvent.setup();
+      localStorage.clear();
       renderWithProviders(<Settings />);
+      await user.click(screen.getByRole('button', { name: /preferences/i }));
 
-      const saveButton = screen.getByText(/save changes/i);
-      await user.click(saveButton);
-
-      // In real scenario, this would trigger save mutations
-    });
-
-    it('should handle reset to defaults button', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const resetButton = screen.getByText(/reset to defaults/i);
-      await user.click(resetButton);
-
-      // In real scenario, this would reset all settings
+      await user.click(screen.getByLabelText('Compact view mode'));
+      await user.click(screen.getByRole('button', { name: /save changes/i }));
+      expect(localStorage.getItem('cj:settings:preferences')).toContain('"compactView":true');
+      expect(screen.getByRole('button', { name: /reset to defaults/i })).toBeInTheDocument();
     });
   });
 

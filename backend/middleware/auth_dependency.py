@@ -176,6 +176,10 @@ async def get_current_user(
         ) from exc
 
     logger.debug(f"AUTH: Successfully authenticated user: {user.email}")
+    # Rate-limit key functions (http_rate_limiter.get_user_id_or_ip / get_composite_key)
+    # read this to key per user. Without it every "per-user" limit was per-IP, so users
+    # behind one NAT shared a bucket (Bug #301).
+    request.state.user = user
     return user
 
 
@@ -197,6 +201,7 @@ async def require_superuser(
 
 
 async def get_current_user_for_mfa_setup(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
@@ -267,4 +272,7 @@ async def get_current_user_for_mfa_setup(
             detail="Please verify your email address to continue.",
         )
 
+    # Key /mfa/enroll and /mfa/verify limits per user, like get_current_user does;
+    # without it their TOTP-guess budgets were per client IP (Bug #301).
+    request.state.user = user
     return user

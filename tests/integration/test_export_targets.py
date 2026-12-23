@@ -314,6 +314,28 @@ class TestExportWithPlatformFormatting:
         elif format == "txt":
             assert "text" in content_type or "json" in content_type
 
+    def test_export_moves_project_to_exported_but_never_back_from_delivered(
+        self, client, auth_headers, project_with_posts, db_session
+    ):
+        """BUGS #302: a successful export sets 'exported'; a re-export can't regress delivered."""
+        body = {"project_id": project_with_posts.id, "format": "txt"}
+        project_with_posts.status = "qa"
+        db_session.commit()
+
+        assert (
+            client.post("/api/generator/export", headers=auth_headers, json=body).status_code == 200
+        )
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_posts.id).status == "exported"
+
+        project_with_posts.status = "delivered"
+        db_session.commit()
+        assert (
+            client.post("/api/generator/export", headers=auth_headers, json=body).status_code == 200
+        )
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_posts.id).status == "delivered"
+
     @pytest.mark.parametrize("flag", ["include_audit_log", "include_research"])
     def test_csv_export_rejects_appendix_flags(
         self, client, auth_headers, project_with_posts, flag

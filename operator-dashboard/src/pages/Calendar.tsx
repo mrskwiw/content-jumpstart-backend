@@ -17,6 +17,8 @@ import {
 import { AddVisualDialog } from '@/components/calendar/AddVisualDialog';
 import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
+import { downloadIcs } from '@/utils/ics';
+import { formatDateTime, formatTime } from '@/utils/preferences';
 import {
   format,
   startOfMonth,
@@ -29,8 +31,12 @@ import {
   isToday,
   addMonths,
   subMonths,
+  addWeeks,
+  subWeeks,
   parseISO,
 } from 'date-fns';
+
+const UPCOMING_LIMIT = 5;
 
 type ViewMode = 'month' | 'week' | 'list';
 
@@ -44,7 +50,8 @@ interface CalendarEvent {
   client?: string;
   project?: string;
   description?: string;
-  time?: string;
+  /** Platform label (e.g. "Linkedin"), shown beside the content title. */
+  platform?: string;
   status?: string;
   // Server-computed (Decision #220): whether the worker will still act on this post. A failed
   // post with isActive=false has exhausted its retries — distinguishes "retrying" from "gave up".
@@ -59,7 +66,8 @@ interface CalendarEvent {
 // failed row is still actionable and stays on the calendar, flagged distinctly (see
 // statusBadge) rather than silently vanishing. Excluding by known-terminal state (not
 // include-only-known-active) means any new pending-like status still surfaces.
-const TERMINAL_POST_STATUSES = new Set(['posted', 'canceled', 'cancelled']);
+// A draft is not scheduled to publish at all (BUGS #309), so it is hidden here too; the Queue lists it.
+const TERMINAL_POST_STATUSES = new Set(['posted', 'canceled', 'cancelled', 'draft']);
 
 // A short, distinct label for a non-routine post status so failed/in-flight rows don't
 // look like ordinary healthy upcoming posts. `pending` is the normal case → no badge.
@@ -98,24 +106,26 @@ function isActionablePost(event: CalendarEvent): boolean {
   );
 }
 
-/** Map a scheduled distribution post onto a calendar 'post' event. The queue schema
+/** Max characters of post content shown as an event title. */
+const TITLE_MAX = 60;
+
+/** Truncates post content for use as a title, adding an ellipsis when cut. */
+function excerptOf(content: string | null | undefined): string {
+  const text = (content ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > TITLE_MAX ? `${text.slice(0, TITLE_MAX - 1).trimEnd()}…` : text;
+}
+
+/** Map a scheduled distribution post onto a calendar 'post' event. The title is the (truncated)
+ *  post content so rows are identifiable; the platform is a separate label. The queue schema
  *  exposes no client/project names, so those are left unset (optional). */
 function scheduledPostToEvent(sp: ScheduledPost): CalendarEvent {
   const platform = sp.platform ? sp.platform[0].toUpperCase() + sp.platform.slice(1) : 'Post';
-  const excerpt = (sp.content ?? '').trim().slice(0, 60);
-  let time: string | undefined;
-  try {
-    time = format(parseISO(sp.scheduled_for), 'hh:mm a');
-  } catch {
-    time = undefined;
-  }
   return {
     id: sp.id,
-    title: `${platform} post`,
+    title: excerptOf(sp.content) || `${platform} post`,
+    platform,
     date: sp.scheduled_for,
     type: 'post',
-    description: excerpt || undefined,
-    time,
     status: sp.status,
     isActive: sp.is_active,
     scheduledPost: sp,
@@ -154,6 +164,11 @@ function EventRow({
             <div>
               <div className="flex items-center gap-2">
                 <h4 className="font-medium text-neutral-900 dark:text-neutral-100">{event.title}</h4>
+                {event.platform && (
+                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    {event.platform}
+                  </span>
+                )}
                 {(() => {
                   const b = statusBadge(event.status, event.isActive);
                   return b ? (
@@ -167,9 +182,6 @@ function EventRow({
                 <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
                   Client: {event.client} • Project: {event.project}
                 </p>
-              )}
-              {event.description && (
-                <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.description}</p>
               )}
               {event.scheduledPost && (() => {
                 const sp = event.scheduledPost;
@@ -204,11 +216,8 @@ function EventRow({
           </div>
           <div className="text-right">
             <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              {format(parseISO(event.date), 'MMM d, yyyy')}
+              {formatDateTime(event.date)}
             </p>
-            {event.time && (
-              <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">{event.time}</p>
-            )}
           </div>
         </div>
       </div>
@@ -260,20 +269,51 @@ export default function Calendar() {
     );
   };
 
-  // Get upcoming events (next 7 days)
+  // Upcoming = the next few not-yet-due events from the SAME filtered set the List View shows
+  // (no 7-day cut-off, which left the sidebar empty while the list had upcoming posts).
   const upcomingEvents = useMemo(() => {
-    const today = new Date();
-    const sevenDaysLater = new Date(today);
-    sevenDaysLater.setDate(today.getDate() + 7);
-
+    const now = new Date().getTime();
     return filteredEvents
       .filter(isActionablePost) // exhausted failures are historical, not upcoming work
-      .filter(event => {
-        const eventDate = parseISO(event.date);
-        return eventDate >= today && eventDate <= sevenDaysLater;
-      })
-      .sort((a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime());
+      .filter(event => parseISO(event.date).getTime() >= now)
+      .sort((a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime())
+      .slice(0, UPCOMING_LIMIT);
   }, [filteredEvents]);
+
+  // "This Week" counts actionable posts in the real current week, independent of the view or the
+  // month being browsed, so it can't change when switching views.
+  const thisWeekPostCount = useMemo(() => {
+    const today = new Date();
+    const start = startOfWeek(today);
+    const end = endOfWeek(today);
+    return filteredEvents.filter(e => {
+      if (e.type !== 'post' || !isActionablePost(e)) return false;
+      const d = parseISO(e.date);
+      return d >= start && d <= end;
+    }).length;
+  }, [filteredEvents]);
+
+  const weekDays = useMemo(
+    () => eachDayOfInterval({ start: startOfWeek(currentDate), end: endOfWeek(currentDate) }),
+    [currentDate]
+  );
+
+  const sortedEvents = useMemo(
+    () => [...filteredEvents].sort((a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime()),
+    [filteredEvents]
+  );
+
+  /** Export every visible (non-terminal, filter-matching) post as an .ics file. */
+  const exportIcs = () => {
+    downloadIcs(
+      filteredEvents.map(e => ({
+        uid: e.id,
+        title: `${e.platform ?? 'Post'}: ${e.title}`,
+        start: e.date,
+        description: e.scheduledPost?.content ?? undefined,
+      }))
+    );
+  };
 
   // Exhausted failures ("gave up") — kept OUT of the actionable count but surfaced as their
   // own bucket so an abandoned publish state stays visible for cleanup (Decision #220) rather
@@ -295,8 +335,11 @@ export default function Calendar() {
   };
 
   // Navigate months
-  const goToPreviousMonth = () => setCurrentDate(subMonths(currentDate, 1));
-  const goToNextMonth = () => setCurrentDate(addMonths(currentDate, 1));
+  const unit = viewMode === 'week' ? 'week' : 'month';
+  const goToPrevious = () =>
+    setCurrentDate(viewMode === 'week' ? subWeeks(currentDate, 1) : subMonths(currentDate, 1));
+  const goToNext = () =>
+    setCurrentDate(viewMode === 'week' ? addWeeks(currentDate, 1) : addMonths(currentDate, 1));
   const goToToday = () => setCurrentDate(new Date());
 
   // Get event type badge color
@@ -341,11 +384,19 @@ export default function Calendar() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+          <button
+            type="button"
+            disabled
+            title="Custom events are not available yet. Scheduled posts appear here automatically."
+            className="inline-flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 py-2 text-sm font-medium text-neutral-400 dark:text-neutral-600 cursor-not-allowed"
+          >
             <Plus className="h-4 w-4" />
-            Add Event
+            Add Event (coming soon)
           </button>
-          <button className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
+          <button
+            type="button"
+            onClick={exportIcs}
+            className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
             <Download className="h-4 w-4" />
             Export ICS
           </button>
@@ -360,6 +411,8 @@ export default function Calendar() {
         </div>
         <div className="flex items-center gap-2">
           <button
+            type="button"
+            aria-pressed={selectedEventTypes.includes('post')}
             onClick={() => toggleEventType('post')}
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
               selectedEventTypes.includes('post')
@@ -372,6 +425,8 @@ export default function Calendar() {
             {!selectedEventTypes.includes('post') && <X className="h-3 w-3" />}
           </button>
           <button
+            type="button"
+            aria-pressed={selectedEventTypes.includes('deadline')}
             onClick={() => toggleEventType('deadline')}
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
               selectedEventTypes.includes('deadline')
@@ -384,6 +439,8 @@ export default function Calendar() {
             {!selectedEventTypes.includes('deadline') && <X className="h-3 w-3" />}
           </button>
           <button
+            type="button"
+            aria-pressed={selectedEventTypes.includes('team')}
             onClick={() => toggleEventType('team')}
             className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
               selectedEventTypes.includes('team')
@@ -405,20 +462,24 @@ export default function Calendar() {
           <div className="flex items-center justify-between rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4">
             <div className="flex items-center gap-2">
               <button
-                onClick={goToPreviousMonth}
+                onClick={goToPrevious}
+                aria-label={`Previous ${unit}`}
                 className="inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button
-                onClick={goToNextMonth}
+                onClick={goToNext}
+                aria-label={`Next ${unit}`}
                 className="inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
             <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              {format(currentDate, 'MMMM yyyy')}
+              {viewMode === 'week'
+                ? `${format(weekDays[0], 'MMM d')} – ${format(weekDays[6], 'MMM d, yyyy')}`
+                : format(currentDate, 'MMMM yyyy')}
             </h2>
             <button
               onClick={goToToday}
@@ -431,6 +492,8 @@ export default function Calendar() {
           {/* View Tabs */}
           <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-700">
             <button
+              type="button"
+              aria-pressed={viewMode === 'month'}
               onClick={() => setViewMode('month')}
               className={`border-b-2 px-4 py-2 text-sm font-medium ${
                 viewMode === 'month'
@@ -441,6 +504,8 @@ export default function Calendar() {
               Month View
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === 'week'}
               onClick={() => setViewMode('week')}
               className={`border-b-2 px-4 py-2 text-sm font-medium ${
                 viewMode === 'week'
@@ -451,6 +516,8 @@ export default function Calendar() {
               Week View
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === 'list'}
               onClick={() => setViewMode('list')}
               className={`border-b-2 px-4 py-2 text-sm font-medium ${
                 viewMode === 'list'
@@ -528,7 +595,7 @@ export default function Calendar() {
                             >
                               <div className="flex items-center gap-1 truncate">
                                 <Icon className="h-3 w-3 flex-shrink-0" />
-                                <span className="truncate">{event.title.split(' - ')[0]}</span>
+                                <span className="truncate">{event.title}</span>
                                 {event.scheduledPost?.has_media && (
                                   <ImageIcon aria-label="Has image" className="h-3 w-3 flex-shrink-0" />
                                 )}
@@ -579,18 +646,49 @@ export default function Calendar() {
 
           {/* Week View */}
           {viewMode === 'week' && (
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-8">
-              <div className="flex flex-col items-center justify-center text-center">
-                <div className="rounded-full bg-primary-100 dark:bg-primary-900/20 p-4 mb-4">
-                  <CalendarIcon className="h-12 w-12 text-primary-600 dark:text-primary-400" />
-                </div>
-                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                  Week View
-                </h3>
-                <p className="text-sm text-neutral-600 dark:text-neutral-400 max-w-md">
-                  Detailed week view with hourly time slots and drag-and-drop scheduling.
-                </p>
-              </div>
+            <div
+              data-testid="week-grid"
+              className="grid gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 md:grid-cols-7"
+            >
+              {weekDays.map(day => {
+                const dayEvents = getEventsForDate(day).sort(
+                  (x, y) => parseISO(x.date).getTime() - parseISO(y.date).getTime()
+                );
+                return (
+                  <div
+                    key={day.toISOString()}
+                    data-testid={`week-day-${format(day, 'yyyy-MM-dd')}`}
+                    className={`min-h-[140px] rounded-lg border p-2 ${
+                      isToday(day)
+                        ? 'border-primary-600 dark:border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+                        : 'border-neutral-200 dark:border-neutral-700'
+                    }`}
+                  >
+                    <div className="mb-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                      {format(day, 'EEE d')}
+                    </div>
+                    <div className="space-y-1">
+                      {dayEvents.map(event => (
+                        <div
+                          key={event.id}
+                          className={`rounded border px-1.5 py-1 text-xs ${getEventTypeBadge(event.type)}`}
+                        >
+                          <div className="font-medium">{formatTime(event.date)}</div>
+                          <div className="break-words">{event.title}</div>
+                          {statusBadge(event.status, event.isActive) && (
+                            <div className="mt-0.5 font-semibold">
+                              {statusBadge(event.status, event.isActive)?.label}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      {dayEvents.length === 0 && (
+                        <p className="text-xs text-neutral-400 dark:text-neutral-500">No posts</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -598,8 +696,7 @@ export default function Calendar() {
           {viewMode === 'list' && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
               <div className="divide-y divide-neutral-200 dark:divide-neutral-700">
-                {filteredEvents
-                  .sort((a, b) => parseISO(a.date).getTime() - parseISO(b.date).getTime())
+                {sortedEvents
                   .map(event => {
                     return (
                       <EventRow
@@ -623,7 +720,6 @@ export default function Calendar() {
               {upcomingEvents.length > 0 ? (
                 upcomingEvents.map(event => {
                   const Icon = getEventTypeIcon(event.type);
-                  const eventDate = parseISO(event.date);
                   return (
                     <div key={event.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 p-3 hover:border-primary-300 dark:hover:border-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors cursor-pointer">
                       <div className="flex items-start gap-2 mb-2">
@@ -641,7 +737,7 @@ export default function Calendar() {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{event.title}</p>
                           <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                            {format(eventDate, 'MMM d')} {event.time && `• ${event.time}`}
+                            {formatDateTime(event.date)}
                           </p>
                         </div>
                       </div>
@@ -672,7 +768,7 @@ export default function Calendar() {
                   <span className="text-sm text-neutral-700 dark:text-neutral-300">Scheduled Posts</span>
                 </div>
                 <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  {filteredEvents.filter(e => e.type === 'post' && isActionablePost(e)).length}
+                  {thisWeekPostCount}
                 </span>
               </div>
               {abandonedCount > 0 && (

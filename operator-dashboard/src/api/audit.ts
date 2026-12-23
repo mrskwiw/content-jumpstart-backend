@@ -14,7 +14,9 @@ export interface AuditEntry {
   action: string;
   actionType: 'create' | 'read' | 'update' | 'delete' | 'export' | 'system' | 'security';
   resource: string;
-  resourceType: 'project' | 'deliverable' | 'user' | 'settings' | 'template' | 'client' | 'post' | 'brief';
+  resourceType:
+    | 'project' | 'deliverable' | 'user' | 'settings' | 'template' | 'client' | 'post' | 'brief'
+    | 'team' | 'data' | 'token' | 'payment' | 'research';
   details: string;
   ipAddress: string;
   status: 'success' | 'failed' | 'warning';
@@ -51,14 +53,25 @@ export const auditApi = {
     return data;
   },
 
-  exportUrl(format: 'csv' | 'json', filters?: AuditFilters): string {
-    const params = new URLSearchParams();
-    if (filters?.action_type && filters.action_type !== 'all') params.set('action_type', filters.action_type);
-    if (filters?.resource_type && filters.resource_type !== 'all') params.set('resource_type', filters.resource_type);
-    if (filters?.status && filters.status !== 'all') params.set('status', filters.status);
-    if (filters?.date_from) params.set('date_from', filters.date_from);
-    if (filters?.date_to) params.set('date_to', filters.date_to);
-    const qs = params.toString();
-    return `/api/audit/export.${format}${qs ? `?${qs}` : ''}`;
+  /**
+   * Download the filtered audit log. Goes through the authenticated API client: a plain
+   * `<a href>` navigation carries no Bearer token and was answered 401 (Bug #314).
+   *
+   * @param format - `csv` or `json`
+   * @param filters - The same filters the list uses
+   * @returns The file as a Blob, ready to save
+   */
+  async download(format: 'csv' | 'json', filters?: AuditFilters): Promise<Blob> {
+    const params: Record<string, string> = {};
+    if (filters?.action_type && filters.action_type !== 'all') params.action_type = filters.action_type;
+    if (filters?.resource_type && filters.resource_type !== 'all') params.resource_type = filters.resource_type;
+    if (filters?.status && filters.status !== 'all') params.status = filters.status;
+    if (filters?.date_from) params.date_from = filters.date_from;
+    if (filters?.date_to) params.date_to = filters.date_to;
+    const { data } = await apiClient.get<Blob>(`/api/audit/export.${format}`, {
+      params,
+      responseType: 'blob',
+    });
+    return data;
   },
 };

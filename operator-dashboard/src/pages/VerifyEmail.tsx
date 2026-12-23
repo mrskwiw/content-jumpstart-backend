@@ -105,11 +105,14 @@ export default function VerifyEmail() {
 
         {status === 'error' && (
           <div className="space-y-6">
-            <Alert variant="danger">
-              <AlertDescription>
-                {error || 'This verification link is invalid or has expired.'}
-              </AlertDescription>
-            </Alert>
+            {/* Once a fresh link has been requested the old failure is stale (Bug #317). */}
+            {!resendSubmitted && (
+              <Alert variant="danger">
+                <AlertDescription>
+                  {error || 'This verification link is invalid or has expired.'}
+                </AlertDescription>
+              </Alert>
+            )}
 
             {resendSubmitted ? (
               <Alert variant="success">

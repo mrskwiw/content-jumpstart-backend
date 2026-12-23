@@ -391,7 +391,7 @@ def _create_claimed(
             db, user_id=user_id, scope=SCOPE, req_hash=req_hash, exclude_key=key
         )
 
-    if captions and credit_service.live_balance(db, user_id) < count * caption_credits():
+    if captions and credit_service.pool_balance(db) < count * caption_credits():
         raise VisualsError(402, "Insufficient credits for the captions")
 
     items = _write(db, project, count, captions, clean_topics)  # no rows, no charge yet
@@ -466,6 +466,9 @@ def _create_claimed(
     except credit_service.InsufficientCreditsError as e:
         db.rollback()
         raise VisualsError(402, str(e))
+    except credit_service.CreditPoolBusyError as e:
+        db.rollback()
+        raise VisualsError(503, str(e))
     except IntegrityError:
         # A twin request with the same key committed first: answer with its result.
         db.rollback()

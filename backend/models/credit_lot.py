@@ -12,7 +12,7 @@ lapses and permanent top-ups are consumed last.
 (S-01.4b-ii wires that maintenance into credit_service).
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
 
@@ -37,9 +37,15 @@ class CreditLot(Base):
     source = Column(String(32), nullable=False)
     amount = Column(Integer, nullable=False)  # credits granted
     remaining = Column(Integer, nullable=False)  # credits left (>= 0)
-    # null = never expires (top-ups); allowance = granted_at + 30d
-    expires_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    # null = never expires (top-ups); allowance = granted_at + 30d. TIMESTAMPTZ in
+    # schema.sql, so declared timezone-aware to match (BUGS #321).
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        index=True,
+    )
 
     def __repr__(self) -> str:
         return (

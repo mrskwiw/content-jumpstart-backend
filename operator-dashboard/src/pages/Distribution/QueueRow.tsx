@@ -1,0 +1,341 @@
+import { useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { formatDateTime, getPreferredTimeZone } from '@/utils/preferences';
+import { Button } from '@/components/ui/Button';
+import { Badge, BadgeProps } from '@/components/ui/Badge';
+import { Input } from '@/components/ui/Input';
+import { Textarea } from '@/components/ui/Textarea';
+import { distributionApi, ScheduledPost, ScheduleUpdate } from '@/api/distribution';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { charCount, DEFAULT_MAX_CHARS, isPastLocalTime, localInputToIso, toLocalInput } from './queueInput';
+
+const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
+  draft: 'default',
+  pending: 'secondary',
+  posting: 'warning',
+  posted: 'success',
+  failed: 'danger',
+  canceled: 'default',
+};
+
+/** True for the placeholder host older dry-run publishes recorded (it never resolves in a browser). */
+function isDryRunUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === 'stub.local';
+  } catch {
+    return false;
+  }
+}
+
+/** Statuses a post can still be cancelled from (mirrors the server's CANCELABLE_STATUSES). */
+const CANCELABLE = new Set(['pending', 'draft', 'failed']);
+
+interface QueueRowProps {
+  post: ScheduledPost;
+  /** Per-platform character limits from the server; a missing platform uses the default. */
+  limits: Record<string, number>;
+  /** Platforms a draft can be moved to. */
+  platformOptions: string[];
+  platformLabel: (platform: string) => string;
+  onPublish: () => void;
+  /** This row's "Publish now" request is in flight. */
+  publishing: boolean;
+  /** The message from a failed "Publish now" for this row. */
+  publishError: string | null;
+}
+
+type Mode = 'view' | 'edit' | 'confirmCancel';
+
+/**
+ * One queued post, with its actions: publish now, edit / reschedule (pending and draft),
+ * queue a draft, and cancel. Every action is disabled while its request is in flight.
+ */
+export function QueueRow({
+  post,
+  limits,
+  platformOptions,
+  platformLabel,
+  onPublish,
+  publishing,
+  publishError,
+}: QueueRowProps) {
+  const qc = useQueryClient();
+  const [mode, setMode] = useState<Mode>('view');
+  const [queueIt, setQueueIt] = useState(false);
+  const [content, setContent] = useState(post.content);
+  const [platform, setPlatform] = useState(post.platform);
+  const [when, setWhen] = useState(toLocalInput(post.scheduled_for));
+  const [askPast, setAskPast] = useState(false);
+  // Synchronous guards: a mutation's isPending flips a tick after the click.
+  const saving = useRef(false);
+  const cancelling = useRef(false);
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ['queue'] });
+
+  const cancel = useMutation({
+    mutationFn: () => distributionApi.cancelScheduled(post.id),
+    onSuccess: () => {
+      toast.success('Post cancelled. It will not be published.');
+      setMode('view');
+      void refresh();
+    },
+    // A 409 means it went out (or was cancelled) meanwhile; reload so the row says so.
+    onError: () => void refresh(),
+    onSettled: () => {
+      cancelling.current = false;
+    },
+  });
+
+  const save = useMutation({
+    mutationFn: (body: ScheduleUpdate) => distributionApi.updateScheduled(post.id, body),
+    onSuccess: (updated) => {
+      toast.success(updated.status === 'pending' ? 'Post queued' : 'Changes saved');
+      setMode('view');
+      setAskPast(false);
+      void refresh();
+    },
+    onError: () => void refresh(),
+    onSettled: () => {
+      saving.current = false;
+    },
+  });
+
+  const limit = limits[platform] ?? DEFAULT_MAX_CHARS;
+  const count = charCount(content);
+  const overLimit = count > limit;
+  const isDraft = post.status === 'draft';
+  const editable = post.status === 'pending' || isDraft;
+
+  const startEdit = (queue: boolean) => {
+    setContent(post.content);
+    setPlatform(post.platform);
+    setWhen(toLocalInput(post.scheduled_for));
+    setQueueIt(queue);
+    setAskPast(false);
+    save.reset();
+    setMode('edit');
+  };
+
+  const submit = (allowPast: boolean) => {
+    if (saving.current) return;
+    const body: ScheduleUpdate = {};
+    if (content !== post.content) body.content = content;
+    if (platform !== post.platform) body.platform = platform;
+    if (when && when !== toLocalInput(post.scheduled_for)) {
+      // The field is wall-clock time in the preferred zone, the zone the row displays.
+      const iso = localInputToIso(when);
+      if (iso) body.scheduled_for = iso;
+    }
+    if (queueIt) body.queue = true;
+    if (allowPast) body.allow_past = true;
+    saving.current = true;
+    save.mutate(body);
+  };
+
+  const onSave = () => {
+    const willBePending = queueIt || post.status === 'pending';
+    if (willBePending && !askPast && isPastLocalTime(when)) {
+      setAskPast(true);
+      return;
+    }
+    submit(askPast);
+  };
+
+  return (
+    <li className="py-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Badge variant={STATUS_VARIANT[post.status] ?? 'default'}>{post.status}</Badge>
+            <span className="text-xs font-medium uppercase text-slate-500">{post.platform}</span>
+            {isDraft ? (
+              <span className="text-xs text-slate-500">Not scheduled</span>
+            ) : (
+              <span className="text-xs text-slate-400">{formatDateTime(post.scheduled_for)}</span>
+            )}
+            {post.will_disclose && <Badge variant="default">AI-labelled</Badge>}
+          </div>
+          <p className="mt-1 truncate text-sm text-slate-700 dark:text-slate-300">{post.content}</p>
+          {post.error_message && (
+            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{post.error_message}</p>
+          )}
+          {publishError && (
+            <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+              {publishError}
+            </p>
+          )}
+          {cancel.isError && (
+            <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
+              {getApiErrorMessage(cancel.error)}
+            </p>
+          )}
+          {post.platform_url && isDryRunUrl(post.platform_url) && (
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Dry run: nothing was published, so there is no live post to open.
+            </p>
+          )}
+          {post.platform_url && !isDryRunUrl(post.platform_url) && (
+            <a
+              href={post.platform_url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-block text-xs text-blue-600 hover:underline dark:text-blue-400"
+            >
+              View published post →
+            </a>
+          )}
+        </div>
+        {mode === 'view' && (
+          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+            {post.status === 'pending' && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={publishing}
+                loading={publishing}
+                onClick={onPublish}
+              >
+                Publish now
+              </Button>
+            )}
+            {isDraft && (
+              <Button size="sm" onClick={() => startEdit(true)}>
+                Add to queue
+              </Button>
+            )}
+            {editable && (
+              <Button size="sm" variant="outline" onClick={() => startEdit(false)}>
+                Edit
+              </Button>
+            )}
+            {CANCELABLE.has(post.status) && (
+              <Button size="sm" variant="ghost" onClick={() => setMode('confirmCancel')}>
+                Cancel post
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {mode === 'confirmCancel' && (
+        <div
+          role="alert"
+          className="mt-2 flex items-center gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
+        >
+          <span className="flex-1">Cancel this post? It will not be published.</span>
+          <Button
+            size="sm"
+            variant="danger"
+            loading={cancel.isPending}
+            onClick={() => {
+              if (cancelling.current) return;
+              cancelling.current = true;
+              cancel.mutate();
+            }}
+          >
+            Yes, cancel it
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => setMode('view')}>
+            Keep it
+          </Button>
+        </div>
+      )}
+
+      {mode === 'edit' && (
+        <form
+          className="mt-3 space-y-3 rounded-md border border-neutral-200 p-3 dark:border-neutral-700"
+          aria-label={`Edit post ${post.id}`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSave();
+          }}
+        >
+          {isDraft && (
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+                Platform
+              </span>
+              <select
+                className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-600 dark:bg-neutral-900"
+                value={platform}
+                onChange={(e) => setPlatform(e.target.value)}
+              >
+                {[...new Set([post.platform, ...platformOptions])].map((p) => (
+                  <option key={p} value={p}>
+                    {platformLabel(p)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+              Scheduled for{' '}
+              <span className="font-normal text-slate-400">({getPreferredTimeZone()})</span>
+            </span>
+            <Input
+              type="datetime-local"
+              value={when}
+              onChange={(e) => {
+                setWhen(e.target.value);
+                setAskPast(false);
+              }}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium text-slate-700 dark:text-slate-300">
+              Content
+            </span>
+            <Textarea
+              rows={4}
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              aria-invalid={overLimit || undefined}
+            />
+          </label>
+          <p
+            aria-live="polite"
+            className={`text-xs ${overLimit ? 'text-red-600 dark:text-red-400' : 'text-slate-500'}`}
+          >
+            {count} / {limit} characters
+          </p>
+          {askPast && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
+            >
+              <p>That time has passed, so the post will publish within a minute.</p>
+              <div className="mt-2 flex gap-2">
+                <Button type="button" size="sm" onClick={() => submit(true)}>
+                  Publish it now
+                </Button>
+                <Button type="button" size="sm" variant="secondary" onClick={() => setAskPast(false)}>
+                  Change time
+                </Button>
+              </div>
+            </div>
+          )}
+          {save.isError && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {getApiErrorMessage(save.error)}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              loading={save.isPending}
+              disabled={overLimit || content.trim().length === 0 || askPast}
+            >
+              {queueIt ? 'Add to queue' : 'Save changes'}
+            </Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => setMode('view')}>
+              Discard
+            </Button>
+          </div>
+        </form>
+      )}
+    </li>
+  );
+}

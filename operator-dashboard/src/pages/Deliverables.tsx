@@ -17,7 +17,7 @@ import {
   Calendar,
   Package,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatDate } from '@/utils/preferences';
 import { DeliverableDrawer } from '@/components/deliverables/DeliverableDrawer';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { formatFileSize } from '@/utils/formatters';
@@ -242,6 +242,7 @@ export default function Deliverables() {
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
             <input
               type="text"
+              aria-label="Search deliverables"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by path, ID, client, or project..."
@@ -254,6 +255,7 @@ export default function Deliverables() {
             <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2">
               <Filter className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
               <select
+                aria-label="Filter by status"
                 className="bg-transparent text-sm text-neutral-800 dark:text-neutral-200 outline-none"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as DeliverableStatus | '')}
@@ -268,6 +270,7 @@ export default function Deliverables() {
             <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2">
               <FileText className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
               <select
+                aria-label="Filter by format"
                 className="bg-transparent text-sm text-neutral-800 dark:text-neutral-200 outline-none"
                 value={formatFilter}
                 onChange={(e) => setFormatFilter(e.target.value)}
@@ -376,13 +379,13 @@ export default function Deliverables() {
                         <div className="flex items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400">
                           <span className="flex items-center gap-1">
                             <Calendar className="h-3 w-3" />
-                            Created {format(new Date(d.createdAt), 'MMM d, yyyy')}
+                            Created {formatDate(d.createdAt)}
                           </span>
                           {d.runId && <span>Run #{d.runId}</span>}
                           {d.deliveredAt && (
                             <span className="flex items-center gap-1 text-green-600 dark:text-green-400">
                               <CheckCircle className="h-3 w-3" />
-                              Delivered {format(new Date(d.deliveredAt), 'MMM d, yyyy')}
+                              Delivered {formatDate(d.deliveredAt)}
                             </span>
                           )}
                         </div>
@@ -486,9 +489,9 @@ export default function Deliverables() {
                       <Badge variant={d.status === 'draft' ? 'default' : d.status === 'ready' ? 'info' : 'success'}>{d.status}</Badge>
                     </td>
                     <td className="px-4 py-3">
-                      <p className="text-sm text-neutral-900 dark:text-neutral-100">{format(new Date(d.createdAt), 'MMM d, yyyy')}</p>
+                      <p className="text-sm text-neutral-900 dark:text-neutral-100">{formatDate(d.createdAt)}</p>
                       {d.deliveredAt && (
-                        <p className="text-xs text-green-600 dark:text-green-400">Delivered {format(new Date(d.deliveredAt), 'MMM d')}</p>
+                        <p className="text-xs text-green-600 dark:text-green-400">Delivered {formatDate(d.deliveredAt, false)}</p>
                       )}
                     </td>
                     <td className="px-4 py-3">

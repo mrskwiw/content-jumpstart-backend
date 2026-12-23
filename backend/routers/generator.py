@@ -30,13 +30,14 @@ from backend.schemas.deliverable import DeliverableResponse
 from backend.services import crud
 from backend.services.generator_service import _regeneration_platform, generator_service
 from backend.utils.logger import logger
+from backend.services.project_status import advance_project_status, status_after_generation
 from backend.utils.query_cache import invalidate_related_caches
-from backend.utils.http_rate_limiter import strict_limiter, standard_limiter
+from backend.utils.http_rate_limiter import strict_limiter, standard_limiter, READ_LIMIT
 from src.validators.prompt_injection_defense import sanitize_prompt_input
 from src.utils.template_parser import template_parser
 from backend.services import credit_service
 from backend.services.account_state import AccountSuspendedError
-from backend.services.credit_service import InsufficientCreditsError
+from backend.services.credit_service import CreditPoolBusyError, InsufficientCreditsError
 from backend.services.run_guard import (
     ACTIVE_RUN_STATUSES,
     DELIVERED_LOG_PREFIX,
@@ -69,6 +70,7 @@ def _generation_credit_cost(num_posts: int, target_platform: Optional[str]) -> i
 # prior status when the run fails.
 PROJECT_STATUS_GENERATING = "generating"
 PROJECT_STATUS_AFTER_GENERATION = "qa"
+_TERMINAL_RUN_STATUSES = ("succeeded", "partial", "failed")
 
 
 def _restorable_status(prior_status: Optional[str]) -> str:
@@ -295,7 +297,7 @@ def _claimed_run_status(db: Session, project_id: str) -> Optional[str]:
                     .filter(Post.run_id == stale_id, Post.is_placeholder.isnot(True))
                     .scalar()
                 )
-            return PROJECT_STATUS_AFTER_GENERATION if delivered else carried
+            return status_after_generation(carried) if delivered else carried
         if len(page) < _TAKEOVER_SCAN_PAGE:
             return None
         offset += _TAKEOVER_SCAN_PAGE
@@ -665,6 +667,9 @@ def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
             values = {
                 getattr(Run, key): value for key, value in fields.items() if value is not None
             }
+            if fields.get("status") in _TERMINAL_RUN_STATUSES and "completed_at" not in fields:
+                # BUGS #302: "Last successful run" reads completed_at, which no worker wrote.
+                values[Run.completed_at] = func.now()
             if fields.get("logs") is not None:
                 values[Run.logs] = _with_run_markers(
                     db.query(Run.logs).filter(Run.id == run_id).scalar(), fields["logs"]
@@ -1055,7 +1060,9 @@ def _reconcile_run(
     restore = (
         None
         if superseded
-        else PROJECT_STATUS_AFTER_GENERATION if delivered else _restorable_status(prior_status)
+        else (
+            status_after_generation(prior_status) if delivered else _restorable_status(prior_status)
+        )
     )
     if not _finish_reconciliation(
         db, run_id, project_id, f"{RECONCILED_PREFIX} {reason}. {note}", restore
@@ -1338,7 +1345,7 @@ async def run_generation_background(
             _set_project_status(
                 db,
                 project_id,
-                PROJECT_STATUS_AFTER_GENERATION,
+                status_after_generation(prior_status),
                 only_if=PROJECT_STATUS_GENERATING,
                 owner_run_id=run_id,
             )
@@ -1469,7 +1476,7 @@ async def run_generation_background(
             _set_project_status(
                 db,
                 project_id,
-                PROJECT_STATUS_AFTER_GENERATION,
+                status_after_generation(prior_status),
                 only_if=PROJECT_STATUS_GENERATING,
                 owner_run_id=run_id,
             )
@@ -1484,7 +1491,7 @@ async def run_generation_background(
 
 
 @router.get("/template-dependencies/{template_number}")
-@standard_limiter.limit("100/minute")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_template_dependencies(
     request: Request,
     template_number: int,
@@ -1982,7 +1989,9 @@ async def generate_all(
         # deduct_credits commits before re-reading its row, so an unexpected error
         # can come after the debit landed. If it did, the run is paid for: run it
         # (Codex review of aa33813). Known rejections raise before any write.
-        rejected = isinstance(charge_err, (InsufficientCreditsError, AccountSuspendedError))
+        rejected = isinstance(
+            charge_err, (InsufficientCreditsError, AccountSuspendedError, CreditPoolBusyError)
+        )
         recorded = None if rejected else _debit_recorded(db, run_id)
         if recorded is True:
             logger.warning(f"Run {run_id}: debit committed despite {charge_err!r}; proceeding")
@@ -2010,7 +2019,7 @@ async def generate_all(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
                 detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts} "
                 f"posts. Your balance: "
-                f"{credit_service.live_balance(db, cast(str, current_user.id))} credits. "
+                f"{credit_service.pool_balance(db)} credits. "
                 "Please purchase more credits.",
             )
 
@@ -2232,7 +2241,7 @@ async def regenerate(
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail=f"Insufficient credits. Required: {credit_cost} credits for {num_posts_to_regenerate} posts. "
-            f"Your balance: {credit_service.live_balance(db, user_id)} credits. "
+            f"Your balance: {credit_service.pool_balance(db)} credits. "
             "Please purchase more credits.",
         )
 
@@ -2556,6 +2565,7 @@ async def export_package(
         db.refresh(db_deliverable)
 
         logger.info(f"Deliverable created successfully: {db_deliverable.id} at {file_path}")
+        advance_project_status(db, input.project_id, "exported")  # BUGS #302
         return db_deliverable
 
     except HTTPException:

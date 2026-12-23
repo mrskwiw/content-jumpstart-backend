@@ -22,6 +22,47 @@ except ImportError:
     MINHASH_AVAILABLE = False
 
 
+_DIGITS = re.compile(r"\d+(?:[.,]\d+)*")
+_NON_WORD = re.compile(r"[^\w\s]|_", re.UNICODE)
+_ELLIPSIS_LEAD = re.compile(r"^(.+?)\s*(?:\u2026|\.{3})")
+
+# An ellipsis lead-in ("Everyone says...") shared by two hooks is flagged when it
+# is at least this many normalised words long.
+MIN_SHARED_OPENER_WORDS = 2
+
+
+def normalize_hook(text: str) -> str:
+    """Normalise a hook for comparison (Bug #302).
+
+    Lower-cases, replaces every number with ``#`` (so "3 minutes" and "2 minutes"
+    compare equal), and strips punctuation, emoji and extra whitespace.
+
+    Args:
+        text: Raw hook text.
+
+    Returns:
+        Normalised, single-spaced string.
+    """
+    lowered = _DIGITS.sub(" # ", text.lower())
+    return " ".join(_NON_WORD.sub(" ", lowered).split())
+
+
+def hook_opener(text: str) -> str:
+    """Return the lead-in clause of a hook that ends in an ellipsis, else "".
+
+    "Everyone says... " -> "everyone says". Used to catch two posts that share a
+    stock opener even though the rest of the hook differs.
+
+    Args:
+        text: Raw hook text.
+
+    Returns:
+        Normalised opener, or an empty string when the hook has no ellipsis lead-in.
+    """
+    match = _ELLIPSIS_LEAD.match(text.strip())
+    return normalize_hook(match.group(1)) if match else ""
+
+
 class HookValidator:
     """Validates hook uniqueness across a set of posts
 
@@ -286,7 +327,7 @@ class HookValidator:
 
         for i in range(len(hooks)):
             for j in range(i + 1, len(hooks)):
-                similarity = self._calculate_similarity(hooks[i], hooks[j])
+                similarity = self._pair_similarity(hooks[i], hooks[j])
 
                 if similarity >= self.similarity_threshold:
                     duplicates.append(
@@ -335,13 +376,19 @@ class HookValidator:
 
             m = MinHash(num_perm=128)
             # Tokenize by words and add to MinHash
-            words = hook.lower().split()
+            words = normalize_hook(hook).split()
             for word in words:
                 m.update(word.encode("utf-8"))
 
             key = f"hook_{i}"
             lsh.insert(key, m)
             minhashes[key] = m
+
+        opener_buckets: Dict[str, List[int]] = {}
+        for idx, hook in enumerate(hooks):
+            lead = hook_opener(hook)
+            if lead:
+                opener_buckets.setdefault(lead, []).append(idx)
 
         # Query for duplicates - O(n log n) average case
         duplicates = []
@@ -356,7 +403,12 @@ class HookValidator:
                 continue
 
             # Find candidate matches using LSH
-            candidates = lsh.query(minhashes[key])
+            candidates = set(lsh.query(minhashes[key]))
+            # Shared ellipsis openers are invisible to the Jaccard-based LSH: add
+            # every hook with the same lead-in as extra candidates (O(n) buckets).
+            lead = hook_opener(hook)
+            if lead:
+                candidates |= {f"hook_{j}" for j in opener_buckets.get(lead, [])}
 
             for candidate_key in candidates:
                 j = int(candidate_key.split("_")[1])
@@ -366,7 +418,7 @@ class HookValidator:
                     continue
 
                 # Verify with exact similarity calculation
-                similarity = self._calculate_similarity(hooks[i], hooks[j])
+                similarity = self._pair_similarity(hooks[i], hooks[j])
 
                 if similarity >= self.similarity_threshold:
                     duplicates.append(
@@ -451,7 +503,11 @@ class HookValidator:
 
     def _calculate_similarity(self, text1: str, text2: str) -> float:
         """
-        Calculate similarity between two text strings
+        Calculate similarity between two hooks.
+
+        Hooks are normalised first (numbers collapsed, punctuation stripped) so
+        a hook that differs only in a figure scores as the near-duplicate it is.
+        Shared ellipsis openers are handled by _pair_similarity.
 
         Args:
             text1: First text string
@@ -460,5 +516,29 @@ class HookValidator:
         Returns:
             Similarity ratio (0.0-1.0)
         """
-        # Use SequenceMatcher for fuzzy matching
-        return difflib.SequenceMatcher(None, text1.lower(), text2.lower()).ratio()
+        n1, n2 = normalize_hook(text1), normalize_hook(text2)
+        if not n1 or not n2:
+            # Emoji-/punctuation-only hooks normalise to "": identical ones are still
+            # the same hook (final review M2), anything else has nothing to compare.
+            raw1, raw2 = text1.strip(), text2.strip()
+            return 1.0 if raw1 and raw1 == raw2 else 0.0
+        return difflib.SequenceMatcher(None, n1, n2).ratio()
+
+    def _pair_similarity(self, text1: str, text2: str) -> float:
+        """Similarity used to decide duplicates.
+
+        Normally the computed ratio. Two hooks sharing an ellipsis lead-in
+        ("Everyone says...") are duplicates regardless of the rest of the hook, so
+        their score is floored at the duplicate threshold: the real ratio when it
+        is already higher, otherwise exactly ``similarity_threshold`` (not 1.0).
+        """
+        ratio = self._calculate_similarity(text1, text2)
+        if self._shares_opener(text1, text2):
+            return max(ratio, self.similarity_threshold)
+        return ratio
+
+    @staticmethod
+    def _shares_opener(text1: str, text2: str) -> bool:
+        """True when both hooks start with the same ellipsis lead-in (>= 2 words)."""
+        o1, o2 = hook_opener(text1), hook_opener(text2)
+        return bool(o1) and o1 == o2 and len(o1.split()) >= MIN_SHARED_OPENER_WORDS

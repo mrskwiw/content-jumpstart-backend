@@ -39,9 +39,9 @@ export const usersApi = {
   async create(input: CreateUserRequest): Promise<SystemUser> {
     const { data } = await apiClient.post<SystemUser>('/api/admin/users', {
       email: input.email,
-      fullName: input.fullName,
+      full_name: input.fullName,
       password: input.password,
-      isSuperuser: input.isSuperuser ?? false,
+      is_superuser: input.isSuperuser ?? false,
     });
     return data;
   },

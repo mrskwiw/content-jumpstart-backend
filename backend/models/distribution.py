@@ -76,7 +76,7 @@ class ScheduledPost(Base):
     content = Column(Text, nullable=False)
     media_url = Column(String, nullable=True)
     scheduled_for = Column(DateTime(timezone=True), nullable=False, index=True)
-    # pending | posting | posted | failed | canceled
+    # pending | posting | posted | failed | canceled | draft (a draft is never published by the scheduler)
     status = Column(String, nullable=False, default="pending", index=True)
     posted_at = Column(DateTime(timezone=True), nullable=True)
     platform_post_id = Column(String, nullable=True)
@@ -88,6 +88,9 @@ class ScheduledPost(Base):
     # (no post_id). NULL is treated as True (conservative). Ignored when post_id is
     # set — those are decided by comparing the content to the post's AI draft.
     ai_generated = Column(Boolean, nullable=True)
+    # BUGS #293: when the current publish claimed the row (status -> posting). A row
+    # still `posting` long after this is stranded and gets swept to `failed`.
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class PostedContent(Base):

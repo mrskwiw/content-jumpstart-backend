@@ -15,7 +15,7 @@ from backend.middleware.auth_dependency import get_current_user
 from backend.models import User
 from backend.models.audit_log import AuditLog
 from backend.schemas.audit import AuditLogResponse
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT
 
 router = APIRouter()
 
@@ -63,7 +63,7 @@ def _build_query(
 
 
 @router.get("/stats")
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_audit_stats(
     request: Request,
     db: Session = Depends(get_db),
@@ -94,9 +94,14 @@ async def get_audit_stats(
         .count()
     )
 
-    # Average events per day over the last 30 days
-    events_30d = base.filter(AuditLog.created_at >= thirty_days_ago).count()
-    avg_events_per_day = round(events_30d / 30, 1)
+    # Baseline for "today vs average": the daily average of the 29 days BEFORE today.
+    # Including today in its own baseline made a first busy day read "+2900% vs avg".
+    prior = (
+        base.filter(AuditLog.created_at >= thirty_days_ago)
+        .filter(AuditLog.created_at < today_start)
+        .count()
+    )
+    avg_events_per_day = round(prior / 29, 1)
 
     return {
         "totalEvents": total_events,
@@ -211,7 +216,7 @@ async def export_audit_json(
 
 
 @router.get("/")
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_audit_logs(
     request: Request,
     skip: int = Query(0, ge=0),

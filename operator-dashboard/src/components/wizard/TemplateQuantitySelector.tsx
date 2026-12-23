@@ -497,7 +497,7 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Calculator className="h-5 w-5 text-blue-600" />
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Custom Template Quantities</h3>
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Custom Template Quantities</h2>
         </div>
         <button
           onClick={clearAll}
@@ -595,9 +595,9 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
           <div className="flex items-start gap-3">
             <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1">
-              <h4 className="text-sm font-semibold text-amber-900 dark:text-amber-100 mb-2">
+              <h3 className="text-sm font-semibold text-amber-900 dark:text-amber-100 mb-2">
                 Missing Required Research
-              </h4>
+              </h3>
               <p className="text-sm text-amber-800 dark:text-amber-200 mb-3">
                 Selected templates require {missingRequired.length} research{' '}
                 {missingRequired.length === 1 ? 'tool' : 'tools'} that have not been run yet. Running these tools will
@@ -634,9 +634,9 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
           <div className="flex items-start gap-3">
             <Sparkles className="h-5 w-5 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
             <div className="flex-1">
-              <h4 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-2">
+              <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-2">
                 Recommended Research Available
-              </h4>
+              </h3>
               <p className="text-sm text-blue-800 dark:text-blue-200 mb-2">
                 Consider running these optional research tools for enhanced content:
               </p>
@@ -665,9 +665,9 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
             <div className="flex items-start gap-3">
               <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0 mt-0.5" />
               <div>
-                <h4 className="text-sm font-semibold text-emerald-900 dark:text-emerald-100 mb-1">
+                <h3 className="text-sm font-semibold text-emerald-900 dark:text-emerald-100 mb-1">
                   All Required Research Complete
-                </h4>
+                </h3>
                 <p className="text-sm text-emerald-800 dark:text-emerald-200">
                   You have all the research needed for optimal content generation with selected templates.
                 </p>
@@ -741,9 +741,9 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
               {/* Template Header */}
               <div className="mb-3">
                 <div className="mb-1 flex items-center justify-between">
-                  <h4 className={`text-sm font-semibold ${hasQuantity ? 'text-blue-900 dark:text-blue-100' : 'text-neutral-900 dark:text-neutral-100'}`}>
+                  <h3 className={`text-sm font-semibold ${hasQuantity ? 'text-blue-900 dark:text-blue-100' : 'text-neutral-900 dark:text-neutral-100'}`}>
                     #{template.id}. {template.name}
-                  </h4>
+                  </h3>
                   <div className="flex items-center gap-1">
                     {hasQuantity && (
                       <span className="rounded-full bg-blue-600 px-2 py-0.5 text-xs font-bold text-white">
@@ -995,9 +995,9 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
             <div className="flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
               <div className="flex-1">
-                <h4 className="font-semibold text-red-900 dark:text-red-100 mb-2">
+                <h3 className="font-semibold text-red-900 dark:text-red-100 mb-2">
                   Cannot Start Generation
-                </h4>
+                </h3>
                 <p className="text-sm text-red-800 dark:text-red-200 mb-3">
                   Some selected templates require additional client data before generation can proceed.
                   Please update the client profile or remove these templates:

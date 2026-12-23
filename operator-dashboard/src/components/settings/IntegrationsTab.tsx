@@ -1,8 +1,10 @@
+import { useAutoRefreshInterval } from '@/hooks/usePreferences';
 import apiClient from '@/api/client';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
-import type { ApiError } from '@/types/api-types';
+import { getApiErrorMessage } from '@/utils/apiError';
 import {
   Server, TrendingUp, Mail, Database, Globe, Search, Key,
   CheckCircle, AlertCircle, Eye, EyeOff, RefreshCw, Save, X,
@@ -42,7 +44,9 @@ const mockApiKeys: ApiKey[] = [
 ];
 
 const mockIntegrations: Integration[] = [
-  { id: '1', name: 'Anthropic Claude API', type: 'anthropic', status: 'connected', configured: true, lastSync: '2025-12-17T14:30:00', isMock: true },
+  // Anthropic is the live generation engine, but its key is platform-managed (an
+  // environment variable), so the card shows real status and no key form (Bug #317).
+  { id: '1', name: 'Anthropic Claude API', type: 'anthropic', status: 'disconnected', configured: false },
   // Status comes from GET /api/health/pytrends; until it answers, don't claim a connection
   // (BUGS #279: this was hardcoded "connected" with a fake "synced 0m ago").
   { id: '2', name: 'Google Trends (Pytrends)', type: 'pytrends', status: 'disconnected', configured: false },
@@ -87,21 +91,21 @@ function formatTimeAgo(dateString?: string) {
 function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => void; onSubmit: (name: string) => void; isSubmitting: boolean }) {
   const [name, setName] = useState('');
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay open onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Create API Key</h3>
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Create API Key</OverlayTitle>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">Generate a new API key for integrations</p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
+          <button aria-label="Close" onClick={onClose} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300">
             <X className="h-5 w-5" />
           </button>
         </div>
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Key Name</label>
-            <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="e.g., Production API Key" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
+            <label htmlFor="new-api-key-name" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Key Name</label>
+            <input id="new-api-key-name" type="text" value={name} onChange={e => setName(e.target.value)} placeholder="e.g., Production API Key" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
           </div>
           <div className="rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3">
             <div className="flex gap-2">
@@ -118,7 +122,7 @@ function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => vo
           </button>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 
@@ -134,14 +138,16 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
   const isWebSearch = ['brave', 'tavily', 'serpapi'].includes(integration.type);
 
   const handleTest = async () => {
-    if (!apiKey.trim()) { setTestResult({ success: false, message: 'Please enter an API key first' }); return; }
+    // Bug #317: with nothing typed, test the key already saved on the server.
+    if (!apiKey.trim() && !integration.configured) { setTestResult({ success: false, message: 'Please enter an API key first' }); return; }
     setTesting(true); setTestResult(null);
     try {
       const { settingsApi: api } = await import('@/api/settings');
-      const result = await api.testConnection({ provider: integration.type as 'brave' | 'tavily' | 'serpapi', api_key: apiKey });
+      const provider = integration.type as 'brave' | 'tavily' | 'serpapi';
+      const result = await api.testConnection(apiKey.trim() ? { provider, api_key: apiKey } : { provider });
       setTestResult(result);
     } catch (error: unknown) {
-      setTestResult({ success: false, message: (error as ApiError).response?.data?.detail || 'Connection test failed' });
+      setTestResult({ success: false, message: getApiErrorMessage(error, 'Connection test failed') });
     } finally { setTesting(false); }
   };
 
@@ -157,18 +163,18 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
         setTimeout(() => onClose(), 1500);
       }
     } catch (error: unknown) {
-      setTestResult({ success: false, message: (error as ApiError).response?.data?.detail || 'Failed to save API key' });
+      setTestResult({ success: false, message: getApiErrorMessage(error, 'Failed to save API key') });
     } finally { setSaving(false); }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay open onClose={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <div className="rounded-lg bg-neutral-100 dark:bg-neutral-800 p-2"><Icon className="h-5 w-5 text-neutral-600 dark:text-neutral-400" /></div>
             <div>
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Configure {integration.name}</h3>
+              <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Configure {integration.name}</OverlayTitle>
               <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">Integration settings and credentials</p>
             </div>
           </div>
@@ -178,9 +184,9 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
         {isWebSearch ? (
           <div className="space-y-4 mb-6">
             <div>
-              <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">API Key</label>
+              <label htmlFor="integration-api-key" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">API Key</label>
               <div className="relative">
-                <input type={showKey ? 'text' : 'password'} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={`Enter your ${integration.name} API key`} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 pr-10 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
+                <input id="integration-api-key" type={showKey ? 'text' : 'password'} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={`Enter your ${integration.name} API key`} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 pr-10 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500" />
                 <button aria-label={showKey ? 'Hide API key' : 'Show API key'} type="button" onClick={() => setShowKey(!showKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300">
                   {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -200,6 +206,16 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
                 </div>
               </div>
             )}
+          </div>
+        ) : integration.type === 'anthropic' ? (
+          <div className="rounded-lg border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 p-4 mb-6">
+            <div className="flex gap-2">
+              <AlertCircle className="h-4 w-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-blue-900 dark:text-blue-100">{integration.configured ? 'Connected' : 'Not configured'}</p>
+                <p className="text-sm text-blue-700 dark:text-blue-300 mt-1">Anthropic Claude generates your content. Its key is managed by the platform (set when your instance is provisioned), so there is nothing to enter here.{integration.configured ? '' : ' Contact support to have it configured.'}</p>
+              </div>
+            </div>
           </div>
         ) : integration.type === 'pytrends' ? (
           <div className="rounded-lg border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 p-4 mb-6">
@@ -227,9 +243,9 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
           {isWebSearch ? (
             <>
               <button onClick={onClose} disabled={testing || saving} className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50">Cancel</button>
-              <button onClick={handleTest} disabled={!apiKey.trim() || testing || saving} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50">
+              <button onClick={handleTest} disabled={(!apiKey.trim() && !integration.configured) || testing || saving} className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:opacity-50">
                 {testing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
-                {testing ? 'Testing...' : 'Test Connection'}
+                {testing ? 'Testing...' : apiKey.trim() || !integration.configured ? 'Test Connection' : 'Test saved key'}
               </button>
               <button onClick={handleSave} disabled={!apiKey.trim() || saving} className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50">
                 {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -241,11 +257,12 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
           )}
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 
 export function IntegrationsTab() {
+  const pollMs = useAutoRefreshInterval(30000);
   const queryClient = useQueryClient();
   const [showNewApiKeyModal, setShowNewApiKeyModal] = useState(false);
   const [showKeyValue, setShowKeyValue] = useState<string | null>(null);
@@ -261,7 +278,7 @@ export function IntegrationsTab() {
     queryKey: ['health', 'pytrends'],
     // apiClient sends the auth header; a bare fetch() could never pass the auth check.
     queryFn: async () => (await apiClient.get<{ status: 'available' | 'unavailable' }>('/api/health/pytrends')).data,
-    refetchInterval: 30000,
+    refetchInterval: pollMs,
   });
 
   const { data: webSearchConfig } = useQuery({
@@ -269,12 +286,21 @@ export function IntegrationsTab() {
     queryFn: () => settingsApi.getWebSearchConfig(),
   });
 
+  const { data: integrationStatus } = useQuery({
+    queryKey: ['settings', 'integration-status'],
+    queryFn: () => settingsApi.getIntegrationStatus(),
+  });
+
   const { data: integrations = mockIntegrations } = useQuery({
-    queryKey: ['integrations', pytrendsHealth, webSearchConfig],
+    queryKey: ['integrations', pytrendsHealth, webSearchConfig, integrationStatus],
     queryFn: async (): Promise<Integration[]> => mockIntegrations.map(integration => {
       if (integration.type === 'pytrends' && pytrendsHealth) {
         const available = pytrendsHealth.status === 'available';
         return { ...integration, status: available ? 'connected' : 'error', configured: available };
+      }
+      if (integration.type === 'anthropic' && integrationStatus) {
+        const ok = integrationStatus.anthropic === true;
+        return { ...integration, status: ok ? 'connected' : 'disconnected', configured: ok };
       }
       if (webSearchConfig) {
         if (integration.type === 'brave') return { ...integration, status: webSearchConfig.brave_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.brave_api_key_configured };
@@ -321,7 +347,7 @@ export function IntegrationsTab() {
                 <div className="flex items-start gap-4">
                   <div className="rounded-lg bg-neutral-100 dark:bg-neutral-800 p-3"><Icon className="h-6 w-6 text-neutral-600 dark:text-neutral-400" /></div>
                   <div>
-                    <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{integration.name}</h3>
+                    <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{integration.name}</h2>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
                       {integration.isMock ? 'Management UI not built yet' : integration.configured ? (integration.lastSync ? `Last synced ${formatTimeAgo(integration.lastSync)}` : 'Ready') : 'Not configured'}
                     </p>
@@ -346,7 +372,7 @@ export function IntegrationsTab() {
                     title={integration.isMock ? 'Configuration for this integration is not available yet' : undefined}
                     className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white dark:disabled:hover:bg-neutral-800"
                   >
-                    {integration.isMock ? 'Coming Soon' : integration.configured ? 'Configure' : 'Connect'}
+                    {integration.isMock ? 'Coming Soon' : integration.type === 'anthropic' ? 'Details' : integration.configured ? 'Configure' : 'Connect'}
                   </button>
                 </div>
               </div>

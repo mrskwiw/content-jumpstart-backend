@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
+from backend.services.hashtags import hashtag_spans
 from backend.services.distribution.image_payload import ImagePayloadError, fetch_image
 from backend.services.distribution.net_guard import safe_stream_get
 
@@ -39,10 +39,97 @@ class PublishResult:
     # Lets callers distinguish "your input is bad" (e.g. HTTP 400) from "the provider is
     # down, retry later" (e.g. HTTP 502) instead of collapsing both into one status.
     retryable: bool = False
+    # True when the create request was sent but its outcome is unknown (timeout, 5xx,
+    # connection lost after send, unreadable 2xx): the post MAY be live. The orchestrator
+    # never auto-retries such a failure, because a retry could publish it twice (BUGS #292).
+    outcome_unknown: bool = False
 
 
 def dry_run_enabled() -> bool:
     return os.getenv("DISTRIBUTION_DRY_RUN", "false").strip().lower() in ("1", "true", "yes")
+
+
+def _never_sent(exc: BaseException) -> bool:
+    """Whether a transport error proves the request never reached the platform.
+
+    Only a connect timeout or a failed connection (DNS, refused) qualifies: no request
+    bytes left this host. Anything else (a read timeout, a connection reset mid-exchange,
+    a broken response) may come after the platform acted on the request.
+    """
+    import requests
+    from urllib3.exceptions import NewConnectionError  # type: ignore[import-untyped]
+
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    if isinstance(exc, requests.exceptions.ConnectionError) and exc.args:
+        # requests wraps urllib3's MaxRetryError; its ``reason`` names the real failure.
+        # NewConnectionError covers DNS (urllib3 2.x NameResolutionError subclasses it)
+        # and a refused connection — both raised before any request bytes were written.
+        reason = getattr(exc.args[0], "reason", None)
+        return isinstance(reason, NewConnectionError)
+    return False
+
+
+def outcome_unknown_result(platform_name: str, detail: str) -> PublishResult:
+    """A failure after the create was sent: the post may be live, so never auto-retry."""
+    detail = detail.strip().rstrip(".")
+    lead = f"Outcome unknown — check {platform_name} before retrying"
+    return PublishResult(
+        success=False,
+        error=f"{lead}: {detail}." if detail else f"{lead}.",
+        outcome_unknown=True,
+    )
+
+
+def send_create(platform_name: str, send: Callable[[], Any]) -> tuple[Any, Optional[PublishResult]]:
+    """Make the one request that creates the post, classifying what can go wrong.
+
+    Returns ``(response, None)`` when a response came back; a 5xx response is turned into
+    ``(None, outcome_unknown_result)`` because the platform may have created the post before
+    failing. A transport error before the request was sent is re-raised (the caller's
+    ordinary, retryable failure path); one after it may have been sent becomes an
+    outcome-unknown result (BUGS #292).
+    """
+    try:
+        resp = send()
+    except Exception as e:  # noqa: BLE001 - classified below
+        if _never_sent(e):
+            raise
+        logger.warning("%s create request outcome unknown: %s", platform_name, e)
+        return None, outcome_unknown_result(platform_name, str(e) or type(e).__name__)
+    status = getattr(resp, "status_code", 0)
+    if status >= 500:
+        text = (getattr(resp, "text", "") or "").strip()[:300]
+        return None, outcome_unknown_result(platform_name, f"HTTP {status} {text}".strip())
+    return resp, None
+
+
+def created_body(platform_name: str, resp: Any) -> tuple[dict, Optional[PublishResult]]:
+    """Read the JSON body of an accepted create response.
+
+    Returns ``(body, None)``, or ``({}, outcome_unknown_result)`` when the body can't be
+    read: the platform accepted the create, so the post probably exists (BUGS #292).
+    """
+    try:
+        body = resp.json()
+    except (ValueError, AttributeError) as e:
+        return {}, outcome_unknown_result(platform_name, f"unreadable response ({e})")
+    return (body if isinstance(body, dict) else {}), None
+
+
+def refused(what: str, resp: Any) -> PublishResult:
+    """An ordinary failure for a request the platform answered with an error status.
+
+    A 5xx or 429 on a step that creates nothing public is transient, so it is retryable;
+    any other refusal is definitive. (A 5xx on the create itself never gets here:
+    :func:`send_create` turns it into an outcome-unknown result.)
+    """
+    status = resp.status_code
+    return PublishResult(
+        success=False,
+        error=f"{what} {status}: {(resp.text or '')[:300]}",
+        retryable=status >= 500 or status == 429,
+    )
 
 
 class BasePublisher:
@@ -103,7 +190,8 @@ class StubPublisher(BasePublisher):
         return PublishResult(
             success=True,
             platform_post_id=f"stub_{digest}",
-            platform_url=f"https://stub.local/post/{digest}",
+            # Nothing was published anywhere, so there is no public post to link to.
+            platform_url=None,
         )
 
 
@@ -138,13 +226,6 @@ class NotImplementedPublisher(BasePublisher):
 
 _LITTLE_TEXT_RESERVED = "|{}@[]()<>#*_~"
 
-#: A word-initial hashtag: ``#`` not preceded by a word character, followed by one or more
-#: word characters (Unicode letters, digits, underscore).
-_HASHTAG = re.compile(r"(?<!\w)#(\w+)")
-
-#: A URL token; a ``#`` inside one is a fragment, never a hashtag.
-_URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-
 
 def _escape_reserved(text: str) -> str:
     """Backslash-escape every little-text reserved character, the backslash first so the
@@ -166,22 +247,10 @@ def escape_little_text(text: str) -> str:
     """
     parts: list[str] = []
     pos = 0
-    for url in _URL.finditer(text):
-        parts.append(_with_hashtags(text[pos : url.start()]))
-        parts.append(_escape_reserved(url.group(0)))
-        pos = url.end()
-    parts.append(_with_hashtags(text[pos:]))
-    return "".join(parts)
-
-
-def _with_hashtags(text: str) -> str:
-    """Escape URL-free text, sending each word-initial ``#tag`` as the hashtag template."""
-    parts: list[str] = []
-    pos = 0
-    for m in _HASHTAG.finditer(text):
-        parts.append(_escape_reserved(text[pos : m.start()]))
-        parts.append("{hashtag|\\#|" + _escape_reserved(m.group(1)) + "}")
-        pos = m.end()
+    for start, end in hashtag_spans(text):
+        parts.append(_escape_reserved(text[pos:start]))
+        parts.append("{hashtag|\\#|" + _escape_reserved(text[start + 1 : end]) + "}")
+        pos = end
     parts.append(_escape_reserved(text[pos:]))
     return "".join(parts)
 
@@ -310,15 +379,25 @@ class LinkedInPublisher(BasePublisher):
 
             delays = list(_MEDIA_RETRY_DELAYS) if media_url else []
             while True:
-                resp = requests.post(
-                    f"{self.REST_URL}/posts", headers=headers, json=body, timeout=30
+                resp, unknown = send_create(
+                    "LinkedIn",
+                    lambda: requests.post(
+                        f"{self.REST_URL}/posts", headers=headers, json=body, timeout=30
+                    ),
                 )
+                if unknown is not None:
+                    return unknown
                 if resp.status_code == 201:
                     post_id = resp.headers.get("x-restli-id", "")
                     return PublishResult(
                         success=True,
                         platform_post_id=post_id,
                         platform_url=f"https://www.linkedin.com/feed/update/{post_id}",
+                    )
+                if 200 <= resp.status_code < 300:
+                    # Accepted, but not the documented 201: the post may exist (BUGS #292).
+                    return outcome_unknown_result(
+                        "LinkedIn", f"unexpected HTTP {resp.status_code} on create"
                     )
                 text = (resp.text or "").lower()
                 not_ready = 400 <= resp.status_code < 500 and any(
@@ -463,14 +542,28 @@ class TwitterPublisher(BasePublisher):
                 if failed is not None:
                     return failed
                 body["media"] = {"media_ids": [media_id]}
-            resp = requests.post(self.TWEETS_URL, headers=headers, json=body, timeout=_HTTP_TIMEOUT)
+            resp, unknown = send_create(
+                "X",
+                lambda: requests.post(
+                    self.TWEETS_URL, headers=headers, json=body, timeout=_HTTP_TIMEOUT
+                ),
+            )
+            if unknown is not None:
+                return unknown
             if resp.status_code in (200, 201):
-                tweet_id = (resp.json().get("data") or {}).get("id", "")
+                try:
+                    tweet_id = (resp.json().get("data") or {}).get("id", "")
+                except (ValueError, AttributeError) as e:
+                    # Accepted but unreadable: the tweet probably exists — never re-post it.
+                    return outcome_unknown_result("X", f"unreadable response ({e})")
                 return PublishResult(
                     success=True,
                     platform_post_id=tweet_id,
                     platform_url=f"https://twitter.com/i/web/status/{tweet_id}",
                 )
+            if 200 <= resp.status_code < 300:
+                # Accepted, but not the documented 200/201: the tweet may exist (BUGS #292).
+                return outcome_unknown_result("X", f"unexpected HTTP {resp.status_code} on create")
             return self._failure(resp, "X rejected the post")
         except ImagePayloadError as e:
             return PublishResult(success=False, error=str(e))
@@ -506,23 +599,30 @@ class FacebookPublisher(BasePublisher):
                 error="Facebook requires account_ref (the Page id) on the connected account.",
             )
         try:
-            # A media_url posts a photo; otherwise a plain text status.
+            # A media_url posts a photo; otherwise a plain text status. Either way it is
+            # one request that publishes the post, so it is the outcome-unknown create
+            # (BUGS #319).
             if media_url:
                 url = f"{self.GRAPH}/{self.account_ref}/photos"
                 data = {"url": media_url, "caption": content, "access_token": self.access_token}
             else:
                 url = f"{self.GRAPH}/{self.account_ref}/feed"
                 data = {"message": content, "access_token": self.access_token}
-            resp = requests.post(url, data=data, timeout=_HTTP_TIMEOUT)
-            if resp.status_code < 400:
-                pid = resp.json().get("post_id") or resp.json().get("id") or ""
-                return PublishResult(
-                    success=True,
-                    platform_post_id=pid,
-                    platform_url=f"https://www.facebook.com/{pid}",
-                )
+            resp, unknown = send_create(
+                "Facebook", lambda: requests.post(url, data=data, timeout=_HTTP_TIMEOUT)
+            )
+            if unknown is not None:
+                return unknown
+            if resp.status_code >= 400:
+                return refused("Facebook Graph", resp)
+            body, unknown = created_body("Facebook", resp)
+            if unknown is not None:
+                return unknown
+            pid = body.get("post_id") or body.get("id") or ""
             return PublishResult(
-                success=False, error=f"Facebook Graph {resp.status_code}: {resp.text[:300]}"
+                success=True,
+                platform_post_id=pid,
+                platform_url=f"https://www.facebook.com/{pid}",
             )
         except Exception as e:  # noqa: BLE001
             logger.warning("Facebook publish failed: %s", e)
@@ -559,7 +659,9 @@ class InstagramPublisher(BasePublisher):
                 error="Instagram requires an image — attach a public media_url to the post.",
             )
         try:
-            # 1) Create a media container.
+            # 1) Create a media container. A container is unpublished and never visible
+            # (Meta discards unused ones after 24h), so a failure here created no post and
+            # stays an ordinary, retryable failure.
             create = requests.post(
                 f"{self.GRAPH}/{self.account_ref}/media",
                 data={
@@ -570,27 +672,32 @@ class InstagramPublisher(BasePublisher):
                 timeout=_HTTP_TIMEOUT,
             )
             if create.status_code >= 400:
-                return PublishResult(
-                    success=False,
-                    error=f"Instagram container {create.status_code}: {create.text[:300]}",
-                )
+                return refused("Instagram container", create)
             creation_id = create.json().get("id")
-            # 2) Publish the container.
-            publish = requests.post(
-                f"{self.GRAPH}/{self.account_ref}/media_publish",
-                data={"creation_id": creation_id, "access_token": self.access_token},
-                timeout=_HTTP_TIMEOUT,
+            if not creation_id:
+                return PublishResult(success=False, error="Instagram container returned no id")
+            # 2) Publish the container: the step that makes the post public, so it is the
+            # outcome-unknown create (BUGS #319).
+            publish, unknown = send_create(
+                "Instagram",
+                lambda: requests.post(
+                    f"{self.GRAPH}/{self.account_ref}/media_publish",
+                    data={"creation_id": creation_id, "access_token": self.access_token},
+                    timeout=_HTTP_TIMEOUT,
+                ),
             )
-            if publish.status_code < 400:
-                mid = publish.json().get("id", "")
-                return PublishResult(
-                    success=True,
-                    platform_post_id=mid,
-                    platform_url=f"https://www.instagram.com/p/{mid}",
-                )
+            if unknown is not None:
+                return unknown
+            if publish.status_code >= 400:
+                return refused("Instagram publish", publish)
+            body, unknown = created_body("Instagram", publish)
+            if unknown is not None:
+                return unknown
+            mid = body.get("id", "")
             return PublishResult(
-                success=False,
-                error=f"Instagram publish {publish.status_code}: {publish.text[:300]}",
+                success=True,
+                platform_post_id=mid,
+                platform_url=f"https://www.instagram.com/p/{mid}",
             )
         except Exception as e:  # noqa: BLE001
             logger.warning("Instagram publish failed: %s", e)
@@ -621,30 +728,39 @@ class TikTokPublisher(BasePublisher):
                 success=False, error="TikTok requires a video — attach a public media_url."
             )
         try:
-            resp = requests.post(
-                self.INIT,
-                headers={
-                    "Authorization": f"Bearer {self.access_token}",
-                    "Content-Type": "application/json; charset=UTF-8",
-                },
-                json={
-                    "post_info": {
-                        "title": content[:150],
-                        "privacy_level": "SELF_ONLY",
-                        # COMPLIANCE-01: TikTok's native "AI-generated" label.
-                        "is_aigc": ai_generated,
+            # With PULL_FROM_URL this one init request is the create: TikTok pulls the
+            # video and posts it with no further call from us, so it is outcome-unknown on
+            # a timeout or 5xx (BUGS #319).
+            resp, unknown = send_create(
+                "TikTok",
+                lambda: requests.post(
+                    self.INIT,
+                    headers={
+                        "Authorization": f"Bearer {self.access_token}",
+                        "Content-Type": "application/json; charset=UTF-8",
                     },
-                    "source_info": {"source": "PULL_FROM_URL", "video_url": media_url},
-                },
-                timeout=_HTTP_TIMEOUT,
+                    json={
+                        "post_info": {
+                            "title": content[:150],
+                            "privacy_level": "SELF_ONLY",
+                            # COMPLIANCE-01: TikTok's native "AI-generated" label.
+                            "is_aigc": ai_generated,
+                        },
+                        "source_info": {"source": "PULL_FROM_URL", "video_url": media_url},
+                    },
+                    timeout=_HTTP_TIMEOUT,
+                ),
             )
-            if resp.status_code < 400:
-                publish_id = (resp.json().get("data") or {}).get("publish_id", "")
-                # Publishing is async on TikTok's side; we record the publish_id.
-                return PublishResult(success=True, platform_post_id=publish_id, platform_url=None)
-            return PublishResult(
-                success=False, error=f"TikTok {resp.status_code}: {resp.text[:300]}"
-            )
+            if unknown is not None:
+                return unknown
+            if resp.status_code >= 400:
+                return refused("TikTok", resp)
+            body, unknown = created_body("TikTok", resp)
+            if unknown is not None:
+                return unknown
+            publish_id = (body.get("data") or {}).get("publish_id", "")
+            # Publishing is async on TikTok's side; we record the publish_id.
+            return PublishResult(success=True, platform_post_id=publish_id, platform_url=None)
         except Exception as e:  # noqa: BLE001
             logger.warning("TikTok publish failed: %s", e)
             return PublishResult(success=False, error=str(e))
@@ -686,7 +802,9 @@ class YouTubePublisher(BasePublisher):
                     "containsSyntheticMedia": ai_generated,
                 },
             }
-            # 1) Open a resumable session.
+            # 1) Open a resumable session. A session holds no video until the upload
+            # completes, so a failure here created nothing and stays an ordinary,
+            # retryable failure.
             init = requests.post(
                 f"{self.UPLOAD}?uploadType=resumable&part=snippet,status",
                 headers={
@@ -696,7 +814,9 @@ class YouTubePublisher(BasePublisher):
                 data=_json.dumps(metadata),
                 timeout=_HTTP_TIMEOUT,
             )
-            if init.status_code >= 400 or "location" not in init.headers:
+            if init.status_code >= 400:
+                return refused("YouTube init", init)
+            if "location" not in init.headers:
                 return PublishResult(
                     success=False, error=f"YouTube init {init.status_code}: {init.text[:300]}"
                 )
@@ -708,21 +828,31 @@ class YouTubePublisher(BasePublisher):
             # issued, not user input, so it is not guarded.
             with safe_stream_get(media_url, timeout=_HTTP_TIMEOUT) as src:
                 src.raise_for_status()
-                up = requests.put(
-                    session_url,
-                    headers={"Content-Type": src.headers.get("Content-Type", "video/*")},
-                    data=src.iter_content(chunk_size=1024 * 1024),
-                    timeout=300,
+                # The upload PUT is the create: YouTube makes the video when the last
+                # byte lands, so a timeout or 5xx here is outcome-unknown (BUGS #319).
+                # A source read failing mid-stream also lands here; it is reported as
+                # unknown too, the safe side, since we can't tell it from a lost reply.
+                up, unknown = send_create(
+                    "YouTube",
+                    lambda: requests.put(
+                        session_url,
+                        headers={"Content-Type": src.headers.get("Content-Type", "video/*")},
+                        data=src.iter_content(chunk_size=1024 * 1024),
+                        timeout=300,
+                    ),
                 )
-            if up.status_code < 400:
-                vid = up.json().get("id", "")
-                return PublishResult(
-                    success=True,
-                    platform_post_id=vid,
-                    platform_url=f"https://www.youtube.com/watch?v={vid}",
-                )
+            if unknown is not None:
+                return unknown
+            if up.status_code >= 400:
+                return refused("YouTube upload", up)
+            body, unknown = created_body("YouTube", up)
+            if unknown is not None:
+                return unknown
+            vid = body.get("id", "")
             return PublishResult(
-                success=False, error=f"YouTube upload {up.status_code}: {up.text[:300]}"
+                success=True,
+                platform_post_id=vid,
+                platform_url=f"https://www.youtube.com/watch?v={vid}",
             )
         except Exception as e:  # noqa: BLE001
             logger.warning("YouTube publish failed: %s", e)
@@ -889,21 +1019,35 @@ class BlueskyPublisher(BasePublisher):
                         }
                     ],
                 }
-            rec = requests.post(
-                f"{base}/com.atproto.repo.createRecord",
-                headers={"Authorization": f"Bearer {jwt}", "Content-Type": "application/json"},
-                json={
-                    "repo": did,
-                    "collection": "app.bsky.feed.post",
-                    "record": record,
-                },
-                timeout=_HTTP_TIMEOUT,
+            rec, unknown = send_create(
+                "Bluesky",
+                lambda: requests.post(
+                    f"{base}/com.atproto.repo.createRecord",
+                    headers={
+                        "Authorization": f"Bearer {jwt}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "repo": did,
+                        "collection": "app.bsky.feed.post",
+                        "record": record,
+                    },
+                    timeout=_HTTP_TIMEOUT,
+                ),
             )
+            if unknown is not None:
+                return unknown
             if rec.status_code >= 400:
                 return PublishResult(
-                    success=False, error=f"Bluesky post {rec.status_code}: {rec.text[:300]}"
+                    success=False,
+                    retryable=rec.status_code == 429,
+                    error=f"Bluesky post {rec.status_code}: {rec.text[:300]}",
                 )
-            uri = (rec.json() or {}).get("uri", "")  # at://did/app.bsky.feed.post/<rkey>
+            try:
+                uri = (rec.json() or {}).get("uri", "")  # at://did/app.bsky.feed.post/<rkey>
+            except (ValueError, AttributeError) as e:
+                # Accepted but unreadable: the record probably exists — never re-post it.
+                return outcome_unknown_result("Bluesky", f"unreadable response ({e})")
             rkey = uri.rsplit("/", 1)[-1] if uri else ""
             url = f"https://bsky.app/profile/{handle}/post/{rkey}" if rkey else None
             return PublishResult(success=True, platform_post_id=uri, platform_url=url)
@@ -947,30 +1091,37 @@ class ThreadsPublisher(BasePublisher):
                 container["image_url"] = media_url
             else:
                 container["media_type"] = "TEXT"
+            # A container is unpublished and never visible, so a failure here created no
+            # post and stays an ordinary, retryable failure.
             create = requests.post(
                 f"{self.GRAPH}/{self.account_ref}/threads",
                 data=container,
                 timeout=_HTTP_TIMEOUT,
             )
             if create.status_code >= 400:
-                return PublishResult(
-                    success=False,
-                    error=f"Threads container {create.status_code}: {create.text[:300]}",
-                )
+                return refused("Threads container", create)
             creation_id = (create.json() or {}).get("id")
             if not creation_id:
                 return PublishResult(success=False, error="Threads container returned no id")
-            # 2) Publish the container.
-            publish = requests.post(
-                f"{self.GRAPH}/{self.account_ref}/threads_publish",
-                data={"creation_id": creation_id, "access_token": self.access_token},
-                timeout=_HTTP_TIMEOUT,
+            # 2) Publish the container: the step that makes the post public, so it is the
+            # outcome-unknown create (BUGS #319).
+            publish, unknown = send_create(
+                "Threads",
+                lambda: requests.post(
+                    f"{self.GRAPH}/{self.account_ref}/threads_publish",
+                    data={"creation_id": creation_id, "access_token": self.access_token},
+                    timeout=_HTTP_TIMEOUT,
+                ),
             )
-            if publish.status_code < 400:
-                pid = (publish.json() or {}).get("id", "")
-                return PublishResult(success=True, platform_post_id=pid, platform_url=None)
+            if unknown is not None:
+                return unknown
+            if publish.status_code >= 400:
+                return refused("Threads publish", publish)
+            body, unknown = created_body("Threads", publish)
+            if unknown is not None:
+                return unknown
             return PublishResult(
-                success=False, error=f"Threads publish {publish.status_code}: {publish.text[:300]}"
+                success=True, platform_post_id=body.get("id", ""), platform_url=None
             )
         except Exception as e:  # noqa: BLE001 - surface any failure as a result
             logger.warning("Threads publish failed: %s", e)
@@ -1007,26 +1158,34 @@ class PinterestPublisher(BasePublisher):
                 error="Pinterest requires an image — attach a public media_url to the post.",
             )
         try:
-            resp = requests.post(
-                f"{self.BASE_URL}/pins",
-                headers={
-                    "Authorization": f"Bearer {self.access_token}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "board_id": self.account_ref,
-                    "description": content,
-                    "media_source": {"source_type": "image_url", "url": media_url},
-                },
-                timeout=_HTTP_TIMEOUT,
+            # One request creates the public pin, so it is the outcome-unknown create
+            # (BUGS #319).
+            resp, unknown = send_create(
+                "Pinterest",
+                lambda: requests.post(
+                    f"{self.BASE_URL}/pins",
+                    headers={
+                        "Authorization": f"Bearer {self.access_token}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "board_id": self.account_ref,
+                        "description": content,
+                        "media_source": {"source_type": "image_url", "url": media_url},
+                    },
+                    timeout=_HTTP_TIMEOUT,
+                ),
             )
-            if resp.status_code < 400:
-                pin_id = (resp.json() or {}).get("id", "")
-                url = f"https://www.pinterest.com/pin/{pin_id}/" if pin_id else None
-                return PublishResult(success=True, platform_post_id=pin_id, platform_url=url)
-            return PublishResult(
-                success=False, error=f"Pinterest {resp.status_code}: {resp.text[:300]}"
-            )
+            if unknown is not None:
+                return unknown
+            if resp.status_code >= 400:
+                return refused("Pinterest", resp)
+            body, unknown = created_body("Pinterest", resp)
+            if unknown is not None:
+                return unknown
+            pin_id = body.get("id", "")
+            url = f"https://www.pinterest.com/pin/{pin_id}/" if pin_id else None
+            return PublishResult(success=True, platform_post_id=pin_id, platform_url=url)
         except Exception as e:  # noqa: BLE001
             logger.warning("Pinterest publish failed: %s", e)
             return PublishResult(success=False, error=str(e))

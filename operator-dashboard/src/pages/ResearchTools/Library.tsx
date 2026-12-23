@@ -363,10 +363,11 @@ export default function ResearchToolsLibrary() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Client Selector */}
           <div>
-            <label className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">
+            <label htmlFor="library-client" className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">
               Select Client for Research Report
             </label>
             <select
+              id="library-client"
               value={selectedClientId || ''}
               onChange={(e) => setSelectedClientId(e.target.value || null)}
               className="w-full px-4 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -387,10 +388,11 @@ export default function ResearchToolsLibrary() {
 
           {/* Format Selector */}
           <div>
-            <label className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">
+            <label htmlFor="library-export-format" className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">
               Export Format
             </label>
             <select
+              id="library-export-format"
               value={exportFormat}
               onChange={(e) => setExportFormat(e.target.value as 'md' | 'docx' | 'pdf')}
               className="w-full px-4 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -446,9 +448,9 @@ export default function ResearchToolsLibrary() {
         <div className="flex items-start gap-3">
           <Info className="h-5 w-5 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
           <div className="flex-1">
-            <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-2">
+            <h2 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-2">
               Tool Prerequisites Guide
-            </h3>
+            </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
               <div className="flex items-start gap-2">
                 <Link2 className="h-4 w-4 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
@@ -479,7 +481,7 @@ export default function ResearchToolsLibrary() {
           <div className="flex items-start gap-3">
             <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
             <div>
-              <h3 className="text-sm font-medium text-red-900 dark:text-red-100">Error</h3>
+              <h2 className="text-sm font-medium text-red-900 dark:text-red-100">Error</h2>
               <p className="text-sm text-red-700 dark:text-red-300 mt-1">{error}</p>
             </div>
             <button
@@ -516,9 +518,9 @@ export default function ResearchToolsLibrary() {
           survives the selection being reset after a partial batch. */}
       {lastRunTools.length > 0 && (
         <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-4">
-          <h3 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-3">
+          <h2 className="text-sm font-semibold text-blue-900 dark:text-blue-100 mb-3">
             Tool Execution Status
-          </h3>
+          </h2>
           <ToolRunStatusList
             items={lastRunTools.map((tool): ToolStatusItem => ({
               name: tool,

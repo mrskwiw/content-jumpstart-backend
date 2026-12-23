@@ -79,4 +79,17 @@ describe('VerifyEmail Page', () => {
     await waitFor(() => expect(mockedResend).toHaveBeenCalledWith('user@example.com'));
     expect(await screen.findByText(/a\s*new link is on its way/i)).toBeInTheDocument();
   });
+
+  it('clears the stale link error once a fresh link has been requested (Bug #317)', async () => {
+    mockedResend.mockResolvedValue({ status: 'success', message: 'ok' } as never);
+    const user = userEvent.setup();
+    at('/verify-email');
+
+    expect(await screen.findByText(/missing or malformed/i)).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText(/you@example.com/i), 'a@b.com');
+    await user.click(screen.getByRole('button', { name: /resend verification link/i }));
+
+    expect(await screen.findByText(/a new link is on its way/i)).toBeInTheDocument();
+    expect(screen.queryByText(/missing or malformed/i)).not.toBeInTheDocument();
+  });
 });

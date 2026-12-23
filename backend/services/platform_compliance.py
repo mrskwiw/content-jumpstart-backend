@@ -15,16 +15,15 @@ publishable — misses of the *optimal* word band only.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
+from backend.services.hashtags import hashtag_spans
 from src.config.platform_specs import (
     PLATFORM_LENGTH_SPECS,
     get_hashtag_policy,
 )
 from src.models.client_brief import Platform
 
-_HASHTAG_RE = re.compile(r"(?<!\w)#\w+")
 
 # True platform-API hard character limits — a post over these is actually
 # rejected/truncated by the platform. Deliberately NARROWER than
@@ -33,12 +32,27 @@ _HASHTAG_RE = re.compile(r"(?<!\w)#\w+")
 # AND realistically reachable by short-form posts are listed; in api_only mode a
 # platform absent here is not char-gated, so legitimate longer posts are never
 # blocked. Twitter/X's 280 is the one commonly-hit real limit.
-_API_HARD_CHAR_LIMITS: dict[Platform, int] = {Platform.TWITTER: 280}
+_API_HARD_CHAR_LIMITS: dict[Platform, int] = {Platform.TWITTER: 280, Platform.LINKEDIN: 3000}
+
+#: Ceiling for a queued post on a platform with no limit above (including the stub).
+#: Nothing we publish is longer, and an unbounded caption is almost always a paste mistake
+#: (BUGS #309); the queue refuses it instead of storing and later failing it.
+GENERIC_MAX_CHARS = 5000
+
+
+def api_char_limit(platform: str) -> int:
+    """The longest post the queue accepts for ``platform``: the platform's API limit when it
+    has one above, else ``GENERIC_MAX_CHARS``. Shown live in the Queue's character counter."""
+    try:
+        return _API_HARD_CHAR_LIMITS.get(Platform(platform), GENERIC_MAX_CHARS)
+    except ValueError:  # stub and any platform with no compliance spec
+        return GENERIC_MAX_CHARS
 
 
 def count_hashtags(text: str) -> int:
-    """Number of ``#tag`` tokens (word-boundary anchored; ignores ``a#b``)."""
-    return len(_HASHTAG_RE.findall(text))
+    """Number of ``#tag`` tokens, by the tokenizer the LinkedIn publisher uses (so the cap
+    matches the send): word-boundary anchored, needs a letter, never a URL fragment."""
+    return len(hashtag_spans(text))
 
 
 @dataclass
@@ -52,7 +66,13 @@ class ComplianceReport:
     warnings: list[str] = field(default_factory=list)
 
 
-def check_compliance(text: str, platform: Platform, *, api_only: bool = False) -> ComplianceReport:
+def check_compliance(
+    text: str,
+    platform: Platform,
+    *,
+    api_only: bool = False,
+    sent_length: int | None = None,
+) -> ComplianceReport:
     """Gate ``text`` for ``platform``; ``publishable`` is False on any hard violation.
 
     ``api_only=True`` restricts hard failures to what the platform *API* actually
@@ -61,6 +81,10 @@ def check_compliance(text: str, platform: Platform, *, api_only: bool = False) -
     deliberately short scheduled post must not be blocked; leave it False for the
     generation QA context, where the repo's length validator treats word bounds as
     hard failures.
+
+    ``sent_length`` is the length of what the platform actually receives when that
+    differs from ``text`` (LinkedIn's escaped commentary); the API character limit is
+    checked against it.
     """
     char_count = len(text)
     word_count = len(text.split())
@@ -81,8 +105,9 @@ def check_compliance(text: str, platform: Platform, *, api_only: bool = False) -
         # post; otherwise use the spec's quality ceiling (the QA-context behaviour).
         if api_only:
             api_limit = _API_HARD_CHAR_LIMITS.get(platform)
-            if api_limit is not None and char_count > api_limit:
-                hard.append(f"{char_count} chars exceeds {platform.value} API limit of {api_limit}")
+            wire_count = sent_length if sent_length is not None else char_count
+            if api_limit is not None and wire_count > api_limit:
+                hard.append(f"{wire_count} chars exceeds {platform.value} API limit of {api_limit}")
         else:
             max_chars = specs["max_chars"]
             if char_count > max_chars:

@@ -62,14 +62,16 @@ def get_credit_balance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get current user's credit balance."""
+    """Get the instance credit pool (shared by every user) and lifetime totals."""
     try:
+        totals = credit_service.pool_totals(db)
         return CreditBalanceResponse(
             # Live lot sum, not the cached column — excludes expired credits even
             # for an idle user with no intervening mutation (S-01.4b-ii review).
-            balance=credit_service.live_balance(db, current_user.id),
-            total_purchased=current_user.total_credits_purchased,
-            total_used=current_user.total_credits_used,
+            # One shared pool per instance (Bug #316): the same figure /subscribe shows.
+            balance=credit_service.pool_balance(db),
+            total_purchased=totals["purchased"],
+            total_used=totals["used"],
             is_enterprise=current_user.is_enterprise,
             custom_credit_rate=current_user.custom_credit_rate,
         )
@@ -150,7 +152,7 @@ def purchase_credits(
 
         return CreditPurchaseResponse(
             transaction=transaction,
-            new_balance=current_user.credit_balance,
+            new_balance=credit_service.pool_balance(db),
             package_info=package_info,
         )
 
@@ -235,13 +237,9 @@ def admin_adjust_credits(
         )
 
         # Get updated user balance
-        from backend.models import User as UserModel
-
-        user = db.query(UserModel).filter(UserModel.id == request.user_id).first()
-
         return AdminCreditAdjustmentResponse(
             transaction=transaction,
-            new_balance=user.credit_balance,
+            new_balance=credit_service.pool_balance(db),
         )
 
     except ValueError as e:

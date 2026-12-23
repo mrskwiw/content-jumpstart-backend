@@ -136,6 +136,7 @@ def test_benchmarks_and_insights_endpoints(client, db_session):
             "platform": "stub",
             "content": "hello widgets",
             "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
         },
         headers=hdr,
     ).json()
@@ -155,7 +156,12 @@ def test_report_pdf_endpoint(client, db_session):
     hdr = _hdr(u)
     sp = client.post(
         "/api/distribution/schedule",
-        json={"platform": "stub", "content": "pdf post", "scheduled_for": "2020-01-01T00:00:00Z"},
+        json={
+            "platform": "stub",
+            "content": "pdf post",
+            "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
+        },
         headers=hdr,
     ).json()
     client.post(f"/api/distribution/publish/{sp['id']}", headers=hdr)
@@ -165,3 +171,34 @@ def test_report_pdf_endpoint(client, db_session):
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
     assert r.content[:4] == b"%PDF"
+
+
+# ── Bug #311: the PDF "Generated" stamp must not silently be UTC ─────────────
+
+
+def test_generated_label_uses_requested_zone_and_names_it():
+    from datetime import datetime, timezone
+
+    from backend.services.analytics import report
+
+    now = datetime(2026, 12, 20, 4, 17, tzinfo=timezone.utc)  # 10:17 pm CST on Dec 19
+    assert report.generated_label(now, "America/Chicago") == "2026-12-19 10:17 PM CST"
+
+
+def test_generated_label_defaults_to_labelled_utc_and_rejects_bad_zone():
+    from datetime import datetime, timezone
+
+    from backend.services.analytics import report
+
+    now = datetime(2026, 12, 20, 4, 17, tzinfo=timezone.utc)
+    assert report.generated_label(now, None) == "2026-12-20 04:17 UTC"
+    assert report.generated_label(now, "Not/AZone") == "2026-12-20 04:17 UTC"
+
+
+def test_report_pdf_endpoint_accepts_tz_and_ignores_garbage(client, db_session):
+    pytest.importorskip("reportlab")
+    u = _user(db_session, "tz-report@example.com", "user-tzreport")
+    for tz in ("America/Chicago", "Not/AZone"):
+        r = client.get("/api/analytics/report.pdf", params={"tz": tz}, headers=_hdr(u))
+        assert r.status_code == 200, r.text
+        assert r.content[:4] == b"%PDF"

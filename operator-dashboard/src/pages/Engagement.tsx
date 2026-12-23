@@ -2,7 +2,10 @@ import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { engagementApi } from '@/api/engagement';
+import { getPreferredTimeZone } from '@/utils/preferences';
+import { humanizeEnum } from '@/utils/researchFormat';
 
 const TIER_VARIANT: Record<string, 'success' | 'warning' | 'danger' | 'secondary'> = {
   excellent: 'success',
@@ -33,7 +36,8 @@ export default function Engagement() {
   });
 
   const downloadReport = useMutation({
-    mutationFn: engagementApi.reportPdf,
+    // The server dates the PDF in the viewer's zone (it would otherwise stamp a UTC date).
+    mutationFn: () => engagementApi.reportPdf(getPreferredTimeZone()),
     onSuccess: (blob) => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -78,22 +82,32 @@ export default function Engagement() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Posts" value={ov?.posts ?? 0} />
-        <Stat label="Impressions" value={(ov?.impressions ?? 0).toLocaleString()} />
-        <Stat label="Engagements" value={(ov?.engagement ?? 0).toLocaleString()} />
-        <Stat
-          label="Engagement rate"
-          value={pct(ov?.engagement_rate)}
-          sub={
-            tr && tr.direction !== 'flat' ? (
-              <span className={trendColor}>
-                {tr.direction === 'up' ? '▲' : '▼'} {Math.abs(tr.change_pct)}% vs prior
-              </span>
-            ) : undefined
-          }
+      {overview.isError ? (
+        // A failed load must not read as "0 posts / 0.0%" (final review F2).
+        <QueryErrorState
+          title="Couldn't load engagement totals"
+          error={overview.error}
+          onRetry={() => void overview.refetch()}
+          retrying={overview.isFetching}
         />
-      </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Stat label="Posts" value={ov?.posts ?? 0} />
+          <Stat label="Impressions" value={(ov?.impressions ?? 0).toLocaleString()} />
+          <Stat label="Engagements" value={(ov?.engagement ?? 0).toLocaleString()} />
+          <Stat
+            label="Engagement rate"
+            value={pct(ov?.engagement_rate)}
+            sub={
+              tr && tr.direction !== 'flat' ? (
+                <span className={trendColor}>
+                  {tr.direction === 'up' ? '▲' : '▼'} {Math.abs(tr.change_pct)}% vs prior
+                </span>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
 
       {insights.data && insights.data.length > 0 && (
         <Card>
@@ -116,7 +130,14 @@ export default function Engagement() {
             <CardTitle>By platform</CardTitle>
           </CardHeader>
           <CardContent>
-            {(benchmarks.data ?? []).length === 0 ? (
+            {benchmarks.isError ? (
+              <QueryErrorState
+                title="Couldn't load platform benchmarks"
+                error={benchmarks.error}
+                onRetry={() => void benchmarks.refetch()}
+                retrying={benchmarks.isFetching}
+              />
+            ) : (benchmarks.data ?? []).length === 0 ? (
               <Empty />
             ) : (
               <ul className="space-y-2">
@@ -141,15 +162,21 @@ export default function Engagement() {
             <CardTitle>Top posts</CardTitle>
           </CardHeader>
           <CardContent>
-            {(topPosts.data ?? []).length === 0 ? (
+            {topPosts.isError ? (
+              <QueryErrorState
+                title="Couldn't load top posts"
+                error={topPosts.error}
+                onRetry={() => void topPosts.refetch()}
+                retrying={topPosts.isFetching}
+              />
+            ) : (topPosts.data ?? []).length === 0 ? (
               <Empty />
             ) : (
               <ul className="space-y-2">
                 {(topPosts.data ?? []).slice(0, 5).map((p, i) => (
                   <li key={i} className="flex items-center justify-between text-sm">
                     <span className="min-w-0 truncate">
-                      <span className="mr-2 text-xs uppercase text-slate-400">{p.platform}</span>
-                      {p.template ?? 'untagged'}
+                      {humanizeEnum(p.platform)} · {p.template ?? 'untagged'}
                     </span>
                     <span className="text-slate-500">{pct(p.engagement_rate)}</span>
                   </li>

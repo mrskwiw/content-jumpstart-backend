@@ -21,7 +21,7 @@ from src.config.pricing import (  # noqa: E402
     calculate_price_from_quantities,
     PricingConfig,
 )
-from backend.utils.http_rate_limiter import lenient_limiter  # noqa: E402
+from backend.utils.http_rate_limiter import lenient_limiter, READ_LIMIT  # noqa: E402
 
 
 router = APIRouter()
@@ -47,12 +47,12 @@ class CalculatePriceResponse(BaseModel):
 
 
 @router.get("/config", response_model=PricingConfigResponse)
-@lenient_limiter.limit("1000/hour")  # TR-004: Cheap read operation
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_pricing_config(request: Request) -> PricingConfigResponse:
     """
     Get current pricing configuration.
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
 
     Returns global pricing constants like price per post,
     research pricing, and revision policy.

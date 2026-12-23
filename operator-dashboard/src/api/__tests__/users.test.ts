@@ -93,10 +93,11 @@ describe('Users API', () => {
       const result = await usersApi.create(newUser);
 
       expect(apiClient.post).toHaveBeenCalledWith('/api/admin/users', {
+        // POST /api/admin/users takes snake_case and forbids extra fields (Bug #312)
         email: newUser.email,
-        fullName: newUser.fullName,
+        full_name: newUser.fullName,
         password: newUser.password,
-        isSuperuser: false,
+        is_superuser: false,
       });
 
       expect(result).toEqual(mockResponse);

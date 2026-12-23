@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Users, UserPlus, Shield, Crown, Trash2, LogOut, FolderInput, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { teamsApi } from '@/api/teams';
+import { TEAM_KEYS, teamsApi } from '@/api/teams';
 import { useAuth } from '@/contexts/AuthContext';
-import type { TeamRole } from '@/types/team';
+import PendingInvites from '@/components/team/PendingInvites';
+import YourInvitations from '@/components/team/YourInvitations';
+import { getApiErrorMessage } from '@/utils/apiError';
+import type { InviteRole, TeamRole } from '@/types/team';
 
-const ASSIGNABLE_ROLES: TeamRole[] = ['admin', 'editor', 'viewer'];
-const TEAM_KEY = ['team', 'me'] as const;
+const ASSIGNABLE_ROLES: InviteRole[] = ['admin', 'editor', 'viewer'];
+const TEAM_KEY = TEAM_KEYS.me;
 
 function roleBadgeClass(role: TeamRole): string {
   switch (role) {
@@ -34,7 +37,7 @@ export default function Team() {
   const [inviteEmail, setInviteEmail] = useState('');
   // Least privilege by default (matches the backend AddMemberRequest default); the
   // owner/admin must deliberately raise the role before inviting.
-  const [inviteRole, setInviteRole] = useState<TeamRole>('viewer');
+  const [inviteRole, setInviteRole] = useState<InviteRole>('viewer');
 
   const { data, isLoading, isError } = useQuery({
     queryKey: TEAM_KEY,
@@ -54,15 +57,17 @@ export default function Team() {
     mutationFn: (name: string) => teamsApi.createTeam(name),
     ...mutationOpts('Team created', 'Failed to create team'),
   });
-  const addMember = useMutation({
-    mutationFn: (input: { email: string; role: TeamRole }) =>
-      teamsApi.addMember(input.email, input.role),
-    onSuccess: () => {
-      invalidate();
+  // BUGS #320: inviting adds nobody — it stores a pending invite the person accepts
+  // in-app. The answer is the same whoever the address belongs to.
+  const inviteMember = useMutation({
+    mutationFn: (input: { email: string; role: InviteRole }) =>
+      teamsApi.inviteMember(input.email, input.role),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.invites });
       setInviteEmail('');
-      toast.success('Member added');
+      toast.success(`Invite sent to ${res.invite.email}`);
     },
-    onError: (err: unknown) => toast.error(errorDetail(err, 'Failed to add member')),
+    onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to send invite')),
   });
   const changeRole = useMutation({
     mutationFn: (input: { userId: string; role: TeamRole }) =>
@@ -106,7 +111,8 @@ export default function Team() {
   // ── Solo (no team): offer to create one ──────────────────────────────────────
   if (!team) {
     return (
-      <div className="mx-auto max-w-xl p-6">
+      <div className="mx-auto max-w-xl space-y-6 p-6">
+        <YourInvitations currentTeamName={null} currentTeamId={null} />
         <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center dark:border-neutral-700 dark:bg-neutral-900">
           <Users className="mx-auto mb-3 h-10 w-10 text-neutral-400" />
           <h1 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
@@ -149,6 +155,12 @@ export default function Team() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-6">
+      <YourInvitations
+        currentTeamName={team.name}
+        currentTeamId={team.team_id}
+        ownsCurrentTeam={team.my_role === 'owner'}
+        currentTeamDisbands={team.my_role === 'owner' && team.members.length === 1}
+      />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
@@ -179,20 +191,22 @@ export default function Team() {
           onSubmit={(e) => {
             e.preventDefault();
             if (inviteEmail.trim())
-              addMember.mutate({ email: inviteEmail.trim(), role: inviteRole });
+              inviteMember.mutate({ email: inviteEmail.trim(), role: inviteRole });
           }}
         >
-          <UserPlus className="h-4 w-4 text-neutral-400" />
+          <UserPlus className="h-4 w-4 text-neutral-400" aria-hidden="true" />
           <input
             type="email"
+            aria-label="Email address to invite"
             value={inviteEmail}
             onChange={(e) => setInviteEmail(e.target.value)}
             placeholder="teammate@example.com"
             className="flex-1 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
           />
           <select
+            aria-label="Role for the invite"
             value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value as TeamRole)}
+            onChange={(e) => setInviteRole(e.target.value as InviteRole)}
             className="rounded-md border border-neutral-300 bg-white px-2 py-2 text-sm text-neutral-900 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-100"
           >
             {ASSIGNABLE_ROLES.map((r) => (
@@ -203,13 +217,18 @@ export default function Team() {
           </select>
           <button
             type="submit"
-            disabled={addMember.isPending || !inviteEmail.trim()}
+            disabled={inviteMember.isPending || !inviteEmail.trim()}
             className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
           >
             Invite
           </button>
+          <p className="basis-full text-xs text-neutral-500 dark:text-neutral-400">
+            They'll get an invitation to accept. Nobody joins until they accept it.
+          </p>
         </form>
       )}
+
+      {canManage && <PendingInvites />}
 
       {/* Members */}
       <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700">

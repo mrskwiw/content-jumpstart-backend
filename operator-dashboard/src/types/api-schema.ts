@@ -83,7 +83,9 @@ export interface paths {
          * @description Login with email and password.
          *     Returns access and refresh tokens.
          *
-         *     Rate limit: 10/hour per IP (prevents brute force password attacks)
+         *     Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
+         *     across all IPs, and 30/hour per client IP across all emails. Second-factor code
+         *     attempts are capped separately at 10/hour per account across all IPs.
          */
         post: operations["login_api_auth_login_post"];
         delete?: never;
@@ -903,6 +905,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invites
+         * @description The caller's team's unexpired invites (owner/admin only).
+         *
+         *     A declined invite is listed exactly like a pending one until it expires, so the
+         *     list never shows who declined (spec v1.1).
+         */
+        get: operations["list_invites_api_teams_invites_get"];
+        put?: never;
+        /**
+         * Create Invite
+         * @description Invite an email into the caller's team (owner/admin only).
+         *
+         *     Always ``202 {"status": "invited", "invite": {...}}`` for a valid role, whoever the
+         *     address belongs to; the member list changes only when the invitee accepts. Invalid
+         *     role → 400; the team's pending-invite cap (50) → 409. Rate limit: INVITE_LIMIT
+         *     (30/hour per user, shared with ``POST /members``). A re-invite re-sends the email
+         *     only if none went out for that invite in the last 10 minutes.
+         */
+        post: operations["create_invite_api_teams_invites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/members": {
         parameters: {
             query?: never;
@@ -914,9 +949,96 @@ export interface paths {
         put?: never;
         /**
          * Add Member
-         * @description Add an existing, registered user to the caller's team (owner/admin only).
+         * @description Alias of ``POST /invites`` kept for older clients: sends an invite, adds nobody.
          */
         post: operations["add_member_api_teams_members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Invites
+         * @description Pending, unexpired invites addressed to the caller's account email.
+         */
+        get: operations["list_my_invites_api_teams_invites_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/{invite_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Invite
+         * @description Revoke one of the caller's team's pending invites (owner/admin). 404 otherwise.
+         */
+        delete: operations["revoke_invite_api_teams_invites__invite_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/{invite_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invite
+         * @description Accept an invite addressed to the caller and move into that team.
+         *
+         *     404 unless it is the caller's pending, unexpired invite; 403 when the caller's
+         *     email address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409
+         *     when the caller owns a team that still has other members, is already on the team,
+         *     or sent an ``expected_role`` / ``expected_team_id`` / ``expected_disband`` that no
+         *     longer matches. Old solo
+         *     work stays private to the caller (Decision #213). A disbanded solo team is audited.
+         */
+        post: operations["accept_invite_api_teams_invites__invite_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/invites/{invite_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Invite
+         * @description Decline an invite addressed to the caller (same 404 rules as accept).
+         */
+        post: operations["decline_invite_api_teams_invites__invite_id__decline_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1409,7 +1531,7 @@ export interface paths {
          * List Clients
          * @description List all clients.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - Users see only their own clients
          */
         get: operations["list_clients_api_clients__get"];
@@ -1418,7 +1540,7 @@ export interface paths {
          * Create Client
          * @description Create a new client.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - Client owned by creating user
          */
         post: operations["create_client_api_clients__post"];
@@ -1439,7 +1561,7 @@ export interface paths {
          * Get Client
          * @description Get client by ID.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own client
          */
         get: operations["get_client_api_clients__client_id__get"];
@@ -1449,7 +1571,7 @@ export interface paths {
          * Delete Client
          * @description Delete client.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own client
          *
          *     Args:
@@ -1467,7 +1589,7 @@ export interface paths {
          * Update Client
          * @description Update client.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own client
          */
         patch: operations["update_client_api_clients__client_id__patch"];
@@ -1524,7 +1646,7 @@ export interface paths {
          * Export Client Profile
          * @description Export client profile as a standalone markdown document.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own client
          *
          *     Returns a downloadable markdown file containing:
@@ -1730,7 +1852,7 @@ export interface paths {
          * List Projects
          * @description List all projects with optional filters.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *
          *     Pagination:
          *     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -1753,7 +1875,7 @@ export interface paths {
          * Create Project
          * @description Create a new project.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
          */
@@ -1775,7 +1897,7 @@ export interface paths {
          * Get Project
          * @description Get project by ID.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own project
          */
         get: operations["get_project_api_projects__project_id__get"];
@@ -1783,7 +1905,7 @@ export interface paths {
          * Update Project
          * @description Update project (supports both PUT and PATCH).
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own project
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
@@ -1794,7 +1916,7 @@ export interface paths {
          * Delete Project
          * @description Delete project.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own project
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
@@ -1806,7 +1928,7 @@ export interface paths {
          * Update Project
          * @description Update project (supports both PUT and PATCH).
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own project
          *
          *     Cache invalidation: Signals clients to invalidate projects cache.
@@ -1827,7 +1949,7 @@ export interface paths {
          * Create Brief From Text
          * @description Create brief from pasted text.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own the project
          */
         post: operations["create_brief_from_text_api_briefs_create_post"];
@@ -1850,7 +1972,7 @@ export interface paths {
          * Upload Brief File
          * @description Upload brief file.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own the project
          */
         post: operations["upload_brief_file_api_briefs_upload_post"];
@@ -1871,7 +1993,7 @@ export interface paths {
          * Get Brief
          * @description Get brief by ID.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own brief's project
          */
         get: operations["get_brief_api_briefs__brief_id__get"];
@@ -2003,7 +2125,7 @@ export interface paths {
          * List Deliverables
          * @description List deliverables with optional filters.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User can only see deliverables from their own projects
          */
         get: operations["list_deliverables_api_deliverables__get"];
@@ -2026,7 +2148,7 @@ export interface paths {
          * Get Deliverable
          * @description Get deliverable by ID.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own deliverable's project
          */
         get: operations["get_deliverable_api_deliverables__deliverable_id__get"];
@@ -2055,7 +2177,7 @@ export interface paths {
          * Mark Delivered
          * @description Mark deliverable as delivered.
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
          *     Authorization: TR-021 - User must own deliverable's project
          */
         patch: operations["mark_delivered_api_deliverables__deliverable_id__mark_delivered_patch"];
@@ -2098,7 +2220,7 @@ export interface paths {
          * Get Deliverable Details Endpoint
          * @description Get deliverable with extended details including:
          *
-         *     Rate limit: 100/hour per IP+user (standard operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own deliverable's project
          *
          *     - File preview (first 5000 characters)
@@ -2178,7 +2300,7 @@ export interface paths {
          * List Posts
          * @description List posts with comprehensive filtering options.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *
          *     Pagination:
          *     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -2225,7 +2347,7 @@ export interface paths {
          * Get Post
          * @description Get post by ID.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *     Authorization: TR-021 - User must own post's project
          */
         get: operations["get_post_api_posts__post_id__get"];
@@ -2413,6 +2535,12 @@ export interface paths {
          *     (GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's
          *     sessions. Does not delete the clients/projects they created (those belong to
          *     the instance). Refuses to delete the last active administrator.
+         *
+         *     Requires the current password in the JSON body (re-authentication, BUGS #296):
+         *     a stolen or automated bearer token alone cannot delete the account. A wrong
+         *     password returns 403 (not 401: the dashboard's axios interceptor treats a 401
+         *     as an expired session and would try a token refresh / redirect to login) and
+         *     leaves the account and its sessions untouched.
          */
         delete: operations["delete_my_account_api_privacy_account_delete"];
         options?: never;
@@ -2640,8 +2768,52 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Schedule */
+        /**
+         * Schedule
+         * @description Queue a post (or save a draft). 422 for a time that has passed unless ``allow_past``;
+         *     400 for invalid input; 409 while a request with the same idempotency key is running.
+         */
         post: operations["schedule_api_distribution_schedule_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/distribution/scheduled/{scheduled_post_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Scheduled
+         * @description Edit or reschedule a pending or draft post, or queue a draft (404 / 409 / 422 / 400).
+         */
+        patch: operations["update_scheduled_api_distribution_scheduled__scheduled_post_id__patch"];
+        trace?: never;
+    };
+    "/api/distribution/scheduled/{scheduled_post_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Scheduled
+         * @description Cancel a pending, draft or failed post so the scheduler skips it (404 / 409).
+         */
+        post: operations["cancel_scheduled_api_distribution_scheduled__scheduled_post_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2674,7 +2846,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish Now */
+        /**
+         * Publish Now
+         * @description Publish one of the caller's scheduled posts now.
+         *
+         *     409 when it can't be published: already posted, already being published (including
+         *     when another worker claims it first), or not pending/failed. A post stranded in
+         *     publishing is marked failed instead, with a 409 saying to check the platform first.
+         */
         post: operations["publish_now_api_distribution_publish__scheduled_post_id__post"];
         delete?: never;
         options?: never;
@@ -2922,7 +3101,7 @@ export interface paths {
         };
         /**
          * Report Pdf
-         * @description Download a one-page PDF engagement report.
+         * @description Download a one-page PDF engagement report (dated in ``tz``, else labelled UTC).
          */
         get: operations["report_pdf_api_analytics_report_pdf_get"];
         put?: never;
@@ -3125,6 +3304,30 @@ export interface paths {
          *     action). Owner-scoped; 404 if the run has no jobs owned by the caller.
          */
         post: operations["cancel_run_api_media_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/media/runs/{run_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Run
+         * @description Re-run the failed or canceled stages of a pipeline run (owner only).
+         *
+         *     Stages that finished are kept. 404 for an unknown/foreign run, 409 while any stage is
+         *     still active (so a double click can't start a second copy), 400 for runs that charged
+         *     credits (images) or have nothing to retry, 402 when over budget.
+         */
+        post: operations["retry_run_api_media_runs__run_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3667,7 +3870,7 @@ export interface paths {
          *     - 7 implemented and available
          *     - 5 coming soon
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          */
         get: operations["list_research_tools_api_research_tools_get"];
         put?: never;
@@ -4324,7 +4527,7 @@ export interface paths {
          * Get Pricing Config
          * @description Get current pricing configuration.
          *
-         *     Rate limit: 1000/hour (cheap read operation)
+         *     Rate limit: READ_LIMIT (600/minute per user; cheap read)
          *
          *     Returns global pricing constants like price per post,
          *     research pricing, and revision policy.
@@ -4482,7 +4685,7 @@ export interface paths {
         };
         /**
          * Get Credit Balance
-         * @description Get current user's credit balance.
+         * @description Get the instance credit pool (shared by every user) and lifetime totals.
          */
         get: operations["get_credit_balance_api_credits_balance_get"];
         put?: never;
@@ -4894,8 +5097,9 @@ export interface paths {
          * Test Web Search Connection
          * @description Test web search API connection.
          *
-         *     Makes a test query to verify the API key works.
-         *     Does not save the key - use update endpoint to save.
+         *     Makes a test query to verify the API key works. The key is the one in the request
+         *     or, when omitted, the one already saved for this account (Bug #317), so a saved key
+         *     can be tested without retyping it. Never saves anything - use the update endpoint.
          */
         post: operations["test_web_search_connection_api_settings_web_search_test_post"];
         delete?: never;
@@ -5421,6 +5625,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AcceptInviteRequest
+         * @description Optional body for accept: the terms the invitee was shown, re-checked under the lock.
+         *
+         *     ``expected_team_id`` is the team the invitee was on when the confirmation was shown;
+         *     send ``null`` for "no team". Leaving the key out skips that check.
+         *     ``expected_disband`` is whether the confirmation warned that accepting disbands the
+         *     invitee's current team; leaving it out skips that check.
+         */
+        AcceptInviteRequest: {
+            /** Expected Role */
+            expected_role?: string | null;
+            /** Expected Team Id */
+            expected_team_id?: string | null;
+            /** Expected Disband */
+            expected_disband?: boolean | null;
+        };
         /** AccountStatus */
         AccountStatus: {
             /** State */
@@ -6426,6 +6647,17 @@ export interface components {
             note?: string | null;
         };
         /**
+         * DeleteAccountRequest
+         * @description Body for a user deleting their OWN account (BUGS #296).
+         *
+         *     A bearer token alone must not be enough to deactivate an account, so the
+         *     current password is required for re-authentication (as for change-password).
+         */
+        DeleteAccountRequest: {
+            /** Password */
+            password: string;
+        };
+        /**
          * DeliverableDetailResponse
          * @description Extended deliverable response with all details for drawer
          */
@@ -6719,6 +6951,8 @@ export interface components {
              * @default false
              */
             confirm: boolean;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
         };
         /**
          * GrantCreditsRequest
@@ -6840,6 +7074,56 @@ export interface components {
              * @description Whether DataForSEO Trends fallback is configured
              */
             dataforseo: boolean;
+            /**
+             * Anthropic
+             * @description Whether the platform's Anthropic key (the generation engine) is configured
+             * @default false
+             */
+            anthropic: boolean;
+        };
+        /**
+         * InviteCreatedResponse
+         * @description The single answer to every valid invite (registered, unknown, member, re-invite).
+         */
+        InviteCreatedResponse: {
+            /**
+             * Status
+             * @default invited
+             * @constant
+             */
+            status: "invited";
+            invite: components["schemas"]["InviteResponse"];
+        };
+        /** InviteListResponse */
+        InviteListResponse: {
+            /** Invites */
+            invites: components["schemas"]["InviteResponse"][];
+        };
+        /**
+         * InviteResponse
+         * @description One invite as a manager sees it: only what a manager typed, nothing about accounts.
+         */
+        InviteResponse: {
+            /** Id */
+            id: string;
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /** Status */
+            status: string;
+            /** Invited By */
+            invited_by?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /** JobDetail */
         JobDetail: {
@@ -6869,6 +7153,8 @@ export interface components {
             error_message?: string | null;
             /** Retry Count */
             retry_count: number;
+            /** Created At */
+            created_at?: string | null;
             /**
              * Assets
              * @default []
@@ -6903,6 +7189,8 @@ export interface components {
             error_message?: string | null;
             /** Retry Count */
             retry_count: number;
+            /** Created At */
+            created_at?: string | null;
         };
         /** KeywordBulkUpsert */
         KeywordBulkUpsert: {
@@ -7204,6 +7492,30 @@ export interface components {
             error_rate: number;
             /** Endpoints Tracked */
             endpoints_tracked: number;
+        };
+        /** MyInviteListResponse */
+        MyInviteListResponse: {
+            /** Invites */
+            invites: components["schemas"]["MyInviteResponse"][];
+        };
+        /**
+         * MyInviteResponse
+         * @description An invite addressed to the caller.
+         */
+        MyInviteResponse: {
+            /** Id */
+            id: string;
+            /** Team Name */
+            team_name: string;
+            /** Role */
+            role: string;
+            /** Invited By */
+            invited_by?: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /**
          * MyTeamResponse
@@ -8268,6 +8580,42 @@ export interface components {
             media_url?: string | null;
             /** Ai Generated */
             ai_generated?: boolean | null;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /**
+             * Allow Past
+             * @default false
+             */
+            allow_past: boolean;
+            /**
+             * Draft
+             * @default false
+             */
+            draft: boolean;
+        };
+        /**
+         * ScheduleUpdate
+         * @description Edit or reschedule a pending or draft post; every field is optional.
+         */
+        ScheduleUpdate: {
+            /** Content */
+            content?: string | null;
+            /** Platform */
+            platform?: string | null;
+            /** Scheduled For */
+            scheduled_for?: string | null;
+            /** Ai Generated */
+            ai_generated?: boolean | null;
+            /**
+             * Queue
+             * @default false
+             */
+            queue: boolean;
+            /**
+             * Allow Past
+             * @default false
+             */
+            allow_past: boolean;
         };
         /** ScheduledPostOut */
         ScheduledPostOut: {
@@ -8311,6 +8659,11 @@ export interface components {
              * @default false
              */
             has_media: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /**
          * SearchHistoryResponse
@@ -8636,9 +8989,9 @@ export interface components {
             provider: string;
             /**
              * Api Key
-             * @description API key to test
+             * @description API key to test. Omit to test the key already saved for this account.
              */
-            api_key: string;
+            api_key?: string | null;
         };
         /**
          * TestConnectionResponse
@@ -10077,6 +10430,59 @@ export interface operations {
             };
         };
     };
+    list_invites_api_teams_invites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteListResponse"];
+                };
+            };
+        };
+    };
+    create_invite_api_teams_invites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_member_api_teams_members_post: {
         parameters: {
             query?: never;
@@ -10091,12 +10497,129 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TeamResponse"];
+                    "application/json": components["schemas"]["InviteCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_invites_api_teams_invites_mine_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyInviteListResponse"];
+                };
+            };
+        };
+    };
+    revoke_invite_api_teams_invites__invite_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invite_api_teams_invites__invite_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AcceptInviteRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_invite_api_teams_invites__invite_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -11388,6 +11911,8 @@ export interface operations {
                 status?: string | null;
                 /** @description Filter by client ID */
                 client_id?: string | null;
+                /** @description Case-insensitive match on project name, project ID, or client name */
+                search?: string | null;
             };
             header?: never;
             path?: never;
@@ -12390,7 +12915,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccountRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -12399,6 +12928,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -12820,6 +13358,72 @@ export interface operations {
             };
         };
     };
+    update_scheduled_api_distribution_scheduled__scheduled_post_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheduled_post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledPostOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_scheduled_api_distribution_scheduled__scheduled_post_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheduled_post_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledPostOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_queue_api_distribution_queue_get: {
         parameters: {
             query?: {
@@ -13184,7 +13788,10 @@ export interface operations {
     };
     report_pdf_api_analytics_report_pdf_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Viewer's IANA time zone */
+                tz?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13198,6 +13805,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -13481,6 +14097,37 @@ export interface operations {
         };
     };
     cancel_run_api_media_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_run_api_media_runs__run_id__retry_post: {
         parameters: {
             query?: never;
             header?: never;

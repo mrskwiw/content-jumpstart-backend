@@ -3,7 +3,7 @@
  * Tests the wizard and content generation process
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Wizard from '@/pages/Wizard';
@@ -66,11 +66,12 @@ describe('Content Generation Flow Integration', () => {
       </QueryClientProvider>
     );
 
-    await waitFor(() => {
-      const companyInput = screen.queryByLabelText(/company|business/i);
-      const headings = screen.queryAllByRole('heading');
-      expect(companyInput || headings.length > 0).toBeTruthy();
-    });
+    // The profile form only renders once a client mode is chosen; "Create New Client" opens it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Create New Client' }));
+
+    // Labels are programmatically linked to their fields (#305), so the profile inputs are queryable by name.
+    expect(await screen.findByLabelText(/company \/ business name/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/business description/i)).toBeInTheDocument();
   });
 
   it('should handle wizard navigation', async () => {

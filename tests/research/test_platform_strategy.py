@@ -2,9 +2,57 @@
 
 from pathlib import Path
 
+import json
+from unittest.mock import Mock, patch
+
 import pytest
 
 from src.research.platform_strategy import PlatformStrategist
+
+_BEHAVIORS = [
+    {
+        "platform": name,
+        "audience_present": True,
+        "activity_level": "high",
+        "content_consumption_pattern": "Industry news",
+        "engagement_style": "Comments and shares",
+        "decision_maker_presence": "High",
+    }
+    for name in ("linkedin", "twitter")
+]
+_RECS = [
+    {
+        "platform": "linkedin",
+        "fit_level": "essential",
+        "priority": "High",
+        "why_use": ["Buyers are here"],
+        "why_not_use": [],
+        "recommended_formats": ["text_post"],
+        "posting_frequency": "3x/week",
+        "content_approach": "Thought leadership",
+        "primary_goal": "Leads",
+        "success_metrics": ["Leads"],
+        "estimated_effort": "Medium",
+        "expected_roi": "High",
+    }
+]
+_MIX = {
+    "primary_platforms": ["linkedin"],
+    "secondary_platforms": ["twitter"],
+    "experimental_platforms": [],
+    "avoid_platforms": [],
+    "rationale": "Fits the audience.",
+}
+
+
+def _fake_llm(**kwargs):
+    """Canned LLM replies keyed on the prompt; never touches the Anthropic API."""
+    prompt = kwargs["messages"][0]["content"]
+    if "Assign each platform" in prompt:
+        return json.dumps(_MIX)
+    if "recommended_formats" in prompt:
+        return json.dumps(_RECS)
+    return "{}"
 
 
 def test_platform_strategy_basic():
@@ -29,20 +77,27 @@ def test_platform_strategy_basic():
     - RevOps teams focused on pipeline growth
     """
 
-    # Initialize strategist
-    strategist = PlatformStrategist(project_id="test_sales_platform")
+    # Initialize strategist (LLM mocked)
+    client = Mock()
+    client.create_message.side_effect = _fake_llm
+    with patch("src.research.platform_strategy.get_research_client", return_value=client):
+        strategist = PlatformStrategist(project_id="test_sales_platform")
 
     # Run analysis
-    result = strategist.execute(
-        {
-            "business_description": business_description,
-            "target_audience": target_audience,
-            "business_name": "SalesFlow Pro",
-            "industry": "B2B SaaS - Sales Automation",
-            "current_platforms": ["LinkedIn", "Twitter"],
-            "content_goals": "Lead generation and thought leadership",
-        }
-    )
+    with (
+        patch.object(PlatformStrategist, "_call_claude_api", return_value=_BEHAVIORS),
+        patch.object(PlatformStrategist, "_research_platform_demographics", return_value=""),
+    ):
+        result = strategist.execute(
+            {
+                "business_description": business_description,
+                "target_audience": target_audience,
+                "business_name": "SalesFlow Pro",
+                "industry": "B2B SaaS - Sales Automation",
+                "current_platforms": ["LinkedIn", "Twitter"],
+                "content_goals": "Lead generation and thought leadership",
+            }
+        )
 
     # Verify success
     if not result.success:

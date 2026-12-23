@@ -18,13 +18,13 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Client, User
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
 
 router = APIRouter()
 
 
 @router.get("/", response_model=List[ClientResponse])
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_clients(
     request: Request,
     skip: int = Query(0, ge=0),
@@ -36,7 +36,7 @@ async def list_clients(
     """
     List all clients.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - Users see only their own clients
     """
     # TR-021: Filter to user's clients only
@@ -53,7 +53,7 @@ async def list_clients(
     response_model=ClientResponse,
     status_code=status.HTTP_201_CREATED,
 )
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def create_client(
     request: Request,
     client: ClientCreate,
@@ -63,7 +63,7 @@ async def create_client(
     """
     Create a new client.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - Client owned by creating user
     """
     # TR-021: Create client with user_id for ownership
@@ -84,7 +84,7 @@ async def create_client(
 
 
 @router.get("/{client_id}", response_model=ClientResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client(
     request: Request,
     client_id: str,
@@ -95,7 +95,7 @@ async def get_client(
     """
     Get client by ID.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own client
     """
     # TR-021: client already verified by dependency
@@ -103,7 +103,7 @@ async def get_client(
 
 
 @router.patch("/{client_id}", response_model=ClientResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def update_client(
     request: Request,
     client_id: str,
@@ -115,7 +115,7 @@ async def update_client(
     """
     Update client.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own client
     """
     # TR-021: client already verified by dependency
@@ -138,7 +138,7 @@ async def update_client(
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def delete_client(
     request: Request,
     client_id: str,
@@ -150,7 +150,7 @@ async def delete_client(
     """
     Delete client.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own client
 
     Args:
@@ -306,7 +306,7 @@ async def delete_client(
 
 
 @router.post("/{client_id}/archive", response_model=ClientResponse)
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def archive_client(
     request: Request,
     client_id: str,
@@ -334,7 +334,7 @@ async def archive_client(
 
 
 @router.post("/{client_id}/unarchive", response_model=ClientResponse)
-@standard_limiter.limit("100/hour")
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def unarchive_client(
     request: Request,
     client_id: str,
@@ -371,7 +371,7 @@ async def unarchive_client(
 
 
 @router.get("/{client_id}/export-profile")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def export_client_profile(
     request: Request,
     client_id: str,
@@ -382,7 +382,7 @@ async def export_client_profile(
     """
     Export client profile as a standalone markdown document.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own client
 
     Returns a downloadable markdown file containing:

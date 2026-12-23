@@ -1,4 +1,38 @@
 import { QueryClient } from '@tanstack/react-query';
+import { getErrorStatus } from '@/utils/apiError';
+
+/** Maximum automatic retries for a failed query (server / network errors only). */
+const MAX_QUERY_RETRIES = 2;
+
+/**
+ * Query retry policy (Bug #301).
+ *
+ * Never retries a 4xx: a client error will not fix itself, and retrying a 429 spends
+ * more of the very rate-limit window that refused it - the old blanket `retry: 2`
+ * tripled every rate-limited request. Server and network errors retry up to twice.
+ *
+ * @param failureCount - failures so far for this query (0 on the first failure)
+ * @param error - the error the query function threw
+ * @returns whether React Query should retry
+ */
+export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  const status = getErrorStatus(error);
+  if (status !== undefined && status >= 400 && status < 500) return false;
+  return failureCount < MAX_QUERY_RETRIES;
+}
+
+/**
+ * Build a retry policy that follows {@link shouldRetryQuery} but caps retries lower.
+ *
+ * For queries that want fewer retries than the default: a bare `retry: 1` replaces the
+ * global policy outright, so it would retry a 429 again (Bug #301).
+ *
+ * @param maxRetries - most automatic retries allowed for server / network errors
+ * @returns a React Query `retry` function that never retries a 4xx
+ */
+export function retryUpTo(maxRetries: number): (failureCount: number, error: unknown) => boolean {
+  return (failureCount, error) => failureCount < maxRetries && shouldRetryQuery(failureCount, error);
+}
 
 /**
  * React Query configuration optimized for performance and caching.
@@ -23,9 +57,9 @@ export const queryClient = new QueryClient({
       // Refetch on mount if stale - ensures navigation shows current data
       refetchOnMount: true,
 
-      // Smart retry with exponential backoff
-      // Attempt 1: immediate, Attempt 2: 1s delay, Attempt 3: 2s delay
-      retry: 2,
+      // Retry server/network errors with exponential backoff; never a 4xx/429
+      // (see shouldRetryQuery). Attempt 1: immediate, 2: 1s delay, 3: 2s delay.
+      retry: shouldRetryQuery,
       retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
 
       // Only refetch on reconnect if data is stale

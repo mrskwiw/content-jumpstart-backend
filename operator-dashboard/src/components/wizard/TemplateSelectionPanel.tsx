@@ -132,7 +132,7 @@ export const TemplateSelectionPanel = memo(function TemplateSelectionPanel({
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-blue-600" />
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Template Selection</h3>
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Template Selection</h2>
           </div>
         <div className="flex items-center gap-2">
           <button
@@ -204,9 +204,9 @@ export const TemplateSelectionPanel = memo(function TemplateSelectionPanel({
                     ) : (
                       <Circle className="h-5 w-5 flex-shrink-0 text-neutral-300 dark:text-neutral-600 group-hover:text-neutral-400 dark:group-hover:text-neutral-500" />
                     )}
-                    <h4 className={`text-sm font-semibold ${isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-neutral-900 dark:text-neutral-100'}`}>
+                    <h3 className={`text-sm font-semibold ${isSelected ? 'text-blue-900 dark:text-blue-100' : 'text-neutral-900 dark:text-neutral-100'}`}>
                       #{template.id}. {template.name}
-                    </h4>
+                    </h3>
                   </div>
                   <p className="ml-7 text-xs text-neutral-600 dark:text-neutral-400">{template.description}</p>
                 </div>

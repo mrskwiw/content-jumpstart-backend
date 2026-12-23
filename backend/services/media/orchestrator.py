@@ -24,13 +24,14 @@ import os
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from sqlalchemy import and_, or_, update
 from sqlalchemy.orm import Session, aliased
 
 from backend.models.deliverable import Deliverable
 from backend.models.media import MediaAsset, MediaJob
+from backend.services import request_records
 from backend.services.media import cost
 from backend.services.media.providers import MediaKind, get_provider
 from backend.services.media.storage import StorageError, StoredObject, get_storage
@@ -79,6 +80,33 @@ PIPELINES: dict[str, list[tuple[MediaKind, str]]] = {
         (MediaKind.GEN_IMAGE, "flux"),
     ],
 }
+
+#: Longest voiceover / talking-head script accepted, in characters (about five minutes read aloud).
+MAX_SCRIPT_CHARS = 5000
+#: Spoken characters per second (~150 words a minute at ~5 characters a word) for estimating length.
+_SPOKEN_CHARS_PER_SECOND = 12.5
+# Stage kinds whose runtime follows the script length.
+_SCRIPT_TIMED_KINDS = (MediaKind.TTS, MediaKind.AVATAR_VIDEO, MediaKind.LIPSYNC)
+
+
+def validate_script_length(spec: dict) -> None:
+    """Raise ``ValueError`` (with a user-facing message) when a script/voiceover is too long."""
+    for field in ("script", "voiceover"):
+        text = spec.get(field)
+        if isinstance(text, str) and len(text) > MAX_SCRIPT_CHARS:
+            raise ValueError(
+                f"The {field} is too long ({len(text):,} characters). "
+                f"The limit is {MAX_SCRIPT_CHARS:,} characters; shorten it and try again."
+            )
+
+
+def _script_seconds(spec: dict) -> Optional[float]:
+    """Spoken length implied by the script, so the estimate scales with it (None if no script)."""
+    text = spec.get("script") or spec.get("voiceover")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return max(1.0, len(text) / _SPOKEN_CHARS_PER_SECOND)
+
 
 # Pipelines whose single op consumes an existing source asset (not a script).
 STANDALONE_AUDIO = ("audio_clean", "audio_master", "dub")
@@ -249,6 +277,7 @@ def estimate_pipeline(pipeline: str, spec: dict) -> dict:
 
     Handles the cinematic DAG's dynamic clip count (one estimate per scene)."""
     stages = _pipeline_stages(pipeline, spec)
+    spoken = _script_seconds(spec)
     breakdown = [
         {
             "kind": s.kind.value,
@@ -256,7 +285,11 @@ def estimate_pipeline(pipeline: str, spec: dict) -> dict:
             "cost_cents": cost.estimate_cost(
                 s.kind,
                 s.provider,
-                seconds=s.extra.get("seconds") or spec.get("seconds"),
+                seconds=(
+                    spoken
+                    if spoken is not None and s.kind in _SCRIPT_TIMED_KINDS
+                    else s.extra.get("seconds") or spec.get("seconds")
+                ),
             ),
         }
         for s in stages
@@ -279,6 +312,7 @@ def submit_pipeline(
     spec: dict,
     client_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    claim: Optional[Tuple[str, Optional[datetime]]] = None,
 ) -> MediaJob:
     """Create every stage of a pipeline and submit its root(s).
 
@@ -286,6 +320,12 @@ def submit_pipeline(
     nothing is created if it's over-budget). Linear pipelines chain via
     `parent_job_id`; cinematic fans in via `_depends_on` (see `_submit_dag`).
     Returns a representative job (the linear root, or the cinematic terminal stage).
+
+    ``claim`` is an idempotency claim ``(record_id, attempt)`` from ``request_records``.
+    It is completed in the same commit that creates the jobs, so once any job exists
+    the key is no longer in progress and a later failure (submitting the root to the
+    provider) can't release it: a same-key retry replays this run instead of billing
+    a second one. ``request_records.ClaimLost`` is raised before anything is committed.
     """
     if pipeline != "cinematic" and pipeline not in PIPELINES:
         raise ValueError(f"Unknown pipeline '{pipeline}'")
@@ -295,7 +335,7 @@ def submit_pipeline(
     cost.enforce_budget(db, user_id, client_id, est["total_cost_cents"])
 
     if pipeline == "cinematic":
-        return _submit_dag(db, user_id, pipeline, spec, client_id, project_id)
+        return _submit_dag(db, user_id, pipeline, spec, client_id, project_id, claim)
 
     # Linear path (talking_head / audio_only) — unchanged parent_job_id chain.
     run_id = _uuid()
@@ -323,12 +363,21 @@ def submit_pipeline(
         db.add(job)
         jobs.append(job)
         parent_id = job.id
+    _complete_claim(db, claim, str(jobs[0].id))
     db.commit()
 
     root = jobs[0]
     _submit_job(db, root)
     db.refresh(root)
     return root
+
+
+def _complete_claim(
+    db: Session, claim: Optional[Tuple[str, Optional[datetime]]], result_ref: str
+) -> None:
+    """Complete an idempotency claim in the caller's (not yet committed) transaction."""
+    if claim is not None:
+        request_records.complete(db, claim[0], result_ref, attempt=claim[1])
 
 
 def _submit_dag(
@@ -338,6 +387,7 @@ def _submit_dag(
     spec: dict,
     client_id: Optional[str],
     project_id: Optional[str],
+    claim: Optional[Tuple[str, Optional[datetime]]] = None,
 ) -> MediaJob:
     """Create a fan-in DAG (cinematic) and submit every root stage.
 
@@ -387,6 +437,8 @@ def _submit_dag(
             )
         )
     db.add_all(jobs)
+    # The terminal stage is the run's tracker (returned below), so it is the result ref.
+    _complete_claim(db, claim, ids[-1])
     db.commit()
 
     # Submit every root (clips + voiceover run in parallel).
@@ -637,7 +689,10 @@ def _fail_descendants(db: Session, job: MediaJob) -> None:
 def _apply_result(db: Session, job: MediaJob, result) -> MediaJob:
     """Fold a provider `MediaResult` into a job's state (+ chain on completion)."""
     if not result.ok:
-        return _mark_failed(db, job, result.error, terminal=False)
+        # A failure a retry can't fix (missing/invalid key, no such integration, bad
+        # spec) is terminal now, so its dependents fail with it instead of waiting
+        # through MAX_RETRIES worker ticks — or forever, with no worker (issue-006).
+        return _mark_failed(db, job, result.error, terminal=not result.retryable)
 
     if result.external_id:
         job.external_id = result.external_id
@@ -828,6 +883,26 @@ def _asset_key_of(db: Session, dep: Optional[MediaJob]) -> Optional[str]:
     return asset.url if asset else None
 
 
+def _is_terminal_failure(job: Optional[MediaJob]) -> bool:
+    """True when a dependency can never produce its output.
+
+    Canceled, missing, or failed with no retry left (retries exhausted or aged past
+    RETRY_HORIZON) — the same test `_reconcile_orphans` and the refund sweep use. A
+    failed job the worker may still retry is NOT terminal: its dependents must wait.
+
+    Args:
+        job: The dependency, or None when it no longer exists.
+
+    Returns:
+        Whether the dependency is permanently unable to finish.
+    """
+    if job is None or job.status == "canceled":
+        return True
+    if job.status != "failed":
+        return False
+    return (job.retry_count or 0) >= MAX_RETRIES or _past_retry_horizon(job)
+
+
 def _promote_fanin(db: Session, limit: int = 100) -> int:
     """Advance fan-in stages whose dependencies have resolved.
 
@@ -852,9 +927,7 @@ def _promote_fanin(db: Session, limit: int = 100) -> int:
         if not deps:
             continue  # linear job — handled by _unblock_child, not the sweep
         dep_jobs = {d.id: d for d in db.query(MediaJob).filter(MediaJob.id.in_(deps)).all()}
-        if any(
-            dep_jobs.get(d) is None or dep_jobs[d].status in ("failed", "canceled") for d in deps
-        ):
+        if any(_is_terminal_failure(dep_jobs.get(d)) for d in deps):
             _mark_failed(
                 db,
                 job,
@@ -887,6 +960,36 @@ def _resolve_refs_and_queue(db: Session, job: MediaJob, dep_jobs: dict) -> None:
 
 
 # ── Webhook ingest ────────────────────────────────────────────────────────────
+
+
+def check_webhook_secret_configured() -> Optional[str]:
+    """Log a startup WARNING when MEDIA_WEBHOOK_SECRET is unset (Bug #306).
+
+    With no secret, ``verify_webhook_signature`` accepts unsigned provider callbacks
+    under MEDIA_DRY_RUN (anyone can forge a job completion) and rejects them all
+    otherwise (real provider callbacks never land). Both deserve a loud boot line.
+
+    Returns:
+        The warning message that was logged, or None when the secret is set.
+    """
+    from backend.services.media.providers import dry_run_enabled
+
+    if os.getenv("MEDIA_WEBHOOK_SECRET", "").strip():
+        return None
+    if dry_run_enabled():
+        message = (
+            "MEDIA_WEBHOOK_SECRET is not set: media webhooks accept UNSIGNED callbacks "
+            "while MEDIA_DRY_RUN is on, so anyone can forge a job completion. "
+            "Set MEDIA_WEBHOOK_SECRET before exposing this instance."
+        )
+    else:
+        message = (
+            "MEDIA_WEBHOOK_SECRET is NOT SET and MEDIA_DRY_RUN is off: every media "
+            "provider webhook will be rejected, so real jobs will never complete. "
+            "Set MEDIA_WEBHOOK_SECRET now."
+        )
+    logger.warning(message)
+    return message
 
 
 def verify_webhook_signature(raw_body: bytes, signature: Optional[str]) -> bool:
@@ -1037,6 +1140,78 @@ def cancel_run(db: Session, run_id: str, user_id: str) -> int:
     return canceled
 
 
+def retry_run(db: Session, run_id: str, user_id: str) -> int:
+    """Re-run the failed/canceled stages of a pipeline run, keeping finished stages.
+
+    Raises ``LookupError`` (unknown/foreign run), ``RuntimeError`` (a stage is still active),
+    ``ValueError`` (credit-charged image run, or nothing to retry) and
+    ``cost.BudgetExceededError``. The reset is one conditional UPDATE per stage, so a double
+    click cannot start the run twice. Returns how many stages were reset.
+    """
+    q = db.query(MediaJob).filter(MediaJob.user_id == user_id)
+    jobs = (
+        q.filter(MediaJob.pipeline_run_id == run_id).all()
+        or q.filter(MediaJob.id == run_id, MediaJob.pipeline_run_id.is_(None)).all()
+    )
+    if not jobs:
+        raise LookupError("Run not found")
+    if any((j.credits_charged or 0) > 0 or j.post_id for j in jobs):
+        raise ValueError("Image jobs are billed per post; start a new one instead of retrying.")
+    if any(j.status not in ("done", "failed", "canceled") for j in jobs):
+        raise RuntimeError("This run is still in progress.")
+    todo = [j for j in jobs if j.status in ("failed", "canceled")]
+    if not todo:
+        raise ValueError("Nothing to retry: every stage already finished.")
+
+    by_id: dict[str, MediaJob] = {str(j.id): j for j in jobs}
+    est = 0
+    for j in todo:
+        est += cost.estimate_cost(
+            MediaKind(str(j.kind)), str(j.provider), seconds=_stage_seconds(j)
+        )
+    client_id = str(todo[0].client_id) if todo[0].client_id else None
+    cost.enforce_budget(db, user_id, client_id, est)
+
+    reset: List[MediaJob] = []
+    for job in todo:
+        parent_id = str(job.parent_job_id) if job.parent_job_id else None
+        fan_in = _depends_on_of(job)
+        values: dict = {
+            "status": "queued" if not (fan_in or parent_id) else "awaiting_dependency",
+            "error_message": None,
+            "external_id": None,
+            "retry_count": 0,
+            "output_asset_id": None,
+        }
+        parent = by_id.get(parent_id) if parent_id else None
+        if not fan_in and parent is not None and parent.status == "done":
+            # The parent's completion hook already ran, so nothing would unblock this child
+            # later: queue it now with the parent's asset, in the SAME transaction as the reset.
+            asset = db.query(MediaAsset).filter(MediaAsset.job_id == parent.id).first()
+            if asset is not None:
+                try:
+                    spec = json.loads(str(job.input_json or "{}")) or {}
+                except (TypeError, ValueError):
+                    spec = {}
+                spec["_parent_asset_key"] = asset.url
+                values.update(status="queued", input_json=json.dumps(spec))
+        res = db.execute(
+            update(MediaJob)
+            .where(MediaJob.id == job.id, MediaJob.status.in_(("failed", "canceled")))
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        if getattr(res, "rowcount", 0) == 1:
+            reset.append(job)
+    db.commit()
+
+    for job in reset:
+        db.refresh(job)
+        if job.status == "queued":
+            _submit_job(db, job)
+    return len(reset)
+
+
 def assemble(
     db: Session,
     user_id: str,
@@ -1144,6 +1319,56 @@ def _reconcile_orphans(db: Session, limit: int = 25) -> int:
     return reconciled
 
 
+def _expire_aged_failures(db: Session, limit: int = 25) -> int:
+    """Make failed jobs that aged past RETRY_HORIZON terminal, then cascade.
+
+    The retry loop only re-queues failures created inside the horizon, so an older
+    failure with retries left would otherwise sit at `retry_count < MAX_RETRIES`
+    forever: never retried, never terminal (issue-006). Each job is flipped with a
+    conditional UPDATE (a concurrent tick can't double-handle it), keeping its
+    original error, then `_fail_descendants` fails its linear subtree; the fan-in
+    sweep in the same tick fails its fan-in dependents.
+
+    Args:
+        db: Database session.
+        limit: Most jobs to expire in one call.
+
+    Returns:
+        How many jobs were made terminal.
+    """
+    cutoff = _now() - RETRY_HORIZON
+    aged = (
+        db.query(MediaJob.id)
+        .filter(
+            MediaJob.status == "failed",
+            MediaJob.retry_count < MAX_RETRIES,
+            MediaJob.created_at < cutoff,
+        )
+        .limit(limit)
+        .all()
+    )
+    expired = 0
+    for (job_id,) in aged:
+        res = db.execute(
+            update(MediaJob)
+            .where(
+                MediaJob.id == job_id,
+                MediaJob.status == "failed",
+                MediaJob.retry_count < MAX_RETRIES,
+            )
+            .values(retry_count=MAX_RETRIES)
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if getattr(res, "rowcount", 0) == 1:
+            expired += 1
+            job = db.get(MediaJob, job_id)
+            if job is not None:
+                db.refresh(job)
+                _fail_descendants(db, job)
+    return expired
+
+
 def process_due(db: Session, limit: int = 25) -> dict:
     """Advance queued/processing jobs and retry recent failures.
 
@@ -1162,7 +1387,10 @@ def process_due(db: Session, limit: int = 25) -> dict:
         "promoted": 0,
     }
 
-    # Self-healing sweep first: fail any linear stage stranded behind a parent that
+    # Failures past the retry horizon are terminal from here on (issue-006), so the
+    # sweeps below see them as terminal parents/deps.
+    summary["expired"] = _expire_aged_failures(db, limit)
+    # Self-healing sweep: fail any linear stage stranded behind a parent that
     # has already terminally failed/canceled. Covers a cascade interrupted mid-walk
     # (crash) and orphans that predate the cascade logic — the pipeline reconciles
     # itself instead of relying on one uninterrupted transaction.

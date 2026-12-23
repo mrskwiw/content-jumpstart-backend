@@ -64,6 +64,27 @@ CREATE TABLE IF NOT EXISTS team_members (
 CREATE INDEX IF NOT EXISTS idx_team_members_team ON team_members(team_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id);
 
+-- BUGS #320 (app schema v13): pending team invites. Stored for any address, so
+-- inviting never reveals who has an account; the invitee accepts in-app. Expiry is
+-- derived (expires_at < now()); at most one pending row per (team, email).
+CREATE TABLE IF NOT EXISTS team_invites (
+    id                  TEXT PRIMARY KEY,                    -- tinv-<hex12>
+    team_id             TEXT NOT NULL REFERENCES teams(id),
+    email               TEXT NOT NULL,                       -- trimmed, lower-case
+    role                VARCHAR(16) NOT NULL DEFAULT 'viewer', -- admin|editor|viewer
+    invited_by_user_id  TEXT NOT NULL REFERENCES users(id),
+    status              VARCHAR(16) NOT NULL DEFAULT 'pending', -- pending|accepted|declined|revoked
+    created_at          TIMESTAMP WITH TIME ZONE NOT NULL,
+    expires_at          TIMESTAMP WITH TIME ZONE NOT NULL,
+    responded_at        TIMESTAMP WITH TIME ZONE,
+    last_emailed_at     TIMESTAMP WITH TIME ZONE             -- re-invite email throttle
+);
+CREATE INDEX IF NOT EXISTS ix_team_invites_team_id    ON team_invites(team_id);
+CREATE INDEX IF NOT EXISTS ix_team_invites_email      ON team_invites(email);
+CREATE INDEX IF NOT EXISTS ix_team_invites_invited_by_user_id ON team_invites(invited_by_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_team_invites_pending
+    ON team_invites(team_id, email) WHERE status = 'pending';
+
 CREATE TABLE IF NOT EXISTS credit_packages (
     id           TEXT PRIMARY KEY,
     name         VARCHAR(255) NOT NULL,
@@ -686,12 +707,16 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     error_message     TEXT,
     retry_count       INTEGER NOT NULL DEFAULT 0,
     created_at        TIMESTAMP WITH TIME ZONE DEFAULT now(),
-    ai_generated      BOOLEAN                     -- COMPLIANCE-01 (app schema v10): free-text AI checkbox
+    ai_generated      BOOLEAN,                    -- COMPLIANCE-01 (app schema v10): free-text AI checkbox
+    claimed_at        TIMESTAMP WITH TIME ZONE    -- BUGS #293 (app schema v12): publish-claim lease
 );
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user_id       ON scheduled_posts(user_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_project_id    ON scheduled_posts(project_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_client_id     ON scheduled_posts(client_id);
 CREATE INDEX IF NOT EXISTS ix_scheduled_posts_status_time    ON scheduled_posts(status, scheduled_for);
+-- Existing databases predate claimed_at (the create-if-missing above leaves them as is): add it
+-- so re-running this file with psql is safe there too (BUGS #293).
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP WITH TIME ZONE;
 
 CREATE TABLE IF NOT EXISTS posted_content (
     id                TEXT PRIMARY KEY,
@@ -847,6 +872,7 @@ ALTER TABLE media_assets          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE revoked_tokens        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teams                 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_members          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE team_invites          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE post_approvals        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE request_records       ENABLE ROW LEVEL SECURITY;

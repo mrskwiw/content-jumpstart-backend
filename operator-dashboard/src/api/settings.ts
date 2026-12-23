@@ -20,7 +20,8 @@ export interface WebSearchConfigUpdate {
 
 export interface TestConnectionRequest {
   provider: 'brave' | 'tavily' | 'serpapi';
-  api_key: string;
+  /** Omit to test the key already saved for this account. */
+  api_key?: string;
 }
 
 export interface TestConnectionResponse {
@@ -36,6 +37,8 @@ export interface IntegrationStatus {
   tavily: boolean;
   serpapi: boolean;
   dataforseo: boolean;
+  /** The platform's Anthropic key (the generation engine) is configured. */
+  anthropic?: boolean;
 }
 
 export const settingsApi = {

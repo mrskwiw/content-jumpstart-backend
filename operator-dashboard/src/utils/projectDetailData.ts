@@ -29,6 +29,8 @@ export interface PostQualitySummary {
   total: number;
   flagged: number;
   missingCta: number;
+  /** Share of posts with a CTA, 0-100; null with no posts. Same predicate as `missingCta`. */
+  ctaPercentage: number | null;
   placeholders: number;
   averageWords: number | null;
 }
@@ -36,15 +38,22 @@ export interface PostQualitySummary {
 /**
  * Counts that come straight from the saved posts' status and flags.
  *
+ * A post has a CTA when its `hasCta` is true, the same field the deliverable Quality
+ * tab's "Posts with CTA" percentage is computed from (`calculate_qa_summary`), so the
+ * two views cannot disagree (BUGS #302). The `no_cta` flag is not used: it is dropped
+ * on some paths while `hasCta` is always kept in sync.
+ *
  * @param posts - The project's posts
  * @returns Totals for the quality panels
  */
 export function summarizePostQuality(posts: PostDraft[]): PostQualitySummary {
   const words = posts.map((p) => p.wordCount).filter((w): w is number => typeof w === 'number');
+  const missingCta = posts.filter((p) => !p.hasCta).length;
   return {
     total: posts.length,
     flagged: posts.filter((p) => p.status === 'flagged').length,
-    missingCta: posts.filter((p) => p.flags?.includes('no_cta')).length,
+    missingCta,
+    ctaPercentage: posts.length ? ((posts.length - missingCta) / posts.length) * 100 : null,
     placeholders: posts.filter((p) => p.flags?.includes('placeholder')).length,
     averageWords: words.length
       ? Math.round(words.reduce((sum, w) => sum + w, 0) / words.length)
@@ -74,9 +83,12 @@ export function buildTimeline(
   deliverables: Deliverable[]
 ): ProjectTimeline {
   const started = runs.map((r) => r.startedAt).filter(Boolean).sort((a, b) => byTime(a) - byTime(b));
+  // Runs finished before the server stamped completedAt on success (BUGS #302) fall
+  // back to their start time, so an old successful run still shows as one.
   const completed = runs
-    .filter((r) => r.status === 'succeeded' && r.completedAt)
-    .map((r) => r.completedAt as string)
+    .filter((r) => r.status === 'succeeded')
+    .map((r) => r.completedAt ?? r.startedAt)
+    .filter((t): t is string => !!t)
     .sort((a, b) => byTime(b) - byTime(a));
   const delivered = deliverables
     .map((d) => d.deliveredAt)

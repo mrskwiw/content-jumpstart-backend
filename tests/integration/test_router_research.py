@@ -1234,7 +1234,7 @@ class TestBusinessReportTool:
 
         assert business_report is not None, "business_report tool not found"
         assert business_report["label"] == "Business Report"
-        assert business_report["credits"] == 50  # Light research tier
+        assert business_report["credits"] == 200  # RESEARCH_TOOL_COSTS (Bug #307)
         assert business_report["status"] == "available"
         assert business_report["category"] == "competitive_analysis"
         assert "web_search" in business_report["required_integrations"]
@@ -1340,6 +1340,48 @@ class TestProjectClientMismatch:
         assert "does not belong" in response.json()["detail"]
         deduct.assert_not_called()
         execute.assert_not_called()
+
+
+class TestToolPriceMatchesCharge:
+    """Bug #307: the Tool Library showed hardcoded prices that differed from what
+    run-time deduction charged. Both must come from RESEARCH_TOOL_COSTS."""
+
+    def test_catalogue_covers_every_priced_tool_with_same_price(self):
+        from backend.pricing.credit_pricing import RESEARCH_TOOL_COSTS
+        from backend.routers.research import RESEARCH_TOOLS
+
+        shown = {t.name: t.credits for t in RESEARCH_TOOLS}
+        assert shown == RESEARCH_TOOL_COSTS
+
+    def test_listing_endpoint_price_equals_amount_deducted_on_run(
+        self, client, auth_headers_user_a, project_for_user_a, client_for_user_a
+    ):
+        listed = {
+            t["name"]: t["credits"]
+            for t in client.get("/api/research/tools", headers=auth_headers_user_a).json()
+        }
+        for tool in ("platform_strategy", "brand_archetype", "icp_workshop"):
+            with (
+                patch("backend.routers.research.credit_service.deduct_credits") as deduct,
+                patch(
+                    "backend.routers.research.research_service.execute_research_tool",
+                    new_callable=AsyncMock,
+                    return_value={"success": True, "outputs": {}, "metadata": {}},
+                ),
+            ):
+                client.post(
+                    "/api/research/run",
+                    headers=auth_headers_user_a,
+                    json={
+                        "project_id": project_for_user_a.id,
+                        "client_id": client_for_user_a.id,
+                        "tool": tool,
+                        "params": {},
+                        "force_refresh": True,
+                    },
+                )
+            assert deduct.call_count == 1, tool
+            assert deduct.call_args.kwargs["amount"] == listed[tool], tool
 
 
 class TestResultsListingHidesSoftDeleted:

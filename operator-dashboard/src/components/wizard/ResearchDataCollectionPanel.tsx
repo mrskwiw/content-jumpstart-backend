@@ -1066,9 +1066,9 @@ export function ResearchDataCollectionPanel({
     <Card>
       <CardContent className="p-6">
         <div className="mb-6">
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
             Additional Data Required
-          </h3>
+          </h2>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
             The selected research tools need some additional information. Please provide the following data:
           </p>

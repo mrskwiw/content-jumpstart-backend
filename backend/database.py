@@ -2,6 +2,7 @@
 Database configuration and session management.
 """
 
+import logging
 from typing import Generator
 
 from sqlalchemy import create_engine, text
@@ -14,6 +15,8 @@ from sqlalchemy.exc import OperationalError
 from backend.config import settings
 from backend.utils.query_profiler import enable_sqlalchemy_profiling
 from src.config.pricing import PricingConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _build_engine() -> Engine:
@@ -170,7 +173,8 @@ RUN_REFUND_UNIQUE_INDEX_DDL = (
 )
 
 
-# MEDIA-WIZARD-01: additive, nullable (or defaulted) columns for post visuals.
+# MEDIA-WIZARD-01: additive, nullable (or defaulted) columns for post visuals, plus
+# later additive columns that reuse the same helper (e.g. the BUGS #293 publish lease).
 # Kept as data + one helper so it is testable without a full init_db run.
 MEDIA_VISUAL_COLUMNS = (
     ("posts", "media_asset_id", "VARCHAR"),
@@ -179,6 +183,10 @@ MEDIA_VISUAL_COLUMNS = (
     ("posts", "image_alt_text", "TEXT"),  # MEDIA-FOLLOWUPS
     ("media_jobs", "post_id", "VARCHAR"),
     ("media_jobs", "credits_charged", "INTEGER NOT NULL DEFAULT 0"),
+    ("scheduled_posts", "claimed_at", "TIMESTAMP WITH TIME ZONE"),  # BUGS #293 publish lease
+    # BUGS #320 fix round 1: re-invite email throttle. For a database that already
+    # built team_invites from an earlier v13 build; create_all includes it otherwise.
+    ("team_invites", "last_emailed_at", "TIMESTAMP WITH TIME ZONE"),
 )
 
 
@@ -215,6 +223,24 @@ def ensure_media_visual_columns(conn, inspector) -> None:
         except Exception as e:
             conn.rollback()
             print(f">> Index idx_media_jobs_post_id not created: {e}")
+
+
+def ensure_team_invites_rls(conn, dialect: str, tables: set) -> None:
+    """Enable deny-all RLS on ``team_invites`` (BUGS #320) on Postgres. Idempotent.
+
+    create_all builds the table on existing databases but not its RLS, which every other
+    table gets from schema.sql. A failure is logged and the boot continues.
+    """
+    from sqlalchemy import text
+
+    if dialect != "postgresql" or "team_invites" not in tables:
+        return
+    try:
+        conn.execute(text("ALTER TABLE team_invites ENABLE ROW LEVEL SECURITY"))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        logger.error("RLS on team_invites not enabled", exc_info=True)
 
 
 def init_db():
@@ -745,6 +771,7 @@ def init_db():
                         print(f">> Migration for {_tbl}.team_id failed: {e}")
 
         ensure_media_visual_columns(conn, inspector)
+        ensure_team_invites_rls(conn, engine.dialect.name, set(inspector.get_table_names()))
 
         # BUGS #286 backstop: at most one refund per generation run, whichever path
         # (worker partial, worker failure, reconciler) records it first. Idempotent,

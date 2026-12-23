@@ -104,6 +104,8 @@ def test_generate_and_process_due_completes_pipeline(client, db_session, monkeyp
     jobs = client.get("/api/media/jobs?pipeline=talking_head", headers=_hdr(user)).json()
     assert len(jobs) == 2
     assert all(j["status"] == "done" for j in jobs)
+    # Bug #307: the Jobs page shows when each job was created.
+    assert all(j.get("created_at") for j in jobs)
 
     # The last stage produced a `final` asset; earlier stages produced clips.
     last = next(j for j in jobs if j["stage_index"] == 1)
@@ -113,17 +115,21 @@ def test_generate_and_process_due_completes_pipeline(client, db_session, monkeyp
     assert asset["kind"] == "final"
     # url is now a durable storage key; the download endpoint mints a signed URL.
     assert asset["url"].startswith("media/")
+    # Bug #311: dry-run never produced a file, so the download endpoints say so instead of
+    # redirecting to a dead stub.local host.
     dl = client.get(
         f"/api/media/assets/{asset['id']}/download",
         headers=_hdr(user),
         follow_redirects=False,
     )
-    assert dl.status_code in (302, 307)
-    assert "stub.local" in dl.headers["location"]
+    assert dl.status_code == 409
+    assert "dry run" in dl.json()["detail"].lower()
+    assert "stub.local" not in dl.text
     # JSON variant for the SPA (a link can't carry the auth header).
     signed = client.get(f"/api/media/assets/{asset['id']}/url", headers=_hdr(user))
-    assert signed.status_code == 200
-    assert "stub.local" in signed.json()["url"]
+    assert signed.status_code == 409
+    assert "dry run" in signed.json()["detail"].lower()
+    assert "stub.local" not in signed.text
 
 
 def test_gen_image_pipeline_end_to_end(client, db_session, monkeypatch):
@@ -161,8 +167,8 @@ def test_gen_image_pipeline_end_to_end(client, db_session, monkeypatch):
         headers=_hdr(user),
         follow_redirects=False,
     )
-    assert dl.status_code in (302, 307)
-    assert ".png" in dl.headers["location"]
+    # Dry run produced no file: the endpoint says so rather than redirecting to a stub host.
+    assert dl.status_code == 409
 
 
 def test_client_scoped_gen_image_deliverable_is_categorized_as_image(
@@ -431,6 +437,7 @@ def test_schedule_validates_media_ref_up_front(client, db_session, monkeypatch):
             "platform": "stub",
             "content": "x",
             "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
             "media_url": "media-asset://nope",
         },
         headers=_hdr(u),
@@ -452,8 +459,154 @@ def test_schedule_validates_media_ref_up_front(client, db_session, monkeypatch):
             "platform": "stub",
             "content": "x",
             "scheduled_for": "2020-01-01T00:00:00Z",
+            "allow_past": True,
             "media_url": "media-asset://okasset",
         },
         headers=_hdr(u),
     )
     assert ok.status_code == 201, ok.text
+
+
+# ── Bug #311: script length, estimate scaling, pipelines flag, retry ─────────
+
+
+def test_script_over_limit_rejected_with_message(client, db_session, monkeypatch):
+    _dry_run(monkeypatch)
+    u = _make_user(db_session, "media-long@example.com", "user-medialong")
+    r = client.post(
+        "/api/media/generate",
+        json={"pipeline": "audio_only", "spec": {"script": "x" * 100_000}, "confirm": False},
+        headers=_hdr(u),
+    )
+    assert r.status_code == 400, r.text
+    assert "too long" in r.json()["detail"].lower()
+    assert "5,000" in r.json()["detail"]
+    assert client.get("/api/media/jobs", headers=_hdr(u)).json() == []
+
+
+def test_estimate_scales_with_script_length(client, db_session, monkeypatch):
+    u = _make_user(db_session, "media-scale@example.com", "user-mediascale")
+
+    def total(script: str) -> int:
+        r = client.post(
+            "/api/media/generate",
+            json={"pipeline": "audio_only", "spec": {"script": script}, "confirm": False},
+            headers=_hdr(u),
+        )
+        assert r.status_code == 200, r.text
+        return r.json()["estimate"]["total_cost_cents"]
+
+    assert total("word " * 400) > total("word " * 20)
+
+
+def test_pipelines_reports_max_script_chars(client, db_session):
+    u = _make_user(db_session, "media-max@example.com", "user-mediamax")
+    body = client.get("/api/media/pipelines", headers=_hdr(u)).json()
+    assert body["max_script_chars"] == 5000
+
+
+def _failed_run(client, db_session, monkeypatch, email, uid):
+    from backend.models.media import MediaJob
+
+    _dry_run(monkeypatch)
+    user = _make_user(db_session, email, uid)
+    root = client.post(
+        "/api/media/generate",
+        json={"pipeline": "talking_head", "spec": {"script": "hello"}, "confirm": True},
+        headers=_hdr(user),
+    ).json()["root_job"]
+    run_id = root["pipeline_run_id"]
+    jobs = db_session.query(MediaJob).filter(MediaJob.pipeline_run_id == run_id).all()
+    for j in jobs:
+        j.status = "failed"
+        j.error_message = "boom"
+        j.retry_count = 3
+    db_session.commit()
+    return user, run_id
+
+
+def test_retry_run_requeues_failed_stages(client, db_session, monkeypatch):
+    from backend.models.media import MediaJob
+
+    user, run_id = _failed_run(
+        client, db_session, monkeypatch, "media-rt@example.com", "user-mediart"
+    )
+    r = client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user))
+    assert r.status_code == 200, r.text
+    assert r.json()["retried"] == 2
+    db_session.expire_all()
+    by_idx = {
+        j.stage_index: j
+        for j in db_session.query(MediaJob).filter(MediaJob.pipeline_run_id == run_id).all()
+    }
+    # The root was resubmitted to the (stub) provider; the child waits for it.
+    assert by_idx[0].status == "processing"
+    assert by_idx[0].error_message is None and by_idx[0].retry_count == 0
+    assert by_idx[1].status == "awaiting_dependency"
+    # The worker then drives the whole run to done.
+    admin = _make_user(
+        db_session, "media-rt-admin@example.com", "user-mediartadm", is_superuser=True
+    )
+    for _ in range(3):
+        client.post("/api/media/process-due", headers=_hdr(admin))
+    jobs = client.get(f"/api/media/jobs?run_id={run_id}", headers=_hdr(user)).json()
+    assert [j["status"] for j in jobs] == ["done", "done"]
+
+
+def test_retry_run_conflicts_while_active_and_for_other_users(client, db_session, monkeypatch):
+    user, run_id = _failed_run(
+        client, db_session, monkeypatch, "media-rt2@example.com", "user-mediart2"
+    )
+    other = _make_user(db_session, "media-rt2o@example.com", "user-mediart2o")
+    assert client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(other)).status_code == 404
+    assert client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user)).status_code == 200
+    # Already running again: a second click must not start a second copy.
+    assert client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user)).status_code == 409
+
+
+def test_retry_run_rejects_charged_image_jobs(client, db_session, monkeypatch):
+    from backend.models.media import MediaJob
+
+    user, run_id = _failed_run(
+        client, db_session, monkeypatch, "media-rt3@example.com", "user-mediart3"
+    )
+    for j in db_session.query(MediaJob).filter(MediaJob.pipeline_run_id == run_id).all():
+        j.credits_charged = 5
+    db_session.commit()
+    r = client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user))
+    assert r.status_code == 400, r.text
+
+
+def test_retry_run_unblocks_child_of_finished_parent_in_one_step(client, db_session, monkeypatch):
+    """A failed stage whose parent already finished is queued by the retry itself (the parent's
+    completion hook won't fire again), carrying the parent's asset."""
+    import json
+
+    from backend.models.media import MediaJob
+
+    _dry_run(monkeypatch)
+    user = _make_user(db_session, "media-rt4@example.com", "user-mediart4")
+    admin = _make_user(db_session, "media-rt4a@example.com", "user-mediart4a", is_superuser=True)
+    root = client.post(
+        "/api/media/generate",
+        json={"pipeline": "talking_head", "spec": {"script": "hi"}, "confirm": True},
+        headers=_hdr(user),
+    ).json()["root_job"]
+    run_id = root["pipeline_run_id"]
+    client.post("/api/media/process-due", headers=_hdr(admin))  # stage 0 -> done, stage 1 queued
+    child = (
+        db_session.query(MediaJob)
+        .filter(MediaJob.pipeline_run_id == run_id, MediaJob.stage_index == 1)
+        .one()
+    )
+    child.status = "failed"
+    child.error_message = "boom"
+    db_session.commit()
+
+    r = client.post(f"/api/media/runs/{run_id}/retry", headers=_hdr(user))
+    assert r.status_code == 200, r.text
+    assert r.json()["retried"] == 1
+    db_session.expire_all()
+    child = db_session.query(MediaJob).filter(MediaJob.id == child.id).one()
+    assert child.status in ("queued", "processing")
+    assert "_parent_asset_key" in json.loads(child.input_json)

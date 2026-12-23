@@ -29,6 +29,9 @@ export interface ScheduledPost {
   // The linked Post (when scheduled from one), and whether an image is attached.
   post_id?: string | null;
   has_media?: boolean;
+  // Schedule response only: how the post was scheduled that the caller should know, e.g. a
+  // teammate's visual that couldn't be attached (BUGS #291).
+  warnings?: string[];
 }
 
 /**
@@ -37,6 +40,25 @@ export interface ScheduledPost {
  */
 export const ADD_VISUAL_CUTOFF_MS = 30 * 60 * 1000;
 
+/** What `/api/distribution/platforms` returns: the supported platforms and post length limits. */
+export interface PlatformInfo {
+  platforms: string[];
+  /** The longest post the queue accepts, per platform. */
+  limits: Record<string, number>;
+}
+
+/** Fields of a pending or draft post that can be edited; every field is optional. */
+export interface ScheduleUpdate {
+  content?: string;
+  platform?: string;
+  scheduled_for?: string;
+  ai_generated?: boolean;
+  /** Move a draft into the queue. */
+  queue?: boolean;
+  /** Confirm that a time in the past should publish as soon as possible. */
+  allow_past?: boolean;
+}
+
 export interface OAuthStatus {
   configured: string[];
   all: string[];
@@ -44,8 +66,11 @@ export interface OAuthStatus {
 
 export const distributionApi = {
   async platforms(): Promise<string[]> {
-    const { data } = await apiClient.get<{ platforms: string[] }>('/api/distribution/platforms');
-    return data.platforms;
+    return (await distributionApi.platformInfo()).platforms;
+  },
+  async platformInfo(): Promise<PlatformInfo> {
+    const { data } = await apiClient.get<PlatformInfo>('/api/distribution/platforms');
+    return data;
   },
   async oauthStatus(): Promise<OAuthStatus> {
     const { data } = await apiClient.get<OAuthStatus>('/api/distribution/oauth/status');
@@ -94,12 +119,31 @@ export const distributionApi = {
     post_id?: string;
     media_url?: string;
     ai_generated?: boolean; // COMPLIANCE-01: free-text posts only
+    /** Reuse on a retry or double click of one create: the server queues it once (#308). */
+    idempotency_key?: string;
+    /** Confirm that a time in the past should publish as soon as possible (#309). */
+    allow_past?: boolean;
+    /** Save without queueing: the scheduler never publishes a draft. */
+    draft?: boolean;
   }): Promise<ScheduledPost> {
     const { data } = await apiClient.post<ScheduledPost>('/api/distribution/schedule', body);
     return data;
   },
   async queue(params?: { status?: string; project_id?: string }): Promise<ScheduledPost[]> {
     const { data } = await apiClient.get<ScheduledPost[]>('/api/distribution/queue', { params });
+    return data;
+  },
+  /**
+   * Edit or reschedule a pending or draft post, or queue a draft.
+   * Rejects with 404, 409 (no longer editable), 422 (time in the past) or 400 (invalid).
+   */
+  async updateScheduled(id: string, body: ScheduleUpdate): Promise<ScheduledPost> {
+    const { data } = await apiClient.patch<ScheduledPost>(`/api/distribution/scheduled/${id}`, body);
+    return data;
+  },
+  /** Cancel a pending, draft or failed post so the scheduler skips it. Rejects with 409 if it already went out. */
+  async cancelScheduled(id: string): Promise<ScheduledPost> {
+    const { data } = await apiClient.post<ScheduledPost>(`/api/distribution/scheduled/${id}/cancel`);
     return data;
   },
   async publishNow(id: string): Promise<ScheduledPost> {

@@ -49,7 +49,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-md rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Change Password</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Change Password</h2>
         {success ? (
           <div className="space-y-4">
             <p className="text-sm text-green-700 dark:text-green-400">Your password has been updated. For your security, all sessions have been signed out — please sign in again with your new password.</p>
@@ -85,6 +85,7 @@ export function SecurityTab() {
   const [exportingMine, setExportingMine] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteText, setDeleteText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const isSuperuser = !!user?.isSuperuser;
@@ -107,6 +108,7 @@ export function SecurityTab() {
   const closeDeleteConfirm = () => {
     setConfirmDelete(false);
     setDeleteText('');
+    setDeletePassword('');
     setDeleteError(null);
   };
 
@@ -119,7 +121,7 @@ export function SecurityTab() {
     setDeleteError(null);
     setDeleting(true);
     try {
-      await deleteMyAccount();
+      await deleteMyAccount(deletePassword);
     } catch (err) {
       setDeleteError(errorMessage(err, 'Could not delete the account. Please contact support.'));
       setDeleting(false);
@@ -137,12 +139,12 @@ export function SecurityTab() {
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Session Management</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Session Management</h2>
         <div className="space-y-3">
           <div className="flex items-center justify-between text-sm">
             <span className="text-neutral-700 dark:text-neutral-300">Active Session</span>
             <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
-              {localStorage.getItem('token') ? 'Authenticated' : 'Not authenticated'}
+              {localStorage.getItem('access_token') ? 'Authenticated' : 'Not authenticated'}
             </span>
           </div>
           <button onClick={() => { localStorage.clear(); window.location.href = '/login'; }} className="w-full rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-4 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30">
@@ -152,7 +154,7 @@ export function SecurityTab() {
       </div>
 
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Password & Authentication</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Password & Authentication</h2>
         <div className="space-y-3">
           <button onClick={() => setShowChangePassword(true)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700">Change Password</button>
           {/* BUGS #172: real TOTP enrollment, replacing a toggle that was wired to nothing. */}
@@ -163,7 +165,7 @@ export function SecurityTab() {
       </div>
 
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-        <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Data & Privacy</h3>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Data & Privacy</h2>
         <div className="space-y-3">
           <button onClick={handleMyExport} disabled={exportingMine}
             className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 text-left disabled:opacity-60">
@@ -192,14 +194,17 @@ export function SecurityTab() {
                 erased automatically. To have it erased sooner, email{' '}
                 <a className="underline" href="mailto:support@content-jumpstart.com">support@content-jumpstart.com</a>.
                 Clients and projects you created stay with the workspace. Type{' '}
-                <strong>DELETE</strong> to confirm.
+                <strong>DELETE</strong> and enter your current password to confirm.
               </p>
               <input value={deleteText} onChange={(e) => setDeleteText(e.target.value)}
                 aria-label="Type DELETE to confirm" autoComplete="off"
                 className="mt-3 w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100" />
+              <input type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)}
+                aria-label="Current password" placeholder="Current password" autoComplete="current-password"
+                className="mt-3 w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100" />
               {deleteError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{deleteError}</p>}
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={handleDelete} disabled={deleteText !== 'DELETE' || deleting}
+                <button type="button" onClick={handleDelete} disabled={deleteText !== 'DELETE' || !deletePassword || deleting}
                   className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
                   {deleting ? 'Deleting…' : 'Confirm deletion'}
                 </button>

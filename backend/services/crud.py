@@ -6,7 +6,7 @@ import base64
 import json
 import uuid
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from backend.schemas import (
     BriefCreate,
@@ -65,16 +65,24 @@ def decode_cursor(cursor: str) -> Tuple[datetime, str]:
 # ==================== Projects ====================
 
 
-@cache_medium(key_prefix="project")
-def get_project(db: Session, project_id: str) -> Optional[Project]:
+def get_project(db: Session, project_id: Any) -> Any:
     """
     Get project by ID.
 
     Performance: Uses eager loading for all relationships
     to prevent N+1 query problem.
 
-    Caching: Medium TTL (10 minutes)
-    Cache invalidation: On project create/update/delete
+    Not cached (Bug #295): callers mutate the returned instance, so it must be
+    bound to the caller's session. A cached instance belongs to an earlier,
+    closed session: setattr + commit on it writes nothing and db.refresh()
+    raises InvalidRequestError. db.merge() of a cached instance is no safe
+    substitute either: its stale eager-loaded collections plus delete-orphan
+    cascades delete rows created since it was cached (Bug #252).
+
+    Typed Any (id: str, returns Optional[Project]) on purpose: the old cache
+    decorator's untyped wrapper made callers see Any, and real types surface
+    ~39 legacy Column[...] false positives at call sites (mypy ratchet,
+    Bug #295). Tighten when the models move to Mapped[].
     """
     return (
         db.query(Project)
@@ -346,16 +354,21 @@ def delete_project(db: Session, project_id: str) -> bool:
 # ==================== Clients ====================
 
 
-@cache_medium(key_prefix="client")
-def get_client(db: Session, client_id: str) -> Optional[Client]:
+def get_client(db: Session, client_id: Any) -> Any:
     """
     Get client by ID.
 
     Performance: Uses eager loading for projects relationship
     to prevent N+1 query problem.
 
-    Caching: Medium TTL (10 minutes)
-    Cache invalidation: On client create
+    Not cached (Bug #295): callers (update_client, archive/delete routes, the
+    ownership dependency) mutate the returned instance, so it must be bound to
+    the caller's session. See get_project for why merge-on-hit is not used.
+
+    Typed Any (id: str, returns Optional[Client]) on purpose: the old cache
+    decorator's untyped wrapper made callers see Any, and real types surface
+    ~39 legacy Column[...] false positives at call sites (mypy ratchet,
+    Bug #295). Tighten when the models move to Mapped[].
     """
     return (
         db.query(Client)
@@ -453,9 +466,8 @@ def update_client(db: Session, client_id: str, client_update: ClientUpdate) -> O
         db.rollback()
         raise
 
-    # Re-query after commit: db_client may be detached (from cache) and refresh() would fail
-    db_client = db.get(Client, client_id)
-    print(f"[REFRESH] Client re-fetched after commit: {client_id}")
+    db.refresh(db_client)
+    print(f"[REFRESH] Client refreshed after commit: {client_id}")
 
     # Invalidate caches
     invalidate_related_caches("client", "clients", "project", "projects")

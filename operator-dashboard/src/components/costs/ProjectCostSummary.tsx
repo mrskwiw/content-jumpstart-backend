@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { DollarSign, TrendingUp, Zap, FlaskConical, AlertCircle } from 'lucide-react';
 import { costsApi } from '../../api/costs';
 import { cacheHitPercent } from '@/utils/cacheRatio';
+import { retryUpTo } from '@/providers/queryClient';
 
 interface ProjectCostSummaryProps {
   projectId: string;
@@ -16,7 +17,7 @@ export function ProjectCostSummary({ projectId }: ProjectCostSummaryProps) {
   const { data: costs, isLoading, error } = useQuery({
     queryKey: ['project-costs', projectId],
     queryFn: () => costsApi.getProjectCosts(projectId),
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: one retry for server errors, none for a 4xx/429
   });
 
   if (isLoading) {
@@ -72,9 +73,9 @@ export function ProjectCostSummary({ projectId }: ProjectCostSummaryProps) {
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-2">
           <DollarSign className="h-5 w-5 text-slate-600 dark:text-slate-400" />
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
             API Cost Summary
-          </h3>
+          </h2>
         </div>
         <div className="text-2xl font-bold text-slate-900 dark:text-slate-100">
           {formatCost(costs.totalCostUsd)}

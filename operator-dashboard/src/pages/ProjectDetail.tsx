@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ROUTES } from '@/config/routes';
 import {
   ArrowLeft,
@@ -31,6 +31,8 @@ import { StatusProgressBar } from '@/components/ui/StatusProgressBar';
 import { ProjectCostSummary, RunCostBreakdown } from '@/components/costs';
 import type { PostDraft, Project, Run, ProjectStatus } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
+import { PostViewDialog } from '@/components/projects/PostViewDialog';
+import { RegeneratePostDialog } from '@/components/projects/RegeneratePostDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { downloadHint } from '@/utils/deliverableDownload';
 import {
@@ -54,6 +56,9 @@ export default function ProjectDetail() {
   const [contentView, setContentView] = useState<ContentView>('grid');
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
+  const [viewingPostId, setViewingPostId] = useState<string | null>(null);
+  const [regeneratingPost, setRegeneratingPost] = useState<PostWithMeta | null>(null);
+  const queryClient = useQueryClient();
 
   // Fetch project data
   const { data: project, isLoading: projectLoading, isError: projectError } = useQuery({
@@ -344,10 +349,10 @@ export default function ProjectDetail() {
             <div className="grid gap-6 md:grid-cols-2">
               {/* Project Details */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <FileText className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Project Details
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   <div>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400">Project Name</p>
@@ -401,10 +406,10 @@ export default function ProjectDetail() {
 
               {/* Timeline */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <Clock className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Timeline
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   {(
                     [
@@ -426,10 +431,10 @@ export default function ProjectDetail() {
 
               {/* Quality Metrics */}
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-                <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   <BarChart3 className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                   Quality Metrics
-                </h3>
+                </h2>
                 <div className="space-y-3">
                   <div>
                     <div className="flex items-center justify-between">
@@ -472,10 +477,10 @@ export default function ProjectDetail() {
 
             {/* Brief Summary */}
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-              <h3 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              <h2 className="mb-4 flex items-center gap-2 text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                 <FileText className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
                 Brief Summary
-              </h3>
+              </h2>
               <div className="space-y-4">
                 {(
                   [
@@ -601,12 +606,20 @@ export default function ProjectDetail() {
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <button className="text-xs text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">
+                          <button
+                            onClick={() => setViewingPostId(post.id)}
+                            className="text-xs text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300"
+                          >
                             <Eye className="inline h-3 w-3" /> View
                           </button>
-                          <button className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
-                            <RefreshCw className="inline h-3 w-3" /> Regen
-                          </button>
+                          {post.postFormat !== 'image' && (
+                            <button
+                              onClick={() => setRegeneratingPost(post)}
+                              className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+                            >
+                              <RefreshCw className="inline h-3 w-3" /> Regen
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -676,7 +689,12 @@ export default function ProjectDetail() {
                             </span>
                           </td>
                           <td className="whitespace-nowrap px-6 py-4 text-right text-sm">
-                            <button className="text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300">View</button>
+                            <button
+                              onClick={() => setViewingPostId(post.id)}
+                              className="text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300"
+                            >
+                              View
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -694,7 +712,7 @@ export default function ProjectDetail() {
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Latest QA Score</h3>
+                  <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Latest QA Score</h2>
                   <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
                     Batch QA (hooks, CTAs, length, SEO, headlines) from the most recent scored run
                   </p>
@@ -722,10 +740,10 @@ export default function ProjectDetail() {
             </div>
 
             <div className="rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-6">
-              <h4 className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-300">
+              <h3 className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-300">
                 <Flag className="h-5 w-5" />
                 Flagged Posts ({postQuality.flagged})
-              </h4>
+              </h3>
               <div className="mt-4 space-y-2">
                 {postQuality.flagged === 0 ? (
                   <p className="text-sm text-amber-800 dark:text-amber-300">No posts are flagged.</p>
@@ -853,13 +871,13 @@ export default function ProjectDetail() {
             {/* Generation Runs */}
             {projectRuns.length > 0 && (
               <div className="space-y-4">
-                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Generation Runs</h3>
+                <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Generation Runs</h2>
                 {projectRuns.map((run: Run) => (
                   <div key={run.id} className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                      <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                         Run {run.id.slice(0, 8)} • {safeFormatDate(run.startedAt)}
-                      </h4>
+                      </h3>
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
                         run.status === 'succeeded' ? 'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300' :
                         run.status === 'failed' ? 'bg-rose-100 dark:bg-rose-900/20 text-rose-800 dark:text-rose-300' :
@@ -877,7 +895,7 @@ export default function ProjectDetail() {
 
             {/* Activity Log */}
             <div className="space-y-4">
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Project Activity</h3>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Project Activity</h2>
 
             <div className="space-y-3">
               {activityLog.length === 0 && (
@@ -913,6 +931,30 @@ export default function ProjectDetail() {
           </div>
         )}
       </div>
+
+      {regeneratingPost && projectId && (
+        <RegeneratePostDialog
+          projectId={projectId}
+          postId={regeneratingPost.id}
+          targetPlatform={regeneratingPost.targetPlatform}
+          onClose={() => setRegeneratingPost(null)}
+          onRegenerated={() => {
+            queryClient.invalidateQueries({ queryKey: ['posts', 'project', projectId] });
+            queryClient.invalidateQueries({ queryKey: ['runs', projectId] });
+            // Regenerating spends credits: refresh the balance shown in the header.
+            queryClient.invalidateQueries({ queryKey: ['credits'] });
+          }}
+        />
+      )}
+
+      {viewingPostId && (
+        <PostViewDialog
+          postId={viewingPostId}
+          index={Math.max(0, filteredPosts.findIndex((p) => p.id === viewingPostId))}
+          total={filteredPosts.length}
+          onClose={() => setViewingPostId(null)}
+        />
+      )}
     </div>
   );
 }

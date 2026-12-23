@@ -4,6 +4,7 @@
 import { describe, it, expect } from '@jest/globals';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
 import PortfolioNotice from '../PortfolioNotice';
+import { FEATURE_REGISTRY } from '@/config/featureRegistry';
 
 describe('PortfolioNotice Page', () => {
   it('should render without crashing', () => {
@@ -22,5 +23,23 @@ describe('PortfolioNotice Page', () => {
     // Should have styled container
     const notice = container.firstChild;
     expect(notice).toBeInTheDocument();
+  });
+});
+
+describe('PortfolioNotice feature status (Bug #307)', () => {
+  it('lists shipped features as working, not coming soon', () => {
+    const status = (name: string) =>
+      FEATURE_REGISTRY.find((f) => f.name === name)?.status;
+    for (const name of [
+      'Dashboard & Overview',
+      'Analytics Dashboard',
+      'Content Calendar',
+      'Research Tool Library Page',
+      'Stripe Payments',
+    ]) {
+      expect(status(name)).toBe('complete');
+    }
+    expect(status('Media Generation')).toBe('complete');
+    expect(status('Multi-platform Distribution')).toBe('complete');
   });
 });

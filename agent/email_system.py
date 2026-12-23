@@ -33,6 +33,7 @@ class EmailType(str, Enum):
     SATISFACTION_SURVEY = "satisfaction_survey"
     PASSWORD_RESET = "password_reset"  # pragma: allowlist secret  # enum value, not a credential
     EMAIL_VERIFICATION = "email_verification"
+    TEAM_INVITE = "team_invite"
     WELCOME = "welcome"
     GENERAL = "general"
 
@@ -281,6 +282,26 @@ Best regards,
 The Content Jumpstart Team
                 """.strip(),
                 variables=["client_name", "verify_link", "expiry_minutes"],
+            ),
+            EmailType.TEAM_INVITE: EmailTemplate(
+                template_id="team_invite",
+                email_type=EmailType.TEAM_INVITE,
+                subject="You're invited to join {team_name} on Content Jumpstart",
+                body_text="""
+Hi,
+
+{inviter_name} invited you to join the team "{team_name}" on Content Jumpstart as {role}.
+
+{how_to_respond}
+
+This invitation expires on {expires_on}.
+
+If you don't have an account yet, ask your administrator to create one with this email address.
+
+Best regards,
+The Content Jumpstart Team
+                """.strip(),
+                variables=["inviter_name", "team_name", "role", "how_to_respond", "expires_on"],
             ),
             EmailType.REVISION_CONFIRMATION: EmailTemplate(
                 template_id="revision_confirmation",
@@ -723,6 +744,39 @@ The Content Jumpstart Team
         )
         message.priority = EmailPriority.HIGH
 
+        return self.send_email(message)
+
+    def send_team_invite(
+        self,
+        to_email: str,
+        inviter_name: str,
+        team_name: str,
+        role: str,
+        team_link: Optional[str],
+        expires_on: str,
+    ) -> tuple[bool, Optional[str]]:
+        """Send a team-invite notice (BUGS #320).
+
+        Goes to any address, registered or not. ``team_link`` is the in-app Team page
+        (no token: accepting happens there and needs a signed-in account), or None when
+        no base URL is configured, in which case the email says where to go without a
+        link. ``expires_on`` is the human-readable expiry, with its time zone.
+        """
+        how_to_respond = (
+            f"To accept or decline, sign in and open your Team page:\n{team_link}"
+            if team_link
+            else "To accept or decline, sign in to Content Jumpstart and open your Team page."
+        )
+        variables = {
+            "inviter_name": inviter_name,
+            "team_name": team_name,
+            "role": role,
+            "how_to_respond": how_to_respond,
+            "expires_on": expires_on,
+        }
+        message = self.create_email_from_template(
+            email_type=EmailType.TEAM_INVITE, to_email=to_email, variables=variables
+        )
         return self.send_email(message)
 
     def send_invoice_reminder(

@@ -5,7 +5,7 @@ Pydantic schemas for Authentication API.
 from __future__ import annotations  # Enable forward references
 from typing import Optional
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, field_serializer
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, field_serializer
 from backend.utils.input_validators import validate_string_field
 
 
@@ -273,6 +273,19 @@ class AdminUserCreate(BaseModel):
     def normalize_email(cls, v: str) -> str:
         """Normalize email to lowercase"""
         return v.lower()
+
+
+class DeleteAccountRequest(BaseModel):
+    """
+    Body for a user deleting their OWN account (BUGS #296).
+
+    A bearer token alone must not be enough to deactivate an account, so the
+    current password is required for re-authentication (as for change-password).
+    """
+
+    password: str = Field(..., min_length=1, max_length=1024)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class ChangePasswordRequest(BaseModel):

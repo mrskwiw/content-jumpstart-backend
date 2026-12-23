@@ -50,38 +50,69 @@ class TestGetRealIP:
             assert ip == "198.51.100.50"
 
     def test_x_forwarded_for_proxy_chain_production(self, mock_request):
-        """Test X-Forwarded-For with proxy chain (takes first IP)"""
+        """Bug #301: proxy chain -> right-most hop (appended by our proxy, not forgeable)"""
         from backend.utils.http_rate_limiter import get_real_ip
 
-        # First IP is client, rest are proxies
+        # The first entry is whatever the client sent; Render appends, never replaces.
         mock_request.headers = {"X-Forwarded-For": "198.51.100.50, 203.0.113.1, 203.0.113.2"}
 
         with patch("backend.config.settings.DEBUG_MODE", False):
             ip = get_real_ip(mock_request)
-            assert ip == "198.51.100.50"
+            assert ip == "203.0.113.2"
 
-    def test_x_real_ip_fallback_production(self, mock_request):
-        """Test X-Real-IP fallback when X-Forwarded-For not present"""
+    def test_cf_connecting_ip_preferred_production(self, mock_request):
+        """Cloudflare overwrites CF-Connecting-IP, so it beats X-Forwarded-For"""
+        from backend.utils.http_rate_limiter import get_real_ip
+
+        mock_request.headers = {
+            "CF-Connecting-IP": " 198.51.100.9 ",
+            "X-Forwarded-For": "1.2.3.4, 203.0.113.2",
+        }
+
+        with patch("backend.config.settings.DEBUG_MODE", False):
+            assert get_real_ip(mock_request) == "198.51.100.9"
+
+    def test_x_real_ip_not_trusted_production(self, mock_request):
+        """Bug #301: X-Real-IP is client-controlled on Render, so it is ignored"""
         from backend.utils.http_rate_limiter import get_real_ip
 
         mock_request.headers = {"X-Real-IP": "198.51.100.75"}
 
-        with patch("backend.config.settings.DEBUG_MODE", False):
+        with (
+            patch("backend.config.settings.DEBUG_MODE", False),
+            patch(
+                "backend.utils.http_rate_limiter.get_remote_address", return_value="203.0.113.42"
+            ),
+        ):
             ip = get_real_ip(mock_request)
-            assert ip == "198.51.100.75"
+            assert ip == "203.0.113.42"
 
-    def test_x_forwarded_for_ignored_in_debug_mode(self, mock_request):
-        """Test that proxy headers are ignored in debug mode (security)"""
+    def test_debug_mode_does_not_trust_the_left_most_forwarded_hop(self, mock_request):
+        """Final review A3: DEBUG_MODE uses the same trusted order as production.
+
+        With ``--forwarded-allow-ips "*"`` the socket peer uvicorn reports IS the
+        client-forged left-most X-Forwarded-For entry, so a DEBUG_MODE shortcut to
+        ``request.client.host`` let a client choose its own rate-limit key.
+        """
         from backend.utils.http_rate_limiter import get_real_ip
 
-        mock_request.headers = {"X-Forwarded-For": "198.51.100.50", "X-Real-IP": "198.51.100.75"}
+        mock_request.headers = {"X-Forwarded-For": "6.6.6.6, 198.51.100.50"}
 
         with (
             patch("backend.config.settings.DEBUG_MODE", True),
-            patch("backend.utils.http_rate_limiter.get_remote_address", return_value="127.0.0.1"),
+            patch("backend.utils.http_rate_limiter.get_remote_address", return_value="6.6.6.6"),
         ):
-            ip = get_real_ip(mock_request)
-            assert ip == "127.0.0.1"  # Uses direct IP, not headers
+            assert get_real_ip(mock_request) == "198.51.100.50"
+
+    def test_debug_mode_prefers_cf_connecting_ip(self, mock_request):
+        from backend.utils.http_rate_limiter import get_real_ip
+
+        mock_request.headers = {
+            "CF-Connecting-IP": "203.0.113.9",
+            "X-Forwarded-For": "6.6.6.6, 198.51.100.50",
+        }
+        with patch("backend.config.settings.DEBUG_MODE", True):
+            assert get_real_ip(mock_request) == "203.0.113.9"
 
     def test_whitespace_trimming(self, mock_request):
         """Test that IPs are properly trimmed"""

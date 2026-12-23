@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DeliverableDetails } from '@/types/domain';
 import { postsApi } from '@/api/posts';
+import { invalidatePostQueries } from '@/utils/postQueries';
 import { FileText, AlertCircle, Edit, Loader2 } from 'lucide-react';
 import { PostEditor } from '../PostEditor';
 import { Button } from '@/components/ui';
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function PostsTab({ deliverable }: Props) {
+  const queryClient = useQueryClient();
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
 
   // Fetch the full post when editing (includes full content)
@@ -32,8 +34,10 @@ export function PostsTab({ deliverable }: Props) {
   const updatePost = useMutation({
     mutationFn: ({ postId, content, approveOverride }: { postId: string; content: string; approveOverride?: boolean }) =>
       postsApi.update(postId, { content, approve_override: approveOverride }),
-    onSuccess: () => {
-      // No cache invalidation needed - posts are never cached
+    onSuccess: async () => {
+      // The single-post fetch is uncached, but every other view of this post (project
+      // Content tab, review grids, this deliverable's snapshot) is; refresh them (#304).
+      await invalidatePostQueries(queryClient);
       setEditingPostId(null);
     },
   });

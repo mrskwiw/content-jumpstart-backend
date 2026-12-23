@@ -13,19 +13,20 @@ from backend.middleware.authorization import (
 )  # TR-021: Authorization
 from backend.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from backend.services import crud
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from backend.utils.pagination import paginate_hybrid, get_pagination_params
 
 from backend.database import get_db
-from backend.models import Project, User
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.models import Client, Project, User
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
 from backend.services.audit_service import get_client_ip, log_action
 
 router = APIRouter()
 
 
 @router.get("/")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_projects(
     request: Request,
     page: Optional[int] = Query(
@@ -37,13 +38,18 @@ async def list_projects(
     page_size: int = Query(20, ge=1, le=100, description="Number of items per page"),
     status: Optional[str] = Query(None, description="Filter by project status"),
     client_id: Optional[str] = Query(None, description="Filter by client ID"),
+    search: Optional[str] = Query(
+        None,
+        max_length=200,
+        description="Case-insensitive match on project name, project ID, or client name",
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
     List all projects with optional filters.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
 
     Pagination:
     - Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination
@@ -88,6 +94,20 @@ async def list_projects(
         query = query.filter(Project.status == status)
     if client_id:
         query = query.filter(Project.client_id == client_id)
+    term = (search or "").strip()
+    if term:
+        # Bug #297: match project name / id / client name; LIKE wildcards are literal.
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        # Subquery (not a join) so it composes with the joinedload options and pagination.
+        client_ids = select(Client.id).where(Client.name.ilike(pattern, escape="\\"))
+        query = query.filter(
+            or_(
+                Project.name.ilike(pattern, escape="\\"),
+                Project.id.ilike(pattern, escape="\\"),
+                Project.client_id.in_(client_ids),
+            )
+        )
 
     # Apply pagination
     paginated = paginate_hybrid(
@@ -115,7 +135,7 @@ async def list_projects(
 
 
 @router.post("/", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def create_project(
     request: Request,
     project: ProjectCreate,
@@ -125,7 +145,7 @@ async def create_project(
     """
     Create a new project.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
 
     Cache invalidation: Signals clients to invalidate projects cache.
     """
@@ -167,7 +187,7 @@ async def create_project(
 
 
 @router.get("/{project_id}")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_project(
     project_id: str,
     request: Request,
@@ -178,7 +198,7 @@ async def get_project(
     """
     Get project by ID.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own project
     """
     # TR-021: project already verified by dependency
@@ -188,7 +208,7 @@ async def get_project(
 
 @router.put("/{project_id}", response_model=ProjectResponse)
 @router.patch("/{project_id}", response_model=ProjectResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def update_project(
     request: Request,
     project_id: str,
@@ -200,7 +220,7 @@ async def update_project(
     """
     Update project (supports both PUT and PATCH).
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own project
 
     Cache invalidation: Signals clients to invalidate projects cache.
@@ -232,7 +252,7 @@ async def update_project(
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def delete_project(
     request: Request,
     project_id: str,
@@ -243,7 +263,7 @@ async def delete_project(
     """
     Delete project.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own project
 
     Cache invalidation: Signals clients to invalidate projects cache.

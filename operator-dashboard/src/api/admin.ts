@@ -33,7 +33,7 @@ export const adminApi = {
    * Grant free credits to a user (super admin only)
    */
   async grantCredits(request: GrantCreditsRequest): Promise<GrantCreditsResponse> {
-    const response = await apiClient.post('/admin/credits/grant', request);
+    const response = await apiClient.post('/api/admin/credits/grant', request);
     return response.data;
   },
 
@@ -41,8 +41,10 @@ export const adminApi = {
    * Get list of all users (for user selector)
    */
   async listUsers(params?: { skip?: number; limit?: number }): Promise<User[]> {
-    const response = await apiClient.get('/admin/users', { params });
-    return response.data;
+    const response = await apiClient.get('/api/admin/users', { params });
+    // Bug #313: never hand a non-array to callers (an HTML fallback page used to
+    // reach `.find` and crash the whole page).
+    return Array.isArray(response.data) ? response.data : [];
   },
 };
 

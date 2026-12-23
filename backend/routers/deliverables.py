@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
 from backend.middleware.auth_dependency import get_current_user
+from backend.services.project_status import advance_project_status
 from backend.services.export_service import generate_export_file
 from backend.utils.logger import logger
 from backend.middleware.authorization import (
@@ -23,13 +24,13 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Deliverable, User
-from backend.utils.http_rate_limiter import standard_limiter
+from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
 
 router = APIRouter()
 
 
 @router.get("/", response_model=List[DeliverableResponse])
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_deliverables(
     request: Request,
     skip: int = Query(0, ge=0),
@@ -43,7 +44,7 @@ async def list_deliverables(
     """
     List deliverables with optional filters.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User can only see deliverables from their own projects
     """
     # TR-021: Filter to user's deliverables only (via project ownership)
@@ -70,7 +71,7 @@ async def list_deliverables(
 
 
 @router.get("/{deliverable_id}", response_model=DeliverableResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_deliverable(
     request: Request,
     deliverable_id: str,
@@ -81,7 +82,7 @@ async def get_deliverable(
     """
     Get deliverable by ID.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own deliverable's project
     """
     # TR-021: deliverable already verified by dependency
@@ -89,7 +90,7 @@ async def get_deliverable(
 
 
 @router.patch("/{deliverable_id}/mark-delivered", response_model=DeliverableResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def mark_delivered(
     request: Request,
     deliverable_id: str,
@@ -101,7 +102,7 @@ async def mark_delivered(
     """
     Mark deliverable as delivered.
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own deliverable's project
     """
     # TR-021: deliverable already verified by dependency
@@ -120,6 +121,8 @@ async def mark_delivered(
     )
     if not updated_deliverable:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deliverable not found")
+    # BUGS #302: the project is delivered once any of its deliverables is (idempotent on retry).
+    advance_project_status(db, str(updated_deliverable.project_id), "delivered")
     return updated_deliverable
 
 
@@ -260,7 +263,7 @@ async def download_deliverable(
 
 
 @router.get("/{deliverable_id}/details", response_model=DeliverableDetailResponse)
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+@standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_deliverable_details_endpoint(
     request: Request,
     deliverable_id: str,
@@ -271,7 +274,7 @@ async def get_deliverable_details_endpoint(
     """
     Get deliverable with extended details including:
 
-    Rate limit: 100/hour per IP+user (standard operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     Authorization: TR-021 - User must own deliverable's project
 
     - File preview (first 5000 characters)

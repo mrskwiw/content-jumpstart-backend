@@ -1,5 +1,6 @@
 import {
   clearImagePostsRequest,
+  freshImagePostsRequest,
   imagePostsRequest,
   pendingImagePostsRequests,
 } from '@/utils/imagePostsRequest';
@@ -179,5 +180,23 @@ describe('imagePostsRequest: create-again choice persists with its request (fix 
     storeElsewhere('oldkey12345', { input, key: 'oldkey12345' });
     const [r] = pendingImagePostsRequests('p1');
     expect(r.allowDuplicate).not.toBe(true);
+  });
+});
+
+describe('freshImagePostsRequest (BUGS #294)', () => {
+  it("mints a new key even when another tab stored one for the same input", () => {
+    storeElsewhere('tab-b', { input, key: 'other-tab-key-1' });
+    const fresh = freshImagePostsRequest(input);
+    expect(fresh.key).not.toBe('other-tab-key-1');
+    expect(fresh.allowDuplicate).toBe(true);
+    // This tab's later sends of the same input reuse the fresh key.
+    expect(imagePostsRequest(input).key).toBe(fresh.key);
+    // The other tab's record is untouched.
+    expect(localStorage.getItem(PREFIX + 'tab-b')).not.toBeNull();
+  });
+
+  it('mints a new key even over this tab\'s own earlier request', () => {
+    const first = imagePostsRequest(input);
+    expect(freshImagePostsRequest(input).key).not.toBe(first.key);
   });
 });

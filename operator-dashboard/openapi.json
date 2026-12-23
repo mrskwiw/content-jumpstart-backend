@@ -66,7 +66,7 @@
           "Authentication"
         ],
         "summary": "Login",
-        "description": "Login with email and password.\nReturns access and refresh tokens.\n\nRate limit: 10/hour per IP (prevents brute force password attacks)",
+        "description": "Login with email and password.\nReturns access and refresh tokens.\n\nRate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email\nacross all IPs, and 30/hour per client IP across all emails. Second-factor code\nattempts are capped separately at 10/hour per account across all IPs.",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -1419,14 +1419,39 @@
         ]
       }
     },
-    "/api/teams/members": {
+    "/api/teams/invites": {
+      "get": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "List Invites",
+        "description": "The caller's team's unexpired invites (owner/admin only).\n\nA declined invite is listed exactly like a pending one until it expires, so the\nlist never shows who declined (spec v1.1).",
+        "operationId": "list_invites_api_teams_invites_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "Teams"
         ],
-        "summary": "Add Member",
-        "description": "Add an existing, registered user to the caller's team (owner/admin only).",
-        "operationId": "add_member_api_teams_members_post",
+        "summary": "Create Invite",
+        "description": "Invite an email into the caller's team (owner/admin only).\n\nAlways ``202 {\"status\": \"invited\", \"invite\": {...}}`` for a valid role, whoever the\naddress belongs to; the member list changes only when the invitee accepts. Invalid\nrole \u2192 400; the team's pending-invite cap (50) \u2192 409. Rate limit: INVITE_LIMIT\n(30/hour per user, shared with ``POST /members``). A re-invite re-sends the email\nonly if none went out for that invite in the last 10 minutes.",
+        "operationId": "create_invite_api_teams_invites_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -1438,12 +1463,12 @@
           "required": true
         },
         "responses": {
-          "201": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamResponse"
+                  "$ref": "#/components/schemas/InviteCreatedResponse"
                 }
               }
             }
@@ -1464,6 +1489,235 @@
             "HTTPBearerWith401": []
           }
         ]
+      }
+    },
+    "/api/teams/members": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Add Member",
+        "description": "Alias of ``POST /invites`` kept for older clients: sends an invite, adds nobody.",
+        "operationId": "add_member_api_teams_members_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteCreatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
+    "/api/teams/invites/mine": {
+      "get": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "List My Invites",
+        "description": "Pending, unexpired invites addressed to the caller's account email.",
+        "operationId": "list_my_invites_api_teams_invites_mine_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyInviteListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
+    "/api/teams/invites/{invite_id}": {
+      "delete": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Revoke Invite",
+        "description": "Revoke one of the caller's team's pending invites (owner/admin). 404 otherwise.",
+        "operationId": "revoke_invite_api_teams_invites__invite_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/invites/{invite_id}/accept": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Accept Invite",
+        "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the caller's\nemail address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409\nwhen the caller owns a team that still has other members, is already on the team,\nor sent an ``expected_role`` / ``expected_team_id`` / ``expected_disband`` that no\nlonger matches. Old solo\nwork stays private to the caller (Decision #213). A disbanded solo team is audited.",
+        "operationId": "accept_invite_api_teams_invites__invite_id__accept_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AcceptInviteRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/teams/invites/{invite_id}/decline": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Decline Invite",
+        "description": "Decline an invite addressed to the caller (same 404 rules as accept).",
+        "operationId": "decline_invite_api_teams_invites__invite_id__decline_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "invite_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Invite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/teams/members/{user_id}": {
@@ -2569,7 +2823,7 @@
           "Clients"
         ],
         "summary": "List Clients",
-        "description": "List all clients.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - Users see only their own clients",
+        "description": "List all clients.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - Users see only their own clients",
         "operationId": "list_clients_api_clients__get",
         "security": [
           {
@@ -2645,7 +2899,7 @@
           "Clients"
         ],
         "summary": "Create Client",
-        "description": "Create a new client.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - Client owned by creating user",
+        "description": "Create a new client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - Client owned by creating user",
         "operationId": "create_client_api_clients__post",
         "security": [
           {
@@ -2692,7 +2946,7 @@
           "Clients"
         ],
         "summary": "Get Client",
-        "description": "Get client by ID.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client",
+        "description": "Get client by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own client",
         "operationId": "get_client_api_clients__client_id__get",
         "security": [
           {
@@ -2738,7 +2992,7 @@
           "Clients"
         ],
         "summary": "Update Client",
-        "description": "Update client.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client",
+        "description": "Update client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client",
         "operationId": "update_client_api_clients__client_id__patch",
         "security": [
           {
@@ -2794,7 +3048,7 @@
           "Clients"
         ],
         "summary": "Delete Client",
-        "description": "Delete client.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client\n\nArgs:\n    client_id: Client ID to delete\n    force: If True, cascade delete all associated projects. If False, fail if projects exist.\n\nReturns:\n    204 No Content on success\n    400 Bad Request if client has projects and force=False",
+        "description": "Delete client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client\n\nArgs:\n    client_id: Client ID to delete\n    force: If True, cascade delete all associated projects. If False, fail if projects exist.\n\nReturns:\n    204 No Content on success\n    400 Bad Request if client has projects and force=False",
         "operationId": "delete_client_api_clients__client_id__delete",
         "security": [
           {
@@ -2943,7 +3197,7 @@
           "Clients"
         ],
         "summary": "Export Client Profile",
-        "description": "Export client profile as a standalone markdown document.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own client\n\nReturns a downloadable markdown file containing:\n- Company information\n- Business description\n- Ideal customer profile\n- Pain points\n- Customer questions\n- Tone preferences\n- Platform preferences\n\nThis export does NOT include project-specific data.",
+        "description": "Export client profile as a standalone markdown document.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own client\n\nReturns a downloadable markdown file containing:\n- Company information\n- Business description\n- Ideal customer profile\n- Pain points\n- Customer questions\n- Tone preferences\n- Platform preferences\n\nThis export does NOT include project-specific data.",
         "operationId": "export_client_profile_api_clients__client_id__export_profile_get",
         "security": [
           {
@@ -3539,7 +3793,7 @@
           "Projects"
         ],
         "summary": "List Projects",
-        "description": "List all projects with optional filters.\n\nRate limit: 100/hour per IP+user (standard operation)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/projects?page=1&page_size=20\n    GET /api/projects?cursor=2025-12-15T10:30:00:proj-abc123&page_size=20",
+        "description": "List all projects with optional filters.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/projects?page=1&page_size=20\n    GET /api/projects?cursor=2025-12-15T10:30:00:proj-abc123&page_size=20",
         "operationId": "list_projects_api_projects__get",
         "security": [
           {
@@ -3633,6 +3887,25 @@
               "title": "Client Id"
             },
             "description": "Filter by client ID"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive match on project name, project ID, or client name",
+              "title": "Search"
+            },
+            "description": "Case-insensitive match on project name, project ID, or client name"
           }
         ],
         "responses": {
@@ -3664,7 +3937,7 @@
           "Projects"
         ],
         "summary": "Create Project",
-        "description": "Create a new project.\n\nRate limit: 100/hour per IP+user (standard operation)\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Create a new project.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "create_project_api_projects__post",
         "security": [
           {
@@ -3711,7 +3984,7 @@
           "Projects"
         ],
         "summary": "Get Project",
-        "description": "Get project by ID.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project",
+        "description": "Get project by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own project",
         "operationId": "get_project_api_projects__project_id__get",
         "security": [
           {
@@ -3755,7 +4028,7 @@
           "Projects"
         ],
         "summary": "Update Project",
-        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "update_project_api_projects__project_id__patch",
         "security": [
           {
@@ -3811,7 +4084,7 @@
           "Projects"
         ],
         "summary": "Update Project",
-        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Update project (supports both PUT and PATCH).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "update_project_api_projects__project_id__put",
         "security": [
           {
@@ -3867,7 +4140,7 @@
           "Projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete project.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
+        "description": "Delete project.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "delete_project_api_projects__project_id__delete",
         "security": [
           {
@@ -3908,7 +4181,7 @@
           "Briefs"
         ],
         "summary": "Create Brief From Text",
-        "description": "Create brief from pasted text.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own the project",
+        "description": "Create brief from pasted text.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own the project",
         "operationId": "create_brief_from_text_api_briefs_create_post",
         "requestBody": {
           "content": {
@@ -3955,7 +4228,7 @@
           "Briefs"
         ],
         "summary": "Upload Brief File",
-        "description": "Upload brief file.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own the project",
+        "description": "Upload brief file.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own the project",
         "operationId": "upload_brief_file_api_briefs_upload_post",
         "security": [
           {
@@ -4013,7 +4286,7 @@
           "Briefs"
         ],
         "summary": "Get Brief",
-        "description": "Get brief by ID.\n\nRate limit: 1000/hour (cheap read operation)\nAuthorization: TR-021 - User must own brief's project",
+        "description": "Get brief by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own brief's project",
         "operationId": "get_brief_api_briefs__brief_id__get",
         "security": [
           {
@@ -4420,7 +4693,7 @@
           "Deliverables"
         ],
         "summary": "List Deliverables",
-        "description": "List deliverables with optional filters.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User can only see deliverables from their own projects",
+        "description": "List deliverables with optional filters.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User can only see deliverables from their own projects",
         "operationId": "list_deliverables_api_deliverables__get",
         "security": [
           {
@@ -4534,7 +4807,7 @@
           "Deliverables"
         ],
         "summary": "Get Deliverable",
-        "description": "Get deliverable by ID.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project",
+        "description": "Get deliverable by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own deliverable's project",
         "operationId": "get_deliverable_api_deliverables__deliverable_id__get",
         "security": [
           {
@@ -4582,7 +4855,7 @@
           "Deliverables"
         ],
         "summary": "Mark Delivered",
-        "description": "Mark deliverable as delivered.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project",
+        "description": "Mark deliverable as delivered.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own deliverable's project",
         "operationId": "mark_delivered_api_deliverables__deliverable_id__mark_delivered_patch",
         "security": [
           {
@@ -4686,7 +4959,7 @@
           "Deliverables"
         ],
         "summary": "Get Deliverable Details Endpoint",
-        "description": "Get deliverable with extended details including:\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project\n\n- File preview (first 5000 characters)\n- Related posts from the same run\n- QA summary statistics\n- File modification timestamp\n\nThis endpoint is used by the enhanced deliverable drawer\nto display comprehensive information about a deliverable.",
+        "description": "Get deliverable with extended details including:\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own deliverable's project\n\n- File preview (first 5000 characters)\n- Related posts from the same run\n- QA summary statistics\n- File modification timestamp\n\nThis endpoint is used by the enhanced deliverable drawer\nto display comprehensive information about a deliverable.",
         "operationId": "get_deliverable_details_endpoint_api_deliverables__deliverable_id__details_get",
         "security": [
           {
@@ -4847,7 +5120,7 @@
           "Posts"
         ],
         "summary": "List Posts",
-        "description": "List posts with comprehensive filtering options.\n\nRate limit: 1000/hour (cheap read operation)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nSupports filtering by:\n- Project, run, status\n- Platform (linkedin, twitter, facebook, blog)\n- CTA presence\n- Template name (partial match)\n- Review flags (needs_review=true for flagged posts)\n- Content search\n- Word count range\n- Readability score range\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/posts?page=1&page_size=20&project_id=proj-123\n    GET /api/posts?cursor=2025-12-15T10:30:00:post-abc123&page_size=20",
+        "description": "List posts with comprehensive filtering options.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nSupports filtering by:\n- Project, run, status\n- Platform (linkedin, twitter, facebook, blog)\n- CTA presence\n- Template name (partial match)\n- Review flags (needs_review=true for flagged posts)\n- Content search\n- Word count range\n- Readability score range\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/posts?page=1&page_size=20&project_id=proj-123\n    GET /api/posts?cursor=2025-12-15T10:30:00:post-abc123&page_size=20",
         "operationId": "list_posts_api_posts__get",
         "security": [
           {
@@ -5196,7 +5469,7 @@
           "Posts"
         ],
         "summary": "Get Post",
-        "description": "Get post by ID.\n\nRate limit: 1000/hour (cheap read operation)\nAuthorization: TR-021 - User must own post's project",
+        "description": "Get post by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own post's project",
         "operationId": "get_post_api_posts__post_id__get",
         "security": [
           {
@@ -5503,14 +5776,34 @@
           "privacy"
         ],
         "summary": "Delete My Account",
-        "description": "Soft-delete and deactivate the authenticated user's own account\n(GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's\nsessions. Does not delete the clients/projects they created (those belong to\nthe instance). Refuses to delete the last active administrator.",
+        "description": "Soft-delete and deactivate the authenticated user's own account\n(GDPR Article 17 / CCPA Right to Deletion). Revokes all of the user's\nsessions. Does not delete the clients/projects they created (those belong to\nthe instance). Refuses to delete the last active administrator.\n\nRequires the current password in the JSON body (re-authentication, BUGS #296):\na stolen or automated bearer token alone cannot delete the account. A wrong\npassword returns 403 (not 401: the dashboard's axios interceptor treats a 401\nas an expired session and would try a token refresh / redirect to login) and\nleaves the account and its sessions untouched.",
         "operationId": "delete_my_account_api_privacy_account_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -6144,6 +6437,7 @@
           "Distribution"
         ],
         "summary": "Schedule",
+        "description": "Queue a post (or save a draft). 422 for a time that has passed unless ``allow_past``;\n400 for invalid input; 409 while a request with the same idempotency key is running.",
         "operationId": "schedule_api_distribution_schedule_post",
         "requestBody": {
           "content": {
@@ -6182,6 +6476,114 @@
             "HTTPBearerWith401": []
           }
         ]
+      }
+    },
+    "/api/distribution/scheduled/{scheduled_post_id}": {
+      "patch": {
+        "tags": [
+          "Distribution",
+          "Distribution"
+        ],
+        "summary": "Update Scheduled",
+        "description": "Edit or reschedule a pending or draft post, or queue a draft (404 / 409 / 422 / 400).",
+        "operationId": "update_scheduled_api_distribution_scheduled__scheduled_post_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheduled_post_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scheduled Post Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledPostOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/distribution/scheduled/{scheduled_post_id}/cancel": {
+      "post": {
+        "tags": [
+          "Distribution",
+          "Distribution"
+        ],
+        "summary": "Cancel Scheduled",
+        "description": "Cancel a pending, draft or failed post so the scheduler skips it (404 / 409).",
+        "operationId": "cancel_scheduled_api_distribution_scheduled__scheduled_post_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scheduled_post_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scheduled Post Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledPostOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/distribution/queue": {
@@ -6266,6 +6668,7 @@
           "Distribution"
         ],
         "summary": "Publish Now",
+        "description": "Publish one of the caller's scheduled posts now.\n\n409 when it can't be published: already posted, already being published (including\nwhen another worker claims it first), or not pending/failed. A post stranded in\npublishing is marked failed instead, with a 409 saying to check the platform first.",
         "operationId": "publish_now_api_distribution_publish__scheduled_post_id__post",
         "security": [
           {
@@ -6743,8 +7146,34 @@
           "Analytics & Engagement"
         ],
         "summary": "Report Pdf",
-        "description": "Download a one-page PDF engagement report.",
+        "description": "Download a one-page PDF engagement report (dated in ``tz``, else labelled UTC).",
         "operationId": "report_pdf_api_analytics_report_pdf_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Viewer's IANA time zone",
+              "title": "Tz"
+            },
+            "description": "Viewer's IANA time zone"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6753,13 +7182,18 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearerWith401": []
-          }
-        ]
+        }
       }
     },
     "/api/media/pipelines": {
@@ -7214,6 +7648,53 @@
         "summary": "Cancel Run",
         "description": "Cancel every non-terminal stage of a pipeline run (the explicit stop-the-run\naction). Owner-scoped; 404 if the run has no jobs owned by the caller.",
         "operationId": "cancel_run_api_media_runs__run_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/media/runs/{run_id}/retry": {
+      "post": {
+        "tags": [
+          "Media Generation",
+          "Media Generation"
+        ],
+        "summary": "Retry Run",
+        "description": "Re-run the failed or canceled stages of a pipeline run (owner only).\n\nStages that finished are kept. 404 for an unknown/foreign run, 409 while any stage is\nstill active (so a double click can't start a second copy), 400 for runs that charged\ncredits (images) or have nothing to retry, 402 when over budget.",
+        "operationId": "retry_run_api_media_runs__run_id__retry_post",
         "security": [
           {
             "HTTPBearerWith401": []
@@ -8199,7 +8680,7 @@
           "Research"
         ],
         "summary": "List Research Tools",
-        "description": "List all available research tools.\n\nReturns metadata for all 12 research tools:\n- 7 implemented and available\n- 5 coming soon\n\nRate limit: 1000/hour (cheap read operation)",
+        "description": "List all available research tools.\n\nReturns metadata for all 12 research tools:\n- 7 implemented and available\n- 5 coming soon\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)",
         "operationId": "list_research_tools_api_research_tools_get",
         "responses": {
           "200": {
@@ -9454,7 +9935,7 @@
           "Pricing"
         ],
         "summary": "Get Pricing Config",
-        "description": "Get current pricing configuration.\n\nRate limit: 1000/hour (cheap read operation)\n\nReturns global pricing constants like price per post,\nresearch pricing, and revision policy.\n\nExample response:\n```json\n{\n    \"pricePerPost\": 0.0,  // DEPRECATED - use credits,\n    \"researchPricePerPost\": 0.0,  # DEPRECATED,\n    \"minPosts\": 1,\n    \"maxPosts\": 100,\n    \"unlimitedRevisions\": true\n}\n```",
+        "description": "Get current pricing configuration.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nReturns global pricing constants like price per post,\nresearch pricing, and revision policy.\n\nExample response:\n```json\n{\n    \"pricePerPost\": 0.0,  // DEPRECATED - use credits,\n    \"researchPricePerPost\": 0.0,  # DEPRECATED,\n    \"minPosts\": 1,\n    \"maxPosts\": 100,\n    \"unlimitedRevisions\": true\n}\n```",
         "operationId": "get_pricing_config_api_pricing_config_get",
         "responses": {
           "200": {
@@ -9683,7 +10164,7 @@
           "credits"
         ],
         "summary": "Get Credit Balance",
-        "description": "Get current user's credit balance.",
+        "description": "Get the instance credit pool (shared by every user) and lifetime totals.",
         "operationId": "get_credit_balance_api_credits_balance_get",
         "responses": {
           "200": {
@@ -10597,7 +11078,7 @@
           "settings"
         ],
         "summary": "Test Web Search Connection",
-        "description": "Test web search API connection.\n\nMakes a test query to verify the API key works.\nDoes not save the key - use update endpoint to save.",
+        "description": "Test web search API connection.\n\nMakes a test query to verify the API key works. The key is the one in the request\nor, when omitted, the one already saved for this account (Bug #317), so a saved key\ncan be tested without retyping it. Never saves anything - use the update endpoint.",
         "operationId": "test_web_search_connection_api_settings_web_search_test_post",
         "requestBody": {
           "content": {
@@ -11697,6 +12178,46 @@
   },
   "components": {
     "schemas": {
+      "AcceptInviteRequest": {
+        "properties": {
+          "expected_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Role"
+          },
+          "expected_team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Team Id"
+          },
+          "expected_disband": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Disband"
+          }
+        },
+        "type": "object",
+        "title": "AcceptInviteRequest",
+        "description": "Optional body for accept: the terms the invitee was shown, re-checked under the lock.\n\n``expected_team_id`` is the team the invitee was on when the confirmation was shown;\nsend ``null`` for \"no team\". Leaving the key out skips that check.\n``expected_disband`` is whether the confirmation warned that accepting disbands the\ninvitee's current team; leaving it out skips that check."
+      },
       "AccountStatus": {
         "properties": {
           "state": {
@@ -14541,6 +15062,23 @@
         "type": "object",
         "title": "DecisionRequest"
       },
+      "DeleteAccountRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "DeleteAccountRequest",
+        "description": "Body for a user deleting their OWN account (BUGS #296).\n\nA bearer token alone must not be enough to deactivate an account, so the\ncurrent password is required for re-authentication (as for change-password)."
+      },
       "DeliverableDetailResponse": {
         "properties": {
           "id": {
@@ -15250,6 +15788,20 @@
             "type": "boolean",
             "title": "Confirm",
             "default": false
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
           }
         },
         "additionalProperties": false,
@@ -15446,6 +15998,12 @@
             "type": "boolean",
             "title": "Dataforseo",
             "description": "Whether DataForSEO Trends fallback is configured"
+          },
+          "anthropic": {
+            "type": "boolean",
+            "title": "Anthropic",
+            "description": "Whether the platform's Anthropic key (the generation engine) is configured",
+            "default": false
           }
         },
         "type": "object",
@@ -15465,6 +16023,92 @@
           "tavily": false,
           "web_search": true
         }
+      },
+      "InviteCreatedResponse": {
+        "properties": {
+          "status": {
+            "const": "invited",
+            "title": "Status",
+            "default": "invited"
+          },
+          "invite": {
+            "$ref": "#/components/schemas/InviteResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invite"
+        ],
+        "title": "InviteCreatedResponse",
+        "description": "The single answer to every valid invite (registered, unknown, member, re-invite)."
+      },
+      "InviteListResponse": {
+        "properties": {
+          "invites": {
+            "items": {
+              "$ref": "#/components/schemas/InviteResponse"
+            },
+            "type": "array",
+            "title": "Invites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invites"
+        ],
+        "title": "InviteListResponse"
+      },
+      "InviteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "invited_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "InviteResponse",
+        "description": "One invite as a manager sees it: only what a manager typed, nothing about accounts."
       },
       "JobDetail": {
         "properties": {
@@ -15561,6 +16205,18 @@
           "retry_count": {
             "type": "integer",
             "title": "Retry Count"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           },
           "assets": {
             "items": {
@@ -15678,6 +16334,18 @@
           "retry_count": {
             "type": "integer",
             "title": "Retry Count"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           }
         },
         "type": "object",
@@ -16594,6 +17262,63 @@
         ],
         "title": "MetricsSummary",
         "description": "Overall application metrics"
+      },
+      "MyInviteListResponse": {
+        "properties": {
+          "invites": {
+            "items": {
+              "$ref": "#/components/schemas/MyInviteResponse"
+            },
+            "type": "array",
+            "title": "Invites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invites"
+        ],
+        "title": "MyInviteListResponse"
+      },
+      "MyInviteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "team_name": {
+            "type": "string",
+            "title": "Team Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "invited_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited By"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "team_name",
+          "role",
+          "expires_at"
+        ],
+        "title": "MyInviteResponse",
+        "description": "An invite addressed to the caller."
       },
       "MyTeamResponse": {
         "properties": {
@@ -19443,6 +20168,30 @@
               }
             ],
             "title": "Ai Generated"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 8,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "allow_past": {
+            "type": "boolean",
+            "title": "Allow Past",
+            "default": false
+          },
+          "draft": {
+            "type": "boolean",
+            "title": "Draft",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -19453,6 +20202,70 @@
           "scheduled_for"
         ],
         "title": "ScheduleCreate"
+      },
+      "ScheduleUpdate": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled For"
+          },
+          "ai_generated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Generated"
+          },
+          "queue": {
+            "type": "boolean",
+            "title": "Queue",
+            "default": false
+          },
+          "allow_past": {
+            "type": "boolean",
+            "title": "Allow Past",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ScheduleUpdate",
+        "description": "Edit or reschedule a pending or draft post; every field is optional."
       },
       "ScheduledPostOut": {
         "properties": {
@@ -19551,6 +20364,14 @@
             "type": "boolean",
             "title": "Has Media",
             "default": false
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
           }
         },
         "type": "object",
@@ -20302,15 +21123,21 @@
             "description": "Provider to test: brave, tavily, or serpapi"
           },
           "api_key": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Api Key",
-            "description": "API key to test"
+            "description": "API key to test. Omit to test the key already saved for this account."
           }
         },
         "type": "object",
         "required": [
-          "provider",
-          "api_key"
+          "provider"
         ],
         "title": "TestConnectionRequest",
         "description": "Test web search connection",

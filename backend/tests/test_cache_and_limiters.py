@@ -4,6 +4,7 @@ Unit tests for backend cache and rate-limiting utilities.
 
 from types import SimpleNamespace
 from unittest.mock import Mock
+import math
 import sys
 from types import ModuleType
 
@@ -123,11 +124,24 @@ class TestRateLimiterHelpers:
         monkeypatch.setattr(http_rate_limiter.settings, "DEBUG_MODE", False, raising=False)
         monkeypatch.setattr(http_rate_limiter, "get_remote_address", lambda request: "127.0.0.1")
 
+        # Bug #301: the right-most XFF hop (appended by our proxy) wins - the first
+        # entry is client-controlled.
         request = SimpleNamespace(headers={"X-Forwarded-For": "1.2.3.4, 5.6.7.8"})
-        assert get_real_ip(request) == "1.2.3.4"
+        assert get_real_ip(request) == "5.6.7.8"
 
+        # Cloudflare's overwritten header beats X-Forwarded-For.
+        request = SimpleNamespace(
+            headers={"CF-Connecting-IP": "8.8.8.8", "X-Forwarded-For": "1.2.3.4, 5.6.7.8"}
+        )
+        assert get_real_ip(request) == "8.8.8.8"
+
+        # X-Real-IP is client-controlled on Render and no longer trusted.
         request = SimpleNamespace(headers={"X-Real-IP": "9.9.9.9"})
-        assert get_real_ip(request) == "9.9.9.9"
+        assert get_real_ip(request) == "127.0.0.1"
+
+        # An XFF of only separators falls back to the socket peer.
+        request = SimpleNamespace(headers={"X-Forwarded-For": " , "})
+        assert get_real_ip(request) == "127.0.0.1"
 
     def test_get_storage_uri_memory_fallback(self, monkeypatch):
         from backend.utils import http_rate_limiter
@@ -183,31 +197,48 @@ class TestRateLimiterHelpers:
         assert get_user_id_or_ip(anonymous) == "10.0.0.1"
         assert get_composite_key(anonymous) == "10.0.0.1:anonymous"
 
-    def test_rate_limit_handler_sets_retry_headers(self):
-        request = SimpleNamespace()
-        exc = SimpleNamespace(detail="10 per 1 hour")
+    def test_rate_limit_handler_reports_tripped_limit_from_window(self):
+        """Bug #301: limit + reset come from the exhausted window, not constants."""
+        from limits import parse
 
-        response = rate_limit_exceeded_handler(request, exc)
+        from backend.utils.http_rate_limiter import standard_limiter
+
+        item = parse("7/hour")
+        identifiers = ["user:bug301-unit", "tests.handler"]
+        for _ in range(7):
+            standard_limiter.limiter.hit(item, *identifiers)
+        reset_time, remaining = standard_limiter.limiter.get_window_stats(item, *identifiers)
+        assert remaining == 0
+
+        request = SimpleNamespace(state=SimpleNamespace(view_rate_limit=(item, identifiers)))
+        response = rate_limit_exceeded_handler(
+            request, SimpleNamespace(limit=SimpleNamespace(limit=item))
+        )
 
         assert response.status_code == 429
-        assert response.headers["Retry-After"] == "3600"
+        assert response.headers["X-RateLimit-Limit"] == "7"
         assert response.headers["X-RateLimit-Remaining"] == "0"
+        assert int(response.headers["X-RateLimit-Reset"]) == math.ceil(reset_time)
+        assert 0 < int(response.headers["Retry-After"]) <= 3600
 
-    def test_rate_limit_handler_minute_second_and_exception_fallback(self, monkeypatch):
-        request = SimpleNamespace()
-        minute = rate_limit_exceeded_handler(request, SimpleNamespace(detail="10 per 1 minute"))
-        second = rate_limit_exceeded_handler(request, SimpleNamespace(detail="10 per 1 second"))
+    def test_rate_limit_handler_falls_back_without_window_identifiers(self):
+        from limits import parse
 
-        class BrokenExc:
-            @property
-            def detail(self):
-                raise RuntimeError("broken")
+        item = parse("3/minute")
+        request = SimpleNamespace()  # no state / view_rate_limit at all
+        response = rate_limit_exceeded_handler(
+            request, SimpleNamespace(limit=SimpleNamespace(limit=item))
+        )
 
-        broken = rate_limit_exceeded_handler(request, BrokenExc())
+        assert response.headers["X-RateLimit-Limit"] == "3"
+        assert 0 < int(response.headers["Retry-After"]) <= 60
 
-        assert minute.headers["Retry-After"] == "60"
-        assert second.headers["Retry-After"] == "1"
-        assert broken.status_code == 429
+    def test_rate_limit_handler_unknown_exception_shape(self):
+        response = rate_limit_exceeded_handler(SimpleNamespace(), RuntimeError("odd"))
+
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "60"
+        assert response.headers["X-RateLimit-Limit"] == "0"
 
 
 class TestResearchRateLimiter:

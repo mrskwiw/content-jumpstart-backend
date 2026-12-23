@@ -34,9 +34,10 @@ def _request(path: str = "/api/clients", method: str = "GET"):
 
     The gate needs the path + method to consult its allowlist. A non-allowlisted
     path is used by default so these tests exercise the same route a real product
-    call would take.
+    call would take. ``state`` mirrors Starlette's per-request state, which the
+    dependency writes the user to for the rate-limit key (Bug #301).
     """
-    return SimpleNamespace(url=SimpleNamespace(path=path), method=method)
+    return SimpleNamespace(url=SimpleNamespace(path=path), method=method, state=SimpleNamespace())
 
 
 class FakeSecretManager:
@@ -151,7 +152,8 @@ class TestAuthDependency:
             },
         )
         monkeypatch.setattr(
-            "backend.middleware.auth_dependency.crud.get_user", lambda db_obj, user_id: user
+            "backend.middleware.auth_dependency.crud.get_user",
+            lambda db_obj, user_id: user,
         )
 
         # Real is_token_revoked, answering "no cutoff for this subject".
@@ -160,6 +162,43 @@ class TestAuthDependency:
         )
 
         assert result is user
+
+    @pytest.mark.asyncio
+    async def test_get_current_user_records_user_for_rate_limit_key(self, monkeypatch):
+        """Bug #301: per-user rate limits key on request.state.user set here."""
+        from backend.utils.http_rate_limiter import get_user_id_or_ip
+
+        hashed = auth_utils.get_password_hash("correct-horse-battery")
+        user = SimpleNamespace(
+            id="user-1",
+            email="user@example.com",
+            is_active=True,
+            hashed_password=hashed,
+            password_changed_at=None,
+            email_verified=True,
+        )
+        monkeypatch.setattr(
+            "backend.middleware.auth_dependency.decode_token",
+            lambda token: {
+                "sub": "user-1",
+                "type": "access",
+                "pv": auth_utils.password_fingerprint(hashed),
+            },
+        )
+        monkeypatch.setattr(
+            "backend.middleware.auth_dependency.crud.get_user",
+            lambda db_obj, user_id: user,
+        )
+        request = _request()
+
+        await get_current_user(
+            request,
+            credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials="token"),
+            db=_no_revocations_db(),
+        )
+
+        assert request.state.user is user
+        assert get_user_id_or_ip(request) == "user:user-1"
 
     @pytest.mark.asyncio
     async def test_get_current_user_rejects_a_token_bound_to_an_old_password(self, monkeypatch):
@@ -185,7 +224,8 @@ class TestAuthDependency:
             },
         )
         monkeypatch.setattr(
-            "backend.middleware.auth_dependency.crud.get_user", lambda db_obj, user_id: user
+            "backend.middleware.auth_dependency.crud.get_user",
+            lambda db_obj, user_id: user,
         )
 
         with pytest.raises(HTTPException) as exc:
@@ -212,7 +252,8 @@ class TestAuthDependency:
             lambda token: {"sub": "user-1", "type": "access"},
         )
         monkeypatch.setattr(
-            "backend.middleware.auth_dependency.crud.get_user", lambda db_obj, user_id: user
+            "backend.middleware.auth_dependency.crud.get_user",
+            lambda db_obj, user_id: user,
         )
 
         with pytest.raises(HTTPException) as exc:
@@ -254,7 +295,8 @@ class TestAuthDependency:
         db = SimpleNamespace()
 
         monkeypatch.setattr(
-            "backend.middleware.auth_dependency.decode_token", lambda token: {"type": "access"}
+            "backend.middleware.auth_dependency.decode_token",
+            lambda token: {"type": "access"},
         )
 
         with pytest.raises(HTTPException) as exc:
@@ -272,7 +314,8 @@ class TestAuthDependency:
             lambda token: {"sub": "user-1", "type": "access"},
         )
         monkeypatch.setattr(
-            "backend.middleware.auth_dependency.crud.get_user", lambda db_obj, user_id: None
+            "backend.middleware.auth_dependency.crud.get_user",
+            lambda db_obj, user_id: None,
         )
 
         with pytest.raises(HTTPException) as exc:
@@ -291,7 +334,8 @@ class TestAuthDependency:
             lambda token: {"sub": "user-1", "type": "access"},
         )
         monkeypatch.setattr(
-            "backend.middleware.auth_dependency.crud.get_user", lambda db_obj, user_id: user
+            "backend.middleware.auth_dependency.crud.get_user",
+            lambda db_obj, user_id: user,
         )
 
         with pytest.raises(HTTPException) as exc:

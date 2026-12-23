@@ -13,6 +13,9 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import apiClient from '@/api/client';
+import { retryUpTo } from '@/providers/queryClient';
+import { createCreditCheckout } from '@/utils/checkout';
+import { getApiErrorMessage } from '@/utils/apiError';
 // AppProviders wraps the whole router, so useAuth works here even though this page
 // sits outside ProtectedRoute.
 import { useAuth } from '@/contexts/AuthContext';
@@ -61,7 +64,7 @@ export default function Subscribe() {
     queryFn: async () => (await apiClient.get('/api/account/status')).data,
     // This page is the fallback for a broken-entitlement state; retrying a failing
     // status call forever just spins a spinner at someone trying to give us money.
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: never retries a 4xx/429
   });
 
   // Both /api/credits and /api/stripe are on the gate's allowlist — deliberately,
@@ -69,12 +72,13 @@ export default function Subscribe() {
   const packagesQuery = useQuery<CreditPackage[]>({
     queryKey: ['credits', 'packages'],
     queryFn: async () => (await apiClient.get('/api/credits/packages')).data,
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: never retries a 4xx/429
   });
   const packages = packagesQuery.data ?? [];
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
   const [dataError, setDataError] = useState<string | null>(null);
 
   // Two DISTINCT exports, not one with a flag (they are separate services with
@@ -113,7 +117,8 @@ export default function Subscribe() {
   const deleteAccount = useMutation({
     mutationFn: async () => {
       setDataError(null);
-      await apiClient.delete('/api/privacy/account');
+      // Re-authenticate with the current password (BUGS #296).
+      await apiClient.delete('/api/privacy/account', { data: { password: deletePassword } });
     },
     onSuccess: () => logout(),
     onError: (err: unknown) => {
@@ -128,20 +133,17 @@ export default function Subscribe() {
     mutationFn: async (packageId: string) => {
       setBuying(packageId);
       setBuyError(null);
-      const { data: session } = await apiClient.post('/api/stripe/checkout', {
-        package_id: packageId,
-        accepted_terms: true,
-      });
-      return session as { checkout_url: string };
+      // Same helper as Settings -> Credits: sends success_url / cancel_url (Bug #315).
+      return createCreditCheckout(packageId, '/subscribe');
     },
-    onSuccess: ({ checkout_url }) => {
-      window.location.href = checkout_url;
+    onSuccess: (checkoutUrl) => {
+      window.location.href = checkoutUrl;
     },
-    onError: () => {
+    onError: (err: unknown) => {
       setBuying(null);
-      // Stripe may not be configured on this instance yet. Say so and offer the
-      // manual route rather than leaving a dead button.
-      setBuyError('Card checkout is not available right now.');
+      // Stripe may not be configured on this instance yet. Say why (the server's own
+      // message) and offer the manual route rather than leaving a dead button.
+      setBuyError(getApiErrorMessage(err, 'Card checkout is not available right now.'));
     },
   });
 
@@ -329,7 +331,7 @@ export default function Subscribe() {
               </label>
 
               {buyError && (
-                <p className="mt-4 text-center text-sm text-error-600">
+                <p role="alert" className="mt-4 text-center text-sm text-error-600">
                   {buyError}{' '}
                   <a className="underline" href={`mailto:${SUPPORT_EMAIL}?subject=Buy%20credits`}>
                     Email us instead
@@ -398,7 +400,7 @@ export default function Subscribe() {
                   support@content-jumpstart.com
                 </a>
                 . Clients and projects you created stay with the instance. Type{' '}
-                <strong>DELETE</strong> to confirm.
+                <strong>DELETE</strong> and enter your current password to confirm.
               </p>
               <input
                 value={deleteConfirmText}
@@ -406,10 +408,21 @@ export default function Subscribe() {
                 aria-label="Type DELETE to confirm"
                 className="mt-3 w-full rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2"
               />
+              <input
+                type="password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                aria-label="Current password"
+                placeholder="Current password"
+                autoComplete="current-password"
+                className="mt-3 w-full rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2"
+              />
               <div className="mt-3 flex gap-2">
                 <button
                   type="button"
-                  disabled={deleteConfirmText !== 'DELETE' || deleteAccount.isPending}
+                  disabled={
+                    deleteConfirmText !== 'DELETE' || !deletePassword || deleteAccount.isPending
+                  }
                   onClick={() => deleteAccount.mutate()}
                   className="rounded bg-error-600 px-4 py-2 text-sm text-white disabled:opacity-50"
                 >
@@ -420,6 +433,7 @@ export default function Subscribe() {
                   onClick={() => {
                     setConfirmDelete(false);
                     setDeleteConfirmText('');
+                    setDeletePassword('');
                   }}
                   className="rounded border border-neutral-300 dark:border-neutral-700 px-4 py-2 text-sm"
                 >
@@ -430,7 +444,7 @@ export default function Subscribe() {
             </div>
           )}
           {!confirmDelete && dataError && (
-            <p className="mt-4 text-center text-sm text-error-600">{dataError}</p>
+            <p role="alert" className="mt-4 text-center text-sm text-error-600">{dataError}</p>
           )}
         </section>
 

@@ -771,6 +771,17 @@ class ResearchService:
 
             serializable_outputs = convert_paths_to_strings(result.outputs)
 
+            # Bug #307: a run that claims success but produced no output files is a failed
+            # run, never "Completed" (it would be billed and show `{}` to the user). Mark it
+            # failed here so the router's success=False path refunds the credits.
+            if result.success and not serializable_outputs:
+                logger.error(f"Research tool {tool_name} reported success with empty output")
+                result.success = False
+                result.error = (
+                    f"{tool_name.replace('_', ' ').title()} finished without producing any "
+                    "output (empty result). Credits are refunded - please re-run."
+                )
+
             research_result = ResearchResult(
                 id=f"res-{uuid.uuid4().hex[:12]}",
                 user_id=project.user_id,

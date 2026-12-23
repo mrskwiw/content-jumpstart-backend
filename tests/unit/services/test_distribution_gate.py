@@ -21,9 +21,18 @@ def test_short_tweet_is_allowed():
 
 
 def test_long_linkedin_post_is_allowed():
-    # ~1900 chars: over LinkedIn's quality ceiling but under the real API limit, so
-    # the gate must not block it (only Twitter has a listed API char limit).
+    # ~1900 chars: over LinkedIn's quality ceiling but under its real 3,000-char API
+    # limit, so the gate must not block it.
     _gate_compliance("linkedin", "word " * 380)
+
+
+def test_linkedin_length_is_measured_after_escaping():
+    """BUGS #294: LinkedIn receives the escaped commentary (every reserved char gains a
+    backslash), so 1,600 parentheses (1,600 chars raw) are 3,200 chars on the wire."""
+    plain = "word " * 580  # 2,900 chars, no escapes: fine
+    _gate_compliance("linkedin", plain)
+    with pytest.raises(ValueError, match="3000"):
+        _gate_compliance("linkedin", "(" * 1600)
 
 
 def test_excess_hashtags_rejected():

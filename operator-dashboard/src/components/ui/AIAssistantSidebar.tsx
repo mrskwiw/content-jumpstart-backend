@@ -91,6 +91,45 @@ export default function AIAssistantSidebar() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isOpen, closeDrawer]);
 
+  // Bug #305: opening the drawer moves focus into it (the message box when there is
+  // one). The drawer fades in via a visibility transition, so a focus() on the very
+  // first frame can still hit `visibility: hidden`; retry once after a short delay.
+  useEffect(() => {
+    if (!isOpen) return;
+    const focusDrawer = () => {
+      const drawer = drawerRef.current;
+      if (!drawer || drawer.contains(document.activeElement)) return;
+      (drawer.querySelector<HTMLElement>('textarea') ?? drawer).focus();
+    };
+    focusDrawer();
+    const timer = window.setTimeout(focusDrawer, 60);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
+
+  /** Bug #305: keep Tab / Shift+Tab inside the open drawer (it overlays the page). */
+  const trapTab = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab' || !drawerRef.current) return;
+    const focusable = Array.from(
+      drawerRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    if (focusable.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === drawerRef.current)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }, []);
+
   useEffect(() => {
     if (isOpen && suggestions.length === 0) {
       loadContextSuggestions();
@@ -252,8 +291,11 @@ export default function AIAssistantSidebar() {
         id="ai-assistant-drawer"
         role="dialog"
         aria-label="AI Assistant"
+        aria-modal="true"
+        tabIndex={-1}
+        onKeyDown={trapTab}
         aria-hidden={!isOpen}
-        className={`fixed right-0 top-0 z-30 h-full w-96 transform bg-white dark:bg-neutral-900 shadow-2xl transition-[transform,visibility] duration-300 ${
+        className={`fixed right-0 top-0 z-30 h-full w-96 transform outline-none bg-white dark:bg-neutral-900 shadow-2xl transition-[transform,visibility] duration-300 ${
           isOpen ? 'visible translate-x-0' : 'invisible translate-x-full'
         }`}
       >

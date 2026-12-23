@@ -10,6 +10,9 @@ export type { BadgeProps } from './Badge';
 export { Button, buttonVariants } from './Button';
 export type { ButtonProps } from './Button';
 
+export { QueryErrorState } from './QueryErrorState';
+export type { QueryErrorStateProps } from './QueryErrorState';
+
 export {
   Card,
   CardHeader,

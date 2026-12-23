@@ -121,6 +121,13 @@ async def lifespan(app: FastAPI):
     if check_startup_configuration(debug_mode=app_settings.DEBUG_MODE):
         print(">> WARNING: email verification is enforced but no email transport is configured")
 
+    # Bug #306: loud boot warning when the media webhook secret is missing.
+    from backend.services.media.orchestrator import check_webhook_secret_configured
+
+    _webhook_warning = check_webhook_secret_configured()
+    if _webhook_warning:
+        print(f">> WARNING: {_webhook_warning}")
+
     print(
         f">> Rate Limits: {app_settings.RATE_LIMIT_REQUESTS_PER_MINUTE} req/min, {app_settings.RATE_LIMIT_TOKENS_PER_MINUTE} tokens/min"
     )
@@ -754,6 +761,22 @@ async def account_suspended_handler(request: Request, exc: AccountSuspendedError
             ),
             "account_state": exc.state,
         },
+    )
+
+
+from backend.services.credit_service import CreditPoolBusyError  # noqa: E402
+
+
+@app.exception_handler(CreditPoolBusyError)
+async def credit_pool_busy_handler(request: Request, exc: CreditPoolBusyError):
+    """A spend kept losing races for the shared credit pool → 503, retryable.
+
+    Not 402: the pool has the credits; the request just needs another try.
+    """
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(exc)},
+        headers={"Retry-After": "1"},
     )
 
 

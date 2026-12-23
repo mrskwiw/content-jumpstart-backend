@@ -2,6 +2,10 @@ import { ResearchResult } from '@/types/domain';
 import { X, Download, FileText, Code2, Info, Loader2 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { researchApi } from '@/api/research';
+import { StructuredData } from './StructuredData';
+import { formatDuration } from '@/utils/researchFormat';
+import { getErrorStatus } from '@/utils/apiError';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 
 interface ResultDetailModalProps {
   result: ResearchResult;
@@ -23,6 +27,10 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
   const [previewLoading, setPreviewLoading] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
+  // An empty `data` object (no structured fields saved) falls back to the raw outputs.
+  const dataHasKeys = result.data !== null && result.data !== undefined && Object.keys(result.data).length > 0;
+  const payload = dataHasKeys ? result.data : result.outputs;
+  const hasData = payload !== null && payload !== undefined && Object.keys(payload).length > 0;
   const previewFormat = pickPreviewFormat(result.outputs ?? {});
 
   // Data-fetch effect: loads preview content from the research API and
@@ -47,7 +55,13 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setPreviewError(err instanceof Error ? err.message : 'Failed to load preview');
+          // Never surface the raw transport error. A 404 means the file expired; anything
+          // else (network, 5xx) is transient, so the user is told to retry.
+          setPreviewError(
+            getErrorStatus(err) === 404
+              ? 'The formatted report is no longer available'
+              : "Couldn't load the formatted report — try again"
+          );
           setPreviewLoading(false);
         }
       });
@@ -85,20 +99,25 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <AccessibleOverlay
+      open
+      onClose={onClose}
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+    >
       <div className="bg-white dark:bg-neutral-900 rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-neutral-700">
           <div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
+            <OverlayTitle className="text-xl font-bold text-gray-900 dark:text-gray-100">
               {result.toolLabel || 'Research Result'}
-            </h2>
+            </OverlayTitle>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
               {new Date(result.createdAt).toLocaleString()}
             </p>
           </div>
           <button
             onClick={onClose}
+            aria-label="Close"
             className="p-2 hover:bg-gray-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
           >
             <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />
@@ -150,12 +169,18 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
                   <div className="space-y-2">
                     {previewError && (
                       <p className="text-xs text-amber-600 dark:text-amber-400">
-                        {previewError} — showing structured data instead.
+                        {previewError} — showing the saved data instead.
                       </p>
                     )}
-                    <pre className="whitespace-pre-wrap rounded-lg bg-gray-50 p-4 text-sm text-gray-800 dark:bg-neutral-800 dark:text-gray-100">
-                      {JSON.stringify(result.data ?? result.outputs ?? {}, null, 2)}
-                    </pre>
+                    <div className="rounded-lg bg-gray-50 p-4 dark:bg-neutral-800">
+                      {hasData ? (
+                        <StructuredData value={payload} />
+                      ) : (
+                        <p className="text-sm text-gray-500 dark:text-gray-400">
+                          No data was returned for this run.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -163,7 +188,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
             {activeTab === 'data' && (
               <div className="bg-gray-50 dark:bg-neutral-800 rounded-lg p-4">
                 <pre className="text-sm text-gray-900 dark:text-gray-100 overflow-auto">
-                  {JSON.stringify(result.data || result.outputs || {}, null, 2)}
+                  {JSON.stringify(payload ?? {}, null, 2)}
                 </pre>
               </div>
             )}
@@ -172,7 +197,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
                 <MetadataRow label="Status" value={result.status || '—'} />
                 <MetadataRow
                   label="Duration"
-                  value={result.durationSeconds ? `${result.durationSeconds}s` : '—'}
+                  value={formatDuration(result.durationSeconds)}
                 />
                 <MetadataRow
                   label="Business Price"
@@ -198,7 +223,7 @@ export function ResultDetailModal({ result, onClose }: ResultDetailModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 

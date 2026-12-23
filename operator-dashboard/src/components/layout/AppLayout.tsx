@@ -3,10 +3,13 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import ThemeToggle from '@/components/ui/ThemeToggle';
+import PendingInvitesBadge from '@/components/layout/PendingInvitesBadge';
 import AIAssistantSidebar from '@/components/ui/AIAssistantSidebar';
 import { creditsApi } from '@/api/credits';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { usePreferences, useAutoRefreshInterval } from '@/hooks/usePreferences';
+import { shouldRetryQuery } from '@/providers/queryClient';
 
 const navItems = [
   { to: '/dashboard', label: 'Overview', icon: PanelsTopLeft, end: true },
@@ -35,18 +38,17 @@ const researchToolsItems = [
 export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { compactView } = usePreferences();
+  const pollMs = useAutoRefreshInterval(30000);
 
-  // Fetch credit balance — only when authenticated; don't retry on 401 (token expired)
+  // Fetch credit balance — only when authenticated; never retried on a 4xx
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
     enabled: !!user,
-    refetchInterval: 30000,
-    retry: (failureCount, error) => {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      if (status === 401 || status === 403) return false;
-      return failureCount < 2;
-    },
+    refetchInterval: pollMs,
+    // Bug #301: never retry a 4xx (401/403 token expired, 429 rate-limited).
+    retry: shouldRetryQuery,
   });
 
   const handleLogout = async () => {
@@ -60,7 +62,14 @@ export default function AppLayout() {
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50 dark:bg-neutral-950">
+    <div data-testid="app-layout-root" className={`min-h-screen bg-neutral-50 dark:bg-neutral-950${compactView ? ' compact' : ''}`}>
+      {/* Bug #305: first focusable element - lets keyboard users bypass the header and nav. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-700 focus:shadow-lg focus:ring-2 focus:ring-primary-500 dark:focus:bg-neutral-900 dark:focus:text-primary-300"
+      >
+        Skip to main content
+      </a>
       <header className="border-b border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900">
         <div className="mx-auto flex h-14 items-center justify-between px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2">
@@ -88,6 +97,7 @@ export default function AppLayout() {
                 )}
               </div>
             )}
+            {user && <PendingInvitesBadge refetchInterval={pollMs} />}
             <Button
               variant="outline"
               size="sm"
@@ -191,7 +201,7 @@ export default function AppLayout() {
             </div>
           </nav>
         </aside>
-        <main className="flex-1">
+        <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </main>
       </div>

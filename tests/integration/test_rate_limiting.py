@@ -5,8 +5,6 @@ Tests actual rate limit enforcement, headers, reset behavior, and Redis storage.
 """
 
 import pytest
-import time
-from fastapi.testclient import TestClient
 
 
 @pytest.fixture
@@ -100,16 +98,20 @@ class TestRateLimitEnforcement:
         )
         assert response.status_code == 429
 
-    def test_projects_list_standard_rate_limiting(self, client, test_user, auth_headers):
-        """Test standard rate limiting on /api/projects (100 requests per hour)"""
-        # Make 100 requests
-        for i in range(100):
+    def test_projects_list_read_tier_rate_limiting(self, client, test_user, auth_headers):
+        """Bug #301: /api/projects is on the cheap read tier (600/minute per user)"""
+        from backend.utils.http_rate_limiter import READ_LIMIT
+
+        assert READ_LIMIT == "600/minute"
+        for i in range(600):
             response = client.get("/api/projects", headers=auth_headers)
             assert response.status_code != 429, f"Request {i+1} was rate limited"
 
-        # 101st request should be rate limited
+        # 601st request in the same minute is rate limited, and the 429 says so.
         response = client.get("/api/projects", headers=auth_headers)
         assert response.status_code == 429
+        assert response.headers["X-RateLimit-Limit"] == "600"
+        assert 0 < int(response.headers["Retry-After"]) <= 60
 
     def test_posts_list_lenient_rate_limiting(self, client, test_user, auth_headers):
         """Test lenient rate limiting on /api/posts (1000 requests per hour)"""
@@ -205,19 +207,20 @@ class TestRateLimitIsolation:
         # This test verifies the key function logic, actual multi-IP testing requires network setup.
 
     def test_different_users_same_ip_independent_limits(self, client, test_user, auth_headers):
-        """Test that different users on same IP have independent user-based limits"""
-        # This test verifies user-based rate limiting (projects endpoint)
-        # Make 100 requests as user 1
-        for _ in range(100):
-            response = client.get("/api/projects", headers=auth_headers)
-            assert response.status_code != 429
+        """Test that different users on same IP have independent user-based limits.
 
-        # 101st request should be rate limited
-        response = client.get("/api/projects", headers=auth_headers)
-        assert response.status_code == 429
+        Covered end-to-end (two real users, one TestClient IP) by
+        tests/integration/test_rate_limit_bug301.py::TestPerUserKeying (Bug #301 - the
+        per-user key was never populated, so this used to be per-IP). Here: the key
+        function returns a user key once get_current_user has run.
+        """
+        from unittest.mock import Mock
 
-        # In real scenario, different user would have separate limit
-        # This test verifies the key function includes user ID
+        from backend.utils.http_rate_limiter import get_user_id_or_ip
+
+        request = Mock()
+        request.state.user = Mock(id=test_user.id)
+        assert get_user_id_or_ip(request) == f"user:{test_user.id}"
 
 
 class TestCompositeKeyVPNBypassPrevention:

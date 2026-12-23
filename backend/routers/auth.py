@@ -5,6 +5,7 @@ Authentication router - login, refresh token, user creation.
 import os
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from pydantic import ValidationError
 from backend.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -43,7 +44,14 @@ from backend.utils.auth import (
     verify_password,
     verify_token_type,
 )
-from backend.utils.http_rate_limiter import strict_limiter, standard_limiter
+from backend.utils.http_rate_limiter import (
+    get_login_email_ip_key,
+    get_login_email_key,
+    login_email_fingerprint,
+    reserve_login_mfa_attempt,
+    strict_limiter,
+    standard_limiter,
+)
 from backend.config import settings
 from backend.utils.logger import logger
 
@@ -97,14 +105,56 @@ def _verification_link(user_id: str) -> str:
     return f"{base}/verify-email?token={token}"
 
 
+async def bind_login_email(request: Request) -> None:
+    """
+    Record the submitted login email's fingerprint for the login limits (Bug #301).
+
+    FastAPI resolves dependencies before the slowapi wrapper evaluates the route's
+    limits, so this stores ``request.state.login_email_fingerprint`` for
+    ``get_login_email_ip_key`` / ``get_login_email_key`` to read. There is deliberately
+    no account lookup: the keys depend only on what was submitted, so the limit answers
+    identically for existing and unknown emails and cannot enumerate accounts.
+
+    Args:
+        request: The login request; its JSON body is already cached by Starlette.
+    """
+    try:
+        payload = await request.json()
+    except ValueError:
+        # Not JSON: FastAPI rejects the body with a 422 before the route (and so its
+        # slowapi wrapper) runs, so the attempt is NOT counted against any login limit.
+        # Nothing is lost: a 422 never reaches the credential check.
+        return
+    try:
+        login_data = LoginRequest.model_validate(payload)
+    except ValidationError:
+        # Invalid body: the same 422 before the route runs; not counted either.
+        return
+    request.state.login_email_fingerprint = login_email_fingerprint(str(login_data.email))
+
+
 @router.post("/login", response_model=TokenResponse)
-@strict_limiter.limit("10/hour")  # TR-004: Prevent brute force attacks
-async def login(request: Request, login_data: LoginRequest, db: Session = Depends(get_db)):
+# TR-004 / Bug #301: keyed by the SUBMITTED email (never by whether an account exists,
+# so the limit is no enumeration oracle): 10/hour per (email, IP), a looser 50/hour per
+# email across all IPs (one attacker IP cannot lock the owner out), and 30/hour per
+# client IP as a spray guard across emails. Same Limiter instance on purpose: slowapi
+# only evaluates the outermost wrapper, which checks every limit registered for the route.
+@strict_limiter.limit("10/hour", key_func=get_login_email_ip_key)
+@strict_limiter.limit("50/hour", key_func=get_login_email_key)
+@strict_limiter.limit("30/hour")
+async def login(
+    request: Request,
+    login_data: LoginRequest,
+    db: Session = Depends(get_db),
+    _email: None = Depends(bind_login_email),
+):
     """
     Login with email and password.
     Returns access and refresh tokens.
 
-    Rate limit: 10/hour per IP (prevents brute force password attacks)
+    Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
+    across all IPs, and 30/hour per client IP across all emails. Second-factor code
+    attempts are capped separately at 10/hour per account across all IPs.
     """
     # Get user by email
     user = crud.get_user_by_email(db, login_data.email)
@@ -146,6 +196,17 @@ async def login(request: Request, login_data: LoginRequest, db: Session = Depend
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="MFA code required",
+            )
+        # Bug #301: code attempts are capped per ACCOUNT across IPs (the per-email login
+        # cap is looser). Reserved atomically before verifying, so concurrent guesses
+        # cannot slip past, and an exhausted budget refuses even a right code -
+        # otherwise the guessing would simply carry on.
+        retry_after = reserve_login_mfa_attempt(str(user.id))
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many MFA code attempts. Please try again later.",
+                headers={"Retry-After": str(retry_after)},
             )
         if not mfa_service.verify_credential(user, login_data.totp_code):
             logger.warning(f"AUTH: invalid MFA code for {user.email}")

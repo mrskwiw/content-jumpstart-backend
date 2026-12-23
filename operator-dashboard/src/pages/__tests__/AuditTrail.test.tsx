@@ -33,7 +33,7 @@ jest.mock('@/api/audit', () => ({
       avgEventsPerDay: 142,
       retentionDays: 90,
     }),
-    exportUrl: jest.fn(() => '/api/audit/export.csv'),
+    download: jest.fn(async () => new Blob(['x'])),
   },
 }));
 

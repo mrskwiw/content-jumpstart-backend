@@ -789,7 +789,8 @@ class TestExportEndpoint:
         client_for_user_a,
         db_session,
     ):
-        """Bug #252: crud.get_project() is wrapped in a 10-minute TTL cache. The
+        """Bug #252: crud.get_project() was wrapped in a 10-minute TTL cache (removed
+        for Bug #295; this test stays as a regression guard on the export path). The
         export endpoint used to fetch the project via that cache and db.merge()
         the result into its session — if the project had already been cached
         (e.g. by an earlier wizard step) while it still had zero runs, that stale
@@ -801,8 +802,9 @@ class TestExportEndpoint:
         Reproduce the exact trigger sequence and assert the run survives.
         """
         from backend.services import crud
+        from backend.utils.query_cache import clear_cache
 
-        crud.get_project.cache_clear()
+        clear_cache()
         try:
             # Prime the cache while the project genuinely has zero runs — this
             # is exactly what an earlier wizard step (e.g. template validation)
@@ -841,7 +843,7 @@ class TestExportEndpoint:
             db_session.expire_all()
             assert db_session.query(Run).filter(Run.id == run.id).first() is not None
         finally:
-            crud.get_project.cache_clear()
+            clear_cache()
 
     def test_export_unauthorized_project(
         self, client, auth_headers_user_b, project_with_brief, db_session
@@ -1155,6 +1157,53 @@ class TestProjectStatusLifecycleBug273:
         )
         db_session.expire_all()
         assert db_session.get(Project, project_with_brief.id).status == "qa"
+
+    @pytest.mark.parametrize("prior", ["exported", "delivered"])
+    def test_successful_regeneration_keeps_exported_and_delivered(
+        self, prior, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        """BUGS #302: new posts don't erase the export/delivery record."""
+        project_with_brief.status = "generating"
+        run = Run(id=f"run-302-{prior}", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 2, "placeholder_count": 0, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+            prior_status=prior,
+        )
+        db_session.expire_all()
+        assert db_session.get(Project, project_with_brief.id).status == prior
+
+    def test_finished_run_records_completed_at(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        """BUGS #302: 'Last successful run' reads completed_at, which was never written."""
+        project_with_brief.status = "generating"
+        run = Run(id="run-302-done", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            result={"posts_created": 2, "placeholder_count": 0, "output_dir": "x"},
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=2,
+            prior_status="draft",
+        )
+        db_session.expire_all()
+        finished = db_session.get(Run, run.id)
+        assert finished.status == "succeeded"
+        assert finished.completed_at is not None
 
     def test_failed_run_restores_prior_status(
         self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch

@@ -13,12 +13,8 @@ New capabilities:
 import asyncio
 import sys
 
-from dotenv import load_dotenv
-
-# Load environment variables from .env file
-load_dotenv()
-
 import click
+from dotenv import load_dotenv
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -481,7 +477,7 @@ def export(session, output):
 
     # Export conversation
     try:
-        markdown = manager.export_conversation_markdown(session, output_path=Path(output))
+        manager.export_conversation_markdown(session, output_path=Path(output))
         console.print(f"[green]✅ Conversation exported to {output}[/green]")
 
         # Show summary
@@ -578,5 +574,15 @@ def summary(session):
         console.print(f"  Duration: {summary_data['duration']}")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """CLI entry point: load ``.env`` then dispatch.
+
+    ``.env`` is loaded here, not at import time, so importing this module (e.g. from
+    tests) never leaks the developer's environment into the importing process.
+    """
+    load_dotenv()
     cli()
+
+
+if __name__ == "__main__":
+    main()

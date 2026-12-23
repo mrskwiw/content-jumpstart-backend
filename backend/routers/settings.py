@@ -1,14 +1,16 @@
 """API endpoints for user settings and integrations"""
 
+import os
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..services import settings_service
+from ..services import audit_service, settings_service
 from backend.middleware.auth_dependency import get_current_user
 from ..models.user import User
+from backend.utils.http_rate_limiter import WRITE_LIMIT, standard_limiter
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -58,7 +60,10 @@ class TestConnectionRequest(BaseModel):
     """Test web search connection"""
 
     provider: str = Field(..., description="Provider to test: brave, tavily, or serpapi")
-    api_key: str = Field(..., description="API key to test")
+    api_key: Optional[str] = Field(
+        default=None,
+        description="API key to test. Omit to test the key already saved for this account.",
+    )
 
     class Config:
         json_schema_extra = {
@@ -98,6 +103,10 @@ class IntegrationStatusResponse(BaseModel):
     tavily: bool = Field(..., description="Whether Tavily is configured")
     serpapi: bool = Field(..., description="Whether SerpAPI is configured")
     dataforseo: bool = Field(..., description="Whether DataForSEO Trends fallback is configured")
+    anthropic: bool = Field(
+        default=False,
+        description="Whether the platform's Anthropic key (the generation engine) is configured",
+    )
 
     class Config:
         json_schema_extra = {
@@ -162,6 +171,15 @@ async def update_web_search_config(
         tavily_api_key=update.tavily_api_key,
         serpapi_api_key=update.serpapi_api_key,
     )
+    audit_service.record(
+        db,
+        current_user,
+        action="Updated web search settings",
+        action_type="update",
+        resource_type="settings",
+        resource_name="Web search",
+        details=f"Provider: {update.provider}",
+    )
 
     return WebSearchConfigResponse(
         provider=config["provider"],
@@ -172,15 +190,20 @@ async def update_web_search_config(
 
 
 @router.post("/web-search/test", response_model=TestConnectionResponse)
+# With no saved key the test falls back to the instance env key, so it is metered.
+@standard_limiter.limit(WRITE_LIMIT)
 async def test_web_search_connection(
+    request: Request,
     test_request: TestConnectionRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """
     Test web search API connection.
 
-    Makes a test query to verify the API key works.
-    Does not save the key - use update endpoint to save.
+    Makes a test query to verify the API key works. The key is the one in the request
+    or, when omitted, the one already saved for this account (Bug #317), so a saved key
+    can be tested without retyping it. Never saves anything - use the update endpoint.
     """
     from src.utils.web_search import WebSearchClient
 
@@ -190,9 +213,19 @@ async def test_web_search_connection(
             detail="Provider must be 'brave', 'tavily', or 'serpapi' for testing",
         )
 
+    api_key = (test_request.api_key or "").strip()
+    if not api_key:
+        stored = settings_service.get_web_search_config(db, current_user.id)
+        api_key = str(stored.get(f"{test_request.provider}_api_key") or "")
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No {test_request.provider.title()} API key is saved; enter one to test it",
+        )
+
     try:
-        # Create temporary client with provided key
-        client = WebSearchClient(provider=test_request.provider, api_key=test_request.api_key)
+        # Create temporary client with the key under test
+        client = WebSearchClient(provider=test_request.provider, api_key=api_key)
 
         # Test search
         response = client.search("test query", max_results=5)
@@ -249,6 +282,14 @@ async def delete_web_search_key(
             detail=f"No API key found for {provider}",
         )
 
+    audit_service.record(
+        db,
+        current_user,
+        action="Deleted web search API key",
+        action_type="delete",
+        resource_type="settings",
+        resource_name=f"{provider.title()} API key",
+    )
     return {"message": f"{provider.title()} API key deleted successfully"}
 
 
@@ -284,4 +325,7 @@ async def get_integrations_status(
         tavily=tavily_configured,
         serpapi=serpapi_configured,
         dataforseo=dataforseo_configured,
+        anthropic=bool(
+            getattr(app_settings, "ANTHROPIC_API_KEY", "") or os.getenv("ANTHROPIC_API_KEY")
+        ),
     )

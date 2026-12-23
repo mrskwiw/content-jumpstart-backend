@@ -13,6 +13,7 @@ const Login = lazyWithRetry(() => import('@/pages/Login'));
 const ForgotPassword = lazyWithRetry(() => import('@/pages/ForgotPassword'));
 const ResetPassword = lazyWithRetry(() => import('@/pages/ResetPassword'));
 const VerifyEmail = lazyWithRetry(() => import('@/pages/VerifyEmail'));
+const NotFound = lazyWithRetry(() => import('@/pages/NotFound'));
 const PortfolioNotice = lazyWithRetry(() => import('@/pages/PortfolioNotice'));
 const Subscribe = lazyWithRetry(() => import('@/pages/Subscribe'));
 const Overview = lazyWithRetry(() => import('@/pages/Overview'));
@@ -196,7 +197,7 @@ export const router = createBrowserRouter([
   },
   {
     path: '*',
-    element: <Navigate to="/" replace />,
+    element: withSuspense(NotFound),
   },
 ]);
 

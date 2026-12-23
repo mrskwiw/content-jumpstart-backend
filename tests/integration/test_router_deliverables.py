@@ -415,6 +415,23 @@ class TestMarkAsDelivered:
         assert db_deliverable.status == "delivered"
         assert db_deliverable.delivered_at is not None
 
+    def test_mark_delivered_moves_project_to_delivered(
+        self, client, auth_headers_user_a, deliverable_for_user_a, project_for_user_a, db_session
+    ):
+        """BUGS #302: delivering a deliverable advances its project to 'delivered'."""
+        project_for_user_a.status = "exported"
+        db_session.commit()
+
+        response = client.patch(
+            f"/api/deliverables/{deliverable_for_user_a.id}/mark-delivered",
+            headers=auth_headers_user_a,
+            json={},
+        )
+
+        assert response.status_code == 200
+        db_session.expire_all()
+        assert db_session.get(Project, project_for_user_a.id).status == "delivered"
+
     def test_mark_delivered_ignores_client_timestamp(
         self, client, auth_headers_user_a, deliverable_for_user_a, db_session
     ):

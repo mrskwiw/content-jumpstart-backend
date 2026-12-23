@@ -19,8 +19,11 @@ import { deleteClient, exportClientData, downloadClientData } from '@/api/privac
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
-import { Button, Card, CardContent, Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui';
+import { Button, Card, CardContent, QueryErrorState, Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui';
 import { QuickActionsDropdown } from '@/components/ui/QuickActionsDropdown';
+
+/** Shown in place of a project-derived metric whose query failed - never a misleading 0 (Bug #301). */
+const UNAVAILABLE = '—';
 
 interface ClientWithMetrics {
   id: string;
@@ -81,12 +84,13 @@ export default function Clients() {
 
 
   // Fetch data
-  const { data: clients = [] } = useQuery({
+  const clientsQuery = useQuery({
     queryKey: ['clients', showArchived],
     queryFn: () => clientsApi.list(showArchived),
   });
+  const clients = useMemo(() => clientsQuery.data ?? [], [clientsQuery.data]);
 
-  const { data: projectsResponse } = useQuery({
+  const projectsQuery = useQuery({
     // Per-client metrics are derived from this list, so fetch the server max (100)
     // rather than the default page of 20 (BUGS #267). Past 100 projects this needs
     // server-side per-client counts.
@@ -94,7 +98,15 @@ export default function Clients() {
     queryFn: () => projectsApi.list({ page_size: 100 }),
   });
 
-  const projects = projectsResponse?.items ?? [];
+  const projects = useMemo(() => projectsQuery.data?.items ?? [], [projectsQuery.data]);
+
+  // Bug #301: a failed (e.g. rate-limited) load must not render as "No clients
+  // found" or zero metrics. A failed client list replaces the page body with an
+  // error + Retry; a failed project list keeps the clients visible but shows its
+  // own error and renders the project-derived metrics as unavailable, not 0.
+  const clientsFailed = clientsQuery.isError;
+  const metricsFailed = projectsQuery.isError;
+  const metric = (value: number | string): number | string => (metricsFailed ? UNAVAILABLE : value);
 
   // Calculate metrics for each client
   const clientsWithMetrics: ClientWithMetrics[] = useMemo(() => {
@@ -180,10 +192,11 @@ export default function Clients() {
   };
 
   // Calculate summary stats
-  const totalClients = filteredClients.length;
-  const activeClients = filteredClients.filter(c => c.activeProjects > 0).length;
+  // Totals come from the full list, not the search/status-filtered view (Bug #307).
+  const totalClients = clientsWithMetrics.length;
+  const activeClients = clientsWithMetrics.filter(c => c.activeProjects > 0).length;
   const avgProjectsPerClient = totalClients > 0
-    ? Math.round(filteredClients.reduce((sum, c) => sum + c.totalProjects, 0) / totalClients * 10) / 10
+    ? Math.round(clientsWithMetrics.reduce((sum, c) => sum + c.totalProjects, 0) / totalClients * 10) / 10
     : 0;
 
   return (
@@ -210,6 +223,28 @@ export default function Clients() {
         </div>
       </header>
 
+      {clientsFailed ? (
+        <QueryErrorState
+          title="Couldn't load your clients"
+          error={clientsQuery.error}
+          onRetry={() => {
+            void clientsQuery.refetch();
+            if (metricsFailed) void projectsQuery.refetch();
+          }}
+          retrying={clientsQuery.isFetching}
+        />
+      ) : (
+      <>
+      {metricsFailed && (
+        <QueryErrorState
+          title="Couldn't load project metrics"
+          error={projectsQuery.error}
+          onRetry={() => {
+            void projectsQuery.refetch();
+          }}
+          retrying={projectsQuery.isFetching}
+        />
+      )}
       {/* Summary Stats */}
       <div className="grid gap-4 md:grid-cols-4">
         <Card>
@@ -234,7 +269,7 @@ export default function Clients() {
               </div>
               <div>
                 <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Active Clients</div>
-                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{activeClients}</div>
+                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{metric(activeClients)}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">with ongoing work</div>
               </div>
             </div>
@@ -249,7 +284,7 @@ export default function Clients() {
               </div>
               <div>
                 <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Avg Projects</div>
-                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{avgProjectsPerClient}</div>
+                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{metric(avgProjectsPerClient)}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">per client</div>
               </div>
             </div>
@@ -263,6 +298,7 @@ export default function Clients() {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
           <input
             type="text"
+            aria-label="Search clients"
             placeholder="Search clients by name or email..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -271,6 +307,7 @@ export default function Clients() {
         </div>
 
         <select
+          aria-label="Filter by status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-4 py-2 text-sm font-medium hover:bg-neutral-50 dark:hover:bg-neutral-700 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
@@ -325,11 +362,15 @@ export default function Clients() {
                   <TableCell colSpan={6} className="text-center py-12">
                     <div className="flex flex-col items-center">
                       <Users className="h-12 w-12 text-neutral-300 dark:text-neutral-600 mb-2" />
-                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">No clients found</p>
+                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                        {showArchived && !searchQuery && statusFilter === 'all' ? 'No archived clients' : 'No clients found'}
+                      </p>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">
                         {searchQuery || statusFilter !== 'all'
                           ? 'Try adjusting your filters'
-                          : 'Add your first client to get started'}
+                          : showArchived
+                            ? 'Archived clients will appear here'
+                            : 'Add your first client to get started'}
                       </p>
                     </div>
                   </TableCell>
@@ -375,16 +416,18 @@ export default function Clients() {
                     </TableCell>
                     <TableCell>
                       <div className="text-sm text-neutral-900 dark:text-neutral-100">
-                        <span className="font-semibold">{client.totalProjects}</span> total
+                        <span className="font-semibold">{metric(client.totalProjects)}</span> total
                       </div>
-                      {client.activeProjects > 0 && (
+                      {!metricsFailed && client.activeProjects > 0 && (
                         <div className="text-xs text-amber-600 dark:text-amber-400">
                           {client.activeProjects} active
                         </div>
                       )}
                     </TableCell>
                     <TableCell className="text-neutral-500 dark:text-neutral-400">
-                      {client.lastActivity ? (
+                      {metricsFailed ? (
+                        UNAVAILABLE
+                      ) : client.lastActivity ? (
                         formatDistanceToNow(client.lastActivity, { addSuffix: true })
                       ) : (
                         <span className="text-neutral-400 dark:text-neutral-500">No activity</span>
@@ -470,6 +513,8 @@ export default function Clients() {
         <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center">
           Showing {filteredClients.length} of {clientsWithMetrics.length} client{clientsWithMetrics.length !== 1 ? 's' : ''}
         </div>
+      )}
+      </>
       )}
 
       {/* Delete Client Dialog */}

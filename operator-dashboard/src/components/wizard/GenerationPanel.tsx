@@ -1,3 +1,4 @@
+import { useAutoRefreshInterval } from '@/hooks/usePreferences';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -12,7 +13,12 @@ import { TokenUsageDisplay } from '@/components/costs';
 import { creditsPerPost, CREDITS_PER_IMAGE_CAPTION } from '@/config/pricing';
 import { mediaApi } from '@/api/media';
 import type { ImagePostsChoice } from './ImagePostsSelector';
-import { clearImagePostsRequest, imagePostsRequest } from '@/utils/imagePostsRequest';
+import {
+  clearImagePostsRequest,
+  freshImagePostsRequest,
+  imagePostsRequest,
+} from '@/utils/imagePostsRequest';
+import { shouldRetryQuery } from '@/providers/queryClient';
 
 interface Props {
   projectId: string;
@@ -58,6 +64,7 @@ function imagePostsError(e: unknown): string {
 
 
 export function GenerationPanel({ projectId, clientId, templateQuantities, customTopics, targetPlatform, imagePosts, onStarted }: Props) {
+  const pollMs = useAutoRefreshInterval(30000);
   const [runId, setRunId] = useState<string | null>(null);
   const [pollingEnabled, setPollingEnabled] = useState(false);
   // timedOut feeds into isTerminal so the safety timeout also releases the button
@@ -72,16 +79,13 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { onStartedCalledRef.current = false; setTimedOut(false); }, [runId]);
 
-  // Fetch credit balance — don't retry on 401/403 (token expired; avoids console spam)
+  // Fetch credit balance — never retried on a 4xx (expired token, rate limit)
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
-    refetchInterval: 30000,
-    retry: (failureCount, error) => {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      if (status === 401 || status === 403) return false;
-      return failureCount < 2;
-    },
+    refetchInterval: pollMs,
+    // Bug #301: never retry a 4xx (401/403 token expired, 429 rate-limited).
+    retry: shouldRetryQuery,
   });
 
   // Calculate total posts and credit cost. Bug #246/#247: was a flat 20
@@ -163,9 +167,9 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       captions: imagePosts.captions,
       topics: customTopics ?? [],
     };
-    // The duplicate 409 already forgot this tab's request; an unkeyed clear here would
-    // drop another tab's same-input request and lose its key (final review).
-    imagePostsRequest(input, true);
+    // Always a new key: adopting another tab's stored one for this input would replay
+    // that tab's batch instead of making a new one (BUGS #294).
+    freshImagePostsRequest(input);
     void createImages();
   }, [imagePosts, projectId, customTopics, createImages]);
 
@@ -256,7 +260,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4 shadow-sm">
       <div className="flex items-center justify-between">
         <div className="flex-1">
-          <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Generate All</h3>
+          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Generate All</h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
             {statusMessage || 'Run full batch generation for this project.'}
           </p>

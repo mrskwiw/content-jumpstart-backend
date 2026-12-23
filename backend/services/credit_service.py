@@ -13,7 +13,7 @@ Handles:
 import uuid
 from typing import Dict, List, Optional
 
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 
 from backend.models import CreditLot, CreditPackage, CreditTransaction, User
@@ -26,12 +26,23 @@ class InsufficientCreditsError(Exception):
     pass
 
 
+class CreditPoolBusyError(Exception):
+    """Raised when a spend kept losing races for the shared pool; retrying will work.
+
+    Deliberately NOT an :class:`InsufficientCreditsError`: the pool has the credits,
+    so the API answers 503 "try again" (main.py), not 402.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Credits are busy — try again in a moment.")
+
+
 # ── Credit lots (S-01.4b-ii) ──────────────────────────────────────────────────
 # Credits are held as FEFO lots (backend/services/credit_lots.py): subscription
 # allowance rolls over 30 days then expires; top-ups never expire. `credit_balance`
 # on User is kept as a CACHED SUM of live lot remaining so the ~30 existing readers
-# and the API contract are unchanged. All mutators below run under the User row
-# FOR UPDATE lock (the invariant consume_fefo requires — Decision #201).
+# and the API contract are unchanged. Mutators take the User row FOR UPDATE lock;
+# lot rows themselves are only ever written with atomic SQL UPDATEs (credit_lots).
 
 
 def _has_lots(db: Session, user_id: str) -> bool:
@@ -69,6 +80,60 @@ def live_balance(db: Session, user_id: str) -> int:
         user = db.query(User).filter(User.id == user_id).first()
         return user.credit_balance if user else 0
     return credit_lots.available_balance(db, user_id)
+
+
+def _legacy_user_ids(db: Session) -> List[str]:
+    """Active users with a flat balance but no lots yet (not migrated)."""
+    return [
+        uid
+        for (uid,) in db.query(User.id)
+        .filter(User.is_active.is_(True), User.credit_balance > 0)
+        .filter(~db.query(CreditLot.id).filter(CreditLot.user_id == User.id).exists())
+        .all()
+    ]
+
+
+def pool_balance(db: Session) -> int:
+    """Spendable credits for the WHOLE instance (Bug #316: one shared pool).
+
+    Live lot sum across every user (purchased/refunded/granted credits stay in the
+    pool even if their owner is later deactivated), plus the flat
+    ``credit_balance`` of ACTIVE users not migrated to lots yet. Inactive accounts
+    that never transacted (self-registered, not yet approved, holding only welcome
+    credits) are excluded so registering accounts cannot inflate the pool. This is the
+    figure the header, Settings -> Credits and /subscribe show, and the one every
+    spend is checked against.
+    """
+    total = credit_lots.pool_available(db)
+    legacy = db.query(User.credit_balance).filter(User.id.in_(_legacy_user_ids(db))).all()
+    return total + sum(int(balance or 0) for (balance,) in legacy)
+
+
+def pool_totals(db: Session) -> Dict[str, int]:
+    """Instance-wide lifetime ``purchased`` and ``used`` credit totals (Bug #316)."""
+    purchased, used = db.query(
+        func.coalesce(func.sum(User.total_credits_purchased), 0),
+        func.coalesce(func.sum(User.total_credits_used), 0),
+    ).one()
+    return {"purchased": int(purchased or 0), "used": int(used or 0)}
+
+
+def _lock_for_spend(db: Session, acting_user_id: str) -> Optional[User]:
+    """Lock the acting user AND every un-migrated user in one deterministic order.
+
+    A single ``ORDER BY id ... FOR UPDATE`` query gives every concurrent spend the
+    same lock order (no deadlock), and the legacy users are re-checked under the
+    lock by the caller so two spenders cannot both backfill the same user.
+    """
+    ids = set(_legacy_user_ids(db)) | {acting_user_id}
+    locked = db.query(User).filter(User.id.in_(ids)).order_by(User.id).with_for_update().all()
+    acting = None
+    for u in locked:
+        if u.id == acting_user_id:
+            acting = u
+        else:
+            _ensure_lots_backfilled(db, u)
+    return acting
 
 
 def get_balance(db: Session, user_id: str) -> int:
@@ -123,9 +188,9 @@ def deduct_credits(
     if amount <= 0:
         raise ValueError("Deduction amount must be positive")
 
-    # Get user with row-level lock — serializes all credit ops for this user, so
-    # consume_fefo runs safely without its own lot lock (Decision #201).
-    user = db.query(User).filter(User.id == user_id).with_for_update().first()
+    # Lock the acting user and every un-migrated user (backfilled under the lock).
+    # Lots are debited by consume_pool's guarded atomic UPDATEs.
+    user = _lock_for_spend(db, user_id)
     if not user:
         raise ValueError(f"User not found: {user_id}")
 
@@ -142,15 +207,18 @@ def deduct_credits(
 
     _ensure_lots_backfilled(db, user)
 
-    # Spend from lots, FEFO. consume_fefo raises before mutating on insufficient,
-    # so no partial spend; translate to this module's error for caller contract.
+    # Bug #316: credits are ONE shared pool per instance. Spend FEFO across every
+    # user's lots (guarded atomic UPDATEs, never negative); the transaction below
+    # is still attributed to the acting user. consume_pool leaves no partial
+    # debit on failure; translate to this module's error for the caller contract.
     try:
-        credit_lots.consume_fefo(db, user_id, amount)
+        credit_lots.consume_pool(db, amount)
     except credit_lots.InsufficientCreditsError:
         raise InsufficientCreditsError(
-            f"Insufficient credits. Required: {amount}, "
-            f"Available: {credit_lots.available_balance(db, user_id)}"
+            f"Insufficient credits. Required: {amount}, Available: {pool_balance(db)}"
         )
+    except credit_lots.CreditPoolBusyError as exc:
+        raise CreditPoolBusyError() from exc
 
     _sync_cached_balance(db, user)
     user.total_credits_used += amount
@@ -327,28 +395,31 @@ def admin_adjust_credits(
         Created transaction record
 
     Raises:
-        ValueError: If user not found or insufficient credits for negative adjustment
+        ValueError: If user not found or the pool cannot cover a negative adjustment
+        CreditPoolBusyError: If a negative adjustment kept losing races for the pool
     """
     if amount == 0:
         raise ValueError("Adjustment amount cannot be zero")
 
-    # Get user with row-level lock
-    user = db.query(User).filter(User.id == user_id).with_for_update().first()
+    # Same lock set as a spend: the target plus every un-migrated user (backfilled).
+    user = _lock_for_spend(db, user_id)
     if not user:
         raise ValueError(f"User not found: {user_id}")
 
-    # Positive → grant an admin lot (non-expiring); negative → spend FEFO.
+    # Positive → grant an admin lot (non-expiring). Negative → draw from the shared
+    # pool through the same guarded atomic UPDATEs as a spend (Bug #316): an ORM
+    # read-modify-write here could write a stale ``remaining`` back over a
+    # concurrent spend that drew this user's lots while holding another user's lock.
     _ensure_lots_backfilled(db, user)
     if amount > 0:
         credit_lots.grant(db, user_id, amount, source="admin", expires_at=None)
     else:
         try:
-            credit_lots.consume_fefo(db, user_id, abs(amount))
+            credit_lots.consume_pool(db, abs(amount))
         except credit_lots.InsufficientCreditsError:
-            raise ValueError(
-                f"Cannot adjust by {amount}. User balance: "
-                f"{credit_lots.available_balance(db, user_id)}"
-            )
+            raise ValueError(f"Cannot adjust by {amount}. Pool balance: {pool_balance(db)}")
+        except credit_lots.CreditPoolBusyError as exc:
+            raise CreditPoolBusyError() from exc
         user.total_credits_used += abs(amount)
 
     _sync_cached_balance(db, user)
@@ -399,7 +470,10 @@ def get_transactions(
         query = query.filter(CreditTransaction.transaction_type == transaction_type)
 
     transactions = (
-        query.order_by(desc(CreditTransaction.created_at)).limit(limit).offset(offset).all()
+        query.order_by(desc(CreditTransaction.created_at), desc(CreditTransaction.id))
+        .limit(limit)
+        .offset(offset)
+        .all()
     )
 
     return transactions
@@ -455,10 +529,11 @@ def get_credit_summary(db: Session, user_id: str) -> Dict:
     standard_packages = get_package_pricing(db, package_type="package")
     additional_packages = get_package_pricing(db, package_type="additional")
 
+    totals = pool_totals(db)
     summary = {
-        "balance": live_balance(db, user_id),
-        "total_purchased": user.total_credits_purchased,
-        "total_used": user.total_credits_used,
+        "balance": pool_balance(db),  # shared instance pool (Bug #316)
+        "total_purchased": totals["purchased"],
+        "total_used": totals["used"],
         "is_enterprise": user.is_enterprise,
         "custom_credit_rate": user.custom_credit_rate,
         "enterprise_notes": user.enterprise_notes,

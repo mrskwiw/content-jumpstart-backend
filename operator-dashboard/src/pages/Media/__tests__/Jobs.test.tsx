@@ -1,0 +1,219 @@
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import MediaJobs from '@/pages/Media/Jobs';
+import { mediaApi, MediaJob } from '@/api/media';
+import { distributionApi } from '@/api/distribution';
+import { renderWithProviders } from '@/test-utils';
+import { toast } from 'sonner';
+
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
+
+jest.mock('@/api/media', () => ({
+  mediaApi: { jobs: jest.fn(), cancelRun: jest.fn(), retryRun: jest.fn(), assetUrl: jest.fn() },
+}));
+jest.mock('@/api/distribution', () => ({ distributionApi: { schedule: jest.fn() } }));
+
+const job = (over: Partial<MediaJob>): MediaJob => ({
+  id: 'j1',
+  pipeline: 'talking_head',
+  pipeline_run_id: 'run1',
+  stage_index: 0,
+  kind: 'talking_head',
+  provider: 'heygen',
+  status: 'failed',
+  cost_cents: 0,
+  retry_count: 0,
+  created_at: '2026-12-19T15:30:00Z',
+  error_message: 'HEYGEN_API_KEY is not set',
+  ...over,
+});
+
+function renderPage() {
+  const { wrapper } = renderWithProviders();
+  render(<MediaJobs />, { wrapper });
+}
+
+describe('MediaJobs display (Bug #307)', () => {
+  beforeEach(() => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([job({})]);
+  });
+
+  it('humanises the kind and pipeline instead of showing raw enums', async () => {
+    renderPage();
+    expect((await screen.findAllByText('Talking Head')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('talking_head')).not.toBeInTheDocument();
+  });
+
+  it('shows the created time', async () => {
+    renderPage();
+    expect(await screen.findByText(/created/i)).toBeInTheDocument();
+    expect(screen.getByText(/2026/)).toBeInTheDocument();
+  });
+
+  it('replaces raw env-var errors with a friendly provider-missing message', async () => {
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByText(/HEYGEN_API_KEY/)).not.toBeInTheDocument();
+    // Shown on the stage and, since the run has settled, in the run's Failed summary (issue-006).
+    expect(screen.getAllByText(/isn't set up on this workspace/i).length).toBeGreaterThan(0);
+  });
+
+  it('keeps other error messages as-is', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ error_message: 'Render timed out' })]);
+    renderPage();
+    expect((await screen.findAllByText('Render timed out')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('MediaJobs: Send to queue saves a real draft (BUGS #308/#309)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ status: 'done', output_asset_id: 'asset-1', error_message: undefined }),
+    ]);
+    (distributionApi.schedule as jest.Mock).mockResolvedValue({ id: 'sp1', status: 'draft' });
+  });
+
+  it('schedules a draft with an idempotency key, once, on a double click', async () => {
+    renderPage();
+    const button = await screen.findByRole('button', { name: /send to queue/i });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(distributionApi.schedule).toHaveBeenCalledTimes(1));
+    expect(distributionApi.schedule).toHaveBeenCalledWith(
+      expect.objectContaining({
+        draft: true,
+        media_url: 'media-asset://asset-1',
+        idempotency_key: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/),
+      }),
+    );
+  });
+
+  it('says when to retry a rate-limited Send to queue (final review F3)', async () => {
+    (distributionApi.schedule as jest.Mock).mockRejectedValue({ response: { status: 429, data: { error: { message: 'Rate limit exceeded', retry_after: 30 } } } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /send to queue/i }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/try again in 30 seconds/i)),
+    );
+  });
+
+  it('reuses the same scheduled_for when the same asset is retried', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'setInterval', 'queueMicrotask', 'nextTick'] });
+    jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    (distributionApi.schedule as jest.Mock).mockRejectedValueOnce(new Error('down'));
+    renderPage();
+    const button = await screen.findByRole('button', { name: /send to queue/i });
+    fireEvent.click(button);
+    await waitFor(() => expect(distributionApi.schedule).toHaveBeenCalledTimes(1));
+    jest.setSystemTime(new Date('2026-12-20T10:05:00Z'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /send to queue/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /send to queue/i }));
+    await waitFor(() => expect(distributionApi.schedule).toHaveBeenCalledTimes(2));
+    const [first, second] = (distributionApi.schedule as jest.Mock).mock.calls.map(
+      ([b]) => b.scheduled_for,
+    );
+    expect(first).toBe(second);
+    jest.useRealTimers();
+  });
+});
+
+describe('MediaJobs: Retry and dry-run downloads (Bug #311)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (mediaApi.retryRun as jest.Mock).mockResolvedValue({ run_id: 'run1', retried: 1 });
+  });
+
+  it.each(['failed', 'canceled'])('offers Retry on a %s run, once', async (status) => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ status })]);
+    renderPage();
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() => expect(mediaApi.retryRun).toHaveBeenCalledTimes(1));
+    expect(mediaApi.retryRun).toHaveBeenCalledWith('run1');
+  });
+
+  it('shows no Retry while a stage is still running or when everything is done', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed' }),
+      job({ id: 'b', stage_index: 1, status: 'processing' }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the dry-run explanation (not a generic error) when Download has no file', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ status: 'done', output_asset_id: 'asset-1', error_message: undefined }),
+    ]);
+    (mediaApi.assetUrl as jest.Mock).mockRejectedValue({
+      response: { status: 409, data: { detail: 'Dry run: no file was produced.' } },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /download/i }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/dry run: no file was produced/i)),
+    );
+  });
+});
+
+describe('MediaJobs: a finished run with a failed stage reads Failed (issue-006)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('shows an aggregate Failed status with the first error, and no Cancel run', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'b', stage_index: 1, status: 'failed', error_message: 'Upstream stage a failed; pipeline cannot continue.' }),
+      job({ id: 'a', stage_index: 0, status: 'failed', error_message: 'Render timed out' }),
+    ]);
+    renderPage();
+    const summary = await screen.findByTestId('run-status-run1');
+    expect(summary).toHaveTextContent(/failed/i);
+    expect(summary).toHaveTextContent('Render timed out');
+    expect(screen.queryByRole('button', { name: /cancel run/i })).not.toBeInTheDocument();
+  });
+
+  it('does not say Failed while a stage is still active', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed', error_message: 'Render timed out' }),
+      job({ id: 'b', stage_index: 1, status: 'awaiting_dependency', error_message: undefined }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByTestId('run-status-run1')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel run/i })).toBeInTheDocument();
+  });
+
+  it('treats a submitting stage as active', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed', error_message: 'Render timed out' }),
+      job({ id: 'b', stage_index: 1, status: 'submitting', error_message: undefined }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    expect(screen.queryByTestId('run-status-run1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel run/i })).toBeInTheDocument();
+  });
+
+  it('stops polling once every stage is terminal', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', status: 'failed', error_message: 'Render timed out' }),
+      job({ id: 'b', stage_index: 1, status: 'failed', error_message: 'Upstream failed' }),
+    ]);
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
+    try {
+      renderPage();
+      await screen.findByTestId('run-status-run1');
+      const calls = (mediaApi.jobs as jest.Mock).mock.calls.length;
+      await act(async () => {
+        jest.advanceTimersByTime(20000);
+      });
+      expect((mediaApi.jobs as jest.Mock).mock.calls.length).toBe(calls);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

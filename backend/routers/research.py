@@ -45,6 +45,8 @@ from backend.utils.http_rate_limiter import (
     strict_limiter,
     standard_limiter,
     lenient_limiter,
+    READ_LIMIT,
+    WRITE_LIMIT,
 )
 from backend.middleware.authorization import _check_ownership  # TR-021: IDOR prevention
 from src.utils.response_cache import ResponseCache
@@ -207,13 +209,12 @@ class ResearchRunResult(BaseModel):
 
 
 # Research tool catalog - Credit costs based on labor replacement value
-# See backend/config/credit_pricing.py for pricing rationale
+# Credits are filled in below from backend/pricing/credit_pricing.py (single source of truth)
 RESEARCH_TOOLS = [
     # Client Foundation Tools
     ResearchTool(
         name="voice_analysis",
         label="Voice Analysis",
-        credits=100,  # Replaces 6-8 hours of manual tone extraction
         status="available",
         description="Extract writing patterns from client's existing content",
         category="foundation",
@@ -221,7 +222,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="brand_archetype",
         label="Brand Archetype Assessment",
-        credits=75,  # Replaces 4-6 hours of brand strategy work
         status="available",
         description="Identify brand personality and messaging framework",
         category="foundation",
@@ -230,7 +230,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="seo_keyword_research",
         label="SEO Keyword Research",
-        credits=150,  # Replaces 8-12 hours of keyword research
         status="available",
         description="Discover target keywords and search opportunities",
         category="seo",
@@ -238,7 +237,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="determine_competitors",
         label="Determine Competitors",
-        credits=100,  # Replaces competitive intelligence research
         status="available",
         description="AI-powered competitor discovery and market positioning analysis",
         category="seo",
@@ -247,7 +245,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="competitive_analysis",
         label="Competitive Analysis",
-        credits=100,  # Replaces 6-8 hours of competitive strategy analysis
         status="available",
         description="Research competitors and identify positioning gaps",
         required_integrations=["web_search"],  # Requires web search (Brave, Tavily, or SerpAPI)
@@ -256,7 +253,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="content_gap_analysis",
         label="Content Gap Analysis",
-        credits=100,  # Replaces deep market analysis
         status="available",
         description="Identify content opportunities competitors are missing",
         category="seo",
@@ -266,7 +262,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="market_trends_research",
         label="Market Trends Research",
-        credits=100,  # Replaces industry research
         status="available",
         description="Discover trending topics and emerging opportunities",
         category="market",
@@ -275,7 +270,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="business_report",
         label="Business Report",
-        credits=50,  # Light research tier (~$100-125, replaces 3-4 hours)
         status="available",
         description="Analyze company perception, strengths, pain points, and value proposition",
         category="competitive_analysis",
@@ -285,7 +279,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="content_audit",
         label="Content Audit",
-        credits=75,  # Replaces manual content inventory
         status="available",
         description="Analyze existing content performance and opportunities",
         category="strategy",
@@ -293,7 +286,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="platform_strategy",
         label="Platform Strategy",
-        credits=50,  # Replaces platform evaluation
         status="available",
         description="Recommend optimal platform mix for distribution",
         category="strategy",
@@ -301,7 +293,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="content_calendar",
         label="Content Calendar Strategy",
-        credits=50,  # Replaces editorial planning
         status="available",
         description="Create strategic 90-day content calendar",
         category="strategy",
@@ -309,7 +300,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="audience_research",
         label="Audience Research",
-        credits=75,  # Replaces persona interviews and analysis
         status="available",
         description="Deep-dive into target audience demographics and psychographics",
         category="strategy",
@@ -321,7 +311,6 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="icp_workshop",
         label="ICP Development Workshop",
-        credits=150,  # Replaces full workshop (8-12 hours, most labor-intensive)
         status="available",
         description="Facilitate ideal customer profile definition through guided conversation",
         category="workshop",
@@ -329,12 +318,16 @@ RESEARCH_TOOLS = [
     ResearchTool(
         name="story_mining",
         label="Story Mining Interview",
-        credits=125,  # Replaces interview and story extraction
         status="available",
         description="Extract customer success stories and case study material",
         category="workshop",
     ),
 ]
+
+# Bug #307: the catalogue's displayed price and the amount deducted at run time
+# must come from one place, backend/pricing/credit_pricing.RESEARCH_TOOL_COSTS.
+for _tool in RESEARCH_TOOLS:
+    _tool.credits = get_research_tool_cost(_tool.name)
 
 _TOOL_LABEL: dict[str, str] = {t.name: t.label for t in RESEARCH_TOOLS}
 
@@ -487,7 +480,7 @@ def sanitize_research_params(params: Dict[str, Any], strict: bool = False) -> Di
 
 
 @router.get("/tools", response_model=List[ResearchTool])
-@lenient_limiter.limit("1000/hour")  # TR-004: Cheap read operation
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def list_research_tools(
     request: Request,
     current_user: User = Depends(get_current_user),
@@ -499,13 +492,14 @@ async def list_research_tools(
     - 7 implemented and available
     - 5 coming soon
 
-    Rate limit: 1000/hour (cheap read operation)
+    Rate limit: READ_LIMIT (600/minute per user; cheap read)
     """
     return RESEARCH_TOOLS
 
 
 @router.get("/project/{client_id}")
-@standard_limiter.limit("100/hour")  # TR-004: Standard operation
+# Bug #301: write tier - this GET creates the research project when none exists.
+@standard_limiter.limit(WRITE_LIMIT)
 async def get_research_project(
     request: Request,
     client_id: str,
@@ -897,7 +891,7 @@ async def run_research(
                 raise HTTPException(
                     status_code=status.HTTP_402_PAYMENT_REQUIRED,
                     detail=f"Insufficient credits. Required: {credit_cost} credits for {tool.label}. "
-                    f"Your balance: {credit_service.live_balance(db, current_user.id)} credits. "
+                    f"Your balance: {credit_service.pool_balance(db)} credits. "
                     "Please purchase more credits.",
                 )
 
@@ -1072,7 +1066,7 @@ async def run_research(
 
 
 @router.get("/results/", response_model=ResearchResultListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_all_research_results(
     request: Request,
     tool_name: Optional[str] = None,
@@ -1117,7 +1111,7 @@ async def get_all_research_results(
 
 
 @router.get("/results/project/{project_id}", response_model=ResearchResultListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_project_research_results(
     request: Request,
     project_id: str,
@@ -1155,7 +1149,7 @@ async def get_project_research_results(
 
 
 @router.get("/results/client/{client_id}", response_model=ResearchResultListResponse)
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client_research_results(
     request: Request,
     client_id: str,
@@ -1231,7 +1225,7 @@ async def delete_research_result(
 
 
 @router.get("/results/{result_id}/output/{output_format}")
-@lenient_limiter.limit("1000/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_research_output_content(
     request: Request,
     result_id: str,
@@ -1428,7 +1422,7 @@ class ClientPrerequisiteResponse(BaseModel):
 
 
 @router.get("/prerequisites/client/{client_id}", response_model=ClientPrerequisiteResponse)
-@lenient_limiter.limit("100/hour")
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_client_prerequisites(
     request: Request,
     client_id: str,
@@ -1607,7 +1601,7 @@ class PricingPreviewResponse(BaseModel):
 
 
 @router.get("/pricing-preview", response_model=PricingPreviewResponse)
-@lenient_limiter.limit("1000/hour")  # Cheap calculation endpoint
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_pricing_preview(
     request: Request,
     tool_ids: str = Query(..., description="Comma-separated tool IDs"),
@@ -1706,7 +1700,7 @@ class ResearchAnalyticsResponse(BaseModel):
 
 
 @router.get("/analytics", response_model=ResearchAnalyticsResponse)
-@lenient_limiter.limit("100/hour")  # Analytics query
+@lenient_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_research_analytics(
     request: Request,
     days: int = Query(90, ge=1, le=365, description="Date range in days"),

@@ -94,7 +94,7 @@ describe('ResultDetailModal', () => {
     expect(screen.getByText('Status')).toBeInTheDocument();
     expect(screen.getByText('succeeded')).toBeInTheDocument();
     expect(screen.getByText('Duration')).toBeInTheDocument();
-    expect(screen.getByText('65s')).toBeInTheDocument();
+    expect(screen.getByText('1m 5s')).toBeInTheDocument();
   });
 
   it('downloads a JSON snapshot of the result payload', () => {
@@ -105,5 +105,51 @@ describe('ResultDetailModal', () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(click).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock');
+  });
+
+  it('falls back to readable structured data, not a raw error, when the report file is missing', async () => {
+    (researchApi.getResearchOutputContent as jest.Mock).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } })
+    );
+    const result: ResearchResult = {
+      ...mockResult,
+      outputs: { markdown: 'data/research/x.md' },
+      data: { summary: 'Short summary', competitors: ['Acme', 'Beta'], scores: { seo: 7 } },
+    };
+    render(<ResultDetailModal result={result} onClose={jest.fn()} />);
+
+    expect(await screen.findByText(/formatted report is no longer available/i)).toBeInTheDocument();
+    expect(screen.queryByText(/status code 404/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Summary')).toBeInTheDocument();
+    expect(screen.getByText('Short summary')).toBeInTheDocument();
+    expect(screen.getByText('Acme')).toBeInTheDocument();
+    expect(screen.queryByText(/"summary":/)).not.toBeInTheDocument();
+  });
+
+  it('says the report is gone only for a 404; a network failure says to try again', async () => {
+    (researchApi.getResearchOutputContent as jest.Mock).mockRejectedValue(
+      new Error('Network Error')
+    );
+    const result: ResearchResult = { ...mockResult, outputs: { markdown: 'data/research/x.md' } };
+    render(<ResultDetailModal result={result} onClose={jest.fn()} />);
+
+    expect(await screen.findByText(/couldn't load the formatted report/i)).toBeInTheDocument();
+    expect(screen.getByText(/try again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no longer available/i)).not.toBeInTheDocument();
+  });
+
+  it('falls back to the outputs when data is an empty object', async () => {
+    (researchApi.getResearchOutputContent as jest.Mock).mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } })
+    );
+    const result: ResearchResult = {
+      ...mockResult,
+      outputs: { markdown: 'data/research/x.md', summary: 'From outputs' },
+      data: {},
+    };
+    render(<ResultDetailModal result={result} onClose={jest.fn()} />);
+
+    expect(await screen.findByText('From outputs')).toBeInTheDocument();
+    expect(screen.queryByText('No data was returned for this run.')).not.toBeInTheDocument();
   });
 });

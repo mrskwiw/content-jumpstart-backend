@@ -14,6 +14,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { costsApi } from '../../api/costs';
+import { retryUpTo } from '@/providers/queryClient';
+import { cacheHitPercent } from '@/utils/cacheRatio';
 
 interface RunCostBreakdownProps {
   runId: string;
@@ -23,7 +25,7 @@ export function RunCostBreakdown({ runId }: RunCostBreakdownProps) {
   const { data: costs, isLoading } = useQuery({
     queryKey: ['run-costs', runId],
     queryFn: () => costsApi.getRunCosts(runId),
-    retry: 1,
+    retry: retryUpTo(1), // Bug #301: one retry for server errors, none for a 4xx/429
   });
 
   if (isLoading || !costs) {
@@ -86,9 +88,9 @@ export function RunCostBreakdown({ runId }: RunCostBreakdownProps) {
       <div className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
         <div className="flex items-center gap-2 mb-4">
           <Zap className="h-4 w-4 text-slate-600 dark:text-slate-400" />
-          <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Token Usage
-          </h4>
+          </h3>
         </div>
 
         <div className="grid grid-cols-2 gap-4">
@@ -149,8 +151,12 @@ export function RunCostBreakdown({ runId }: RunCostBreakdownProps) {
               </div>
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-500 mt-1">
-              {((costs.totalCacheReadTokens / (costs.totalInputTokens + costs.totalOutputTokens)) * 100).toFixed(1)}%
-              of tokens from cache (10x cost reduction)
+              {cacheHitPercent(
+                costs.totalInputTokens,
+                costs.totalCacheCreationTokens ?? 0,
+                costs.totalCacheReadTokens
+              ).toFixed(1)}%
+              of input tokens from cache (10x cost reduction)
             </div>
           </div>
         )}
@@ -160,9 +166,9 @@ export function RunCostBreakdown({ runId }: RunCostBreakdownProps) {
       <div className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
         <div className="flex items-center gap-2 mb-4">
           <FileText className="h-4 w-4 text-slate-600 dark:text-slate-400" />
-          <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Post Statistics
-          </h4>
+          </h3>
         </div>
 
         <div className="grid grid-cols-3 gap-4 text-sm">

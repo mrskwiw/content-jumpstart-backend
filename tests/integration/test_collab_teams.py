@@ -29,6 +29,7 @@ def _mk_user(db, uid, email, superuser=False):
         full_name=email,
         is_active=True,
         is_superuser=superuser,
+        email_verified=True,  # accepting a team invite needs it (BUGS #320 spec v1.1)
     )
     db.add(u)
     db.commit()
@@ -183,14 +184,18 @@ def test_team_endpoints_flow(db_session):
     body = r.json()["team"]
     assert body["my_role"] == "owner" and len(body["members"]) == 1
 
-    # Owner adds the member as editor.
+    # Owner invites the member as editor (BUGS #320: an invite, accepted in-app).
     r = client.post(
         "/api/teams/members",
         json={"email": member.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    assert r.status_code == 201, r.text
-    assert any(m["user_id"] == member.id and m["role"] == "editor" for m in r.json()["members"])
+    assert r.status_code == 202, r.text
+    invite_id = r.json()["invite"]["id"]
+    r = client.post(f"/api/teams/invites/{invite_id}/accept", headers=_hdr(member.id))
+    assert r.status_code == 200, r.text
+    members = client.get("/api/teams/me", headers=_hdr(owner.id)).json()["team"]["members"]
+    assert any(m["user_id"] == member.id and m["role"] == "editor" for m in members)
 
     # Owner changes their role to viewer.
     r = client.patch(
@@ -246,7 +251,7 @@ def test_invite_keeps_invitees_prior_solo_work_private(db_session):
     old_solo = _mk_client(db_session, invitee)  # created while solo → team_id NULL
     assert old_solo.team_id is None
 
-    team_service.add_member(db_session, team.id, invitee, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, invitee, ROLE_EDITOR)
     db_session.refresh(old_solo)
     assert old_solo.team_id is None  # stays private — not auto-transferred
     # The owner (teammate) cannot see the invitee's private prior work…
@@ -272,17 +277,23 @@ def test_create_team_invalidates_resource_caches(db_session, monkeypatch):
 
 
 def test_solo_user_can_be_invited(db_session):
-    # The finding-1 fix: a normal (solo) registered user CAN be added to a team.
+    # The finding-1 fix: a normal (solo) registered user CAN join a team — by accepting
+    # the invite (BUGS #320).
     client = TestClient(app)
     owner = _mk_user(db_session, "cb-io", "cbio@example.com")
     team_service.ensure_personal_team(db_session, owner)
     invitee = _mk_user(db_session, "cb-inv", "cbinv@example.com")  # solo, invitable
     r = client.post(
-        "/api/teams/members",
+        "/api/teams/invites",
         json={"email": invitee.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    assert r.status_code == 201, r.text
+    assert r.status_code == 202, r.text
+    assert team_service.user_team_id(db_session, invitee.id) is None  # not until accepted
+    r = client.post(
+        f"/api/teams/invites/{r.json()['invite']['id']}/accept", headers=_hdr(invitee.id)
+    )
+    assert r.status_code == 200, r.text
     assert team_service.user_team_id(db_session, invitee.id) == team_service.user_team_id(
         db_session, owner.id
     )
@@ -293,7 +304,7 @@ def test_transfer_ownership_then_owner_can_leave(db_session):
     owner = _mk_user(db_session, "cb-to", "cbto@example.com")
     team = team_service.ensure_personal_team(db_session, owner)
     member = _mk_user(db_session, "cb-tm", "cbtm@example.com")
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
 
     # A non-owner cannot transfer.
     assert (
@@ -321,7 +332,7 @@ def test_delete_team_reverts_resources_to_solo(db_session):
     c = _mk_client(db_session, owner)  # team_id = team.id
     assert c.team_id == team.id
     member = _mk_user(db_session, "cb-dtm", "cbdtm@example.com")
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
 
     # A non-owner cannot delete the team.
     assert client.delete("/api/teams", headers=_hdr(member.id)).status_code == 403
@@ -363,7 +374,7 @@ def test_adopt_resources_brings_solo_work_into_team(db_session):
     team = team_service.ensure_personal_team(db_session, owner)
     member = _mk_user(db_session, "cb-am", "cbam@example.com")
     solo = _mk_client(db_session, member)  # solo client from before joining
-    team_service.add_member(db_session, team.id, member, ROLE_EDITOR)
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
     db_session.refresh(solo)
     assert solo.team_id is None  # not auto-migrated on invite (Decision #213)
 
@@ -388,5 +399,9 @@ def test_add_member_rejects_user_already_on_a_team(db_session):
         json={"email": other_owner.email, "role": "editor"},
         headers=_hdr(owner.id),
     )
-    assert r.status_code == 400
-    assert "already belongs" in r.json()["detail"]
+    # Bug #317/#320: indistinguishable from any other invite (no registration probing),
+    # and the other team's owner is NOT moved.
+    assert r.status_code == 202
+    assert team_service.user_team_id(db_session, other_owner.id) != team_service.user_team_id(
+        db_session, owner.id
+    )
