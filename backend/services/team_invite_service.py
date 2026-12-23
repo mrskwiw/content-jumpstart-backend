@@ -19,7 +19,7 @@ Expiry is derived from ``expires_at`` and always compared with an aware UTC "now
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,6 +30,7 @@ from backend.models.team import (
     INVITE_DECLINED,
     INVITE_PENDING,
     INVITE_REVOKED,
+    MANAGE_ROLES,
     ROLE_OWNER,
     TEAM_ROLES,
     TeamInvite,
@@ -97,6 +98,47 @@ def _live_pending(db: Session, now: datetime):
 # ── manager side ────────────────────────────────────────────────────────────────
 
 
+def _require_manager_locked(db: Session, team_id: str, actor: User) -> None:
+    """Re-check, after ``lock_team``, that ``actor`` still manages ``team_id``.
+
+    The router checks the role before the lock is taken; a concurrent removal or
+    demotion could commit in between, so the decisive check reads the membership fresh
+    (``populate_existing``) while holding the lock.
+    """
+    member = (
+        db.query(TeamMember)
+        .populate_existing()
+        .filter(TeamMember.user_id == actor.id, TeamMember.team_id == team_id)
+        .first()
+    )
+    if member is None or member.role not in MANAGE_ROLES:
+        raise InviteForbidden("Only a team owner or admin can manage invites")
+
+
+def revoke_pending_for_member(db: Session, team_id: str, user_id: str) -> int:
+    """Revoke ``team_id``'s pending invites addressed to ``user_id``'s email. No commit.
+
+    Called when a member is removed or leaves, so an invite issued while they were a
+    member can't later bring them back without a new decision by a manager.
+    """
+    user = db.get(User, user_id)
+    if user is None or not user.email:
+        return 0
+    rows = (
+        db.query(TeamInvite)
+        .filter(
+            TeamInvite.team_id == team_id,
+            TeamInvite.email == normalise_email(str(user.email)),
+            TeamInvite.status == INVITE_PENDING,
+        )
+        .all()
+    )
+    at = datetime.now(timezone.utc)
+    for row in rows:
+        _answer(row, INVITE_REVOKED, at)
+    return len(rows)
+
+
 def create_or_refresh(
     db: Session,
     team_id: str,
@@ -116,12 +158,14 @@ def create_or_refresh(
     Raises:
         InvalidInviteRole: ``role`` is not admin/editor/viewer.
         InviteConflict: the team already has ``MAX_PENDING_PER_TEAM`` live pending invites.
+        InviteForbidden: ``inviter`` no longer manages ``team_id`` (re-read under the lock).
     """
     if not is_valid_role(role):
         raise InvalidInviteRole(f"invalid role: {role!r}")
     at = _now(now)
     address = normalise_email(email)
     team_service.lock_team(db, team_id)
+    _require_manager_locked(db, team_id, inviter)
     existing = (
         db.query(TeamInvite)
         .filter(
@@ -131,13 +175,16 @@ def create_or_refresh(
         )
         .first()
     )
-    if existing is None:
+    is_live = existing is not None and as_utc(cast(datetime, existing.expires_at)) > at
+    if not is_live:
+        # A new row, or reviving an expired one, raises the live count: enforce the cap.
         live = _live_pending(db, at).filter(TeamInvite.team_id == team_id).count()
         if live >= MAX_PENDING_PER_TEAM:
             raise InviteConflict(
                 f"This team already has {MAX_PENDING_PER_TEAM} pending invites; "
                 "revoke some before inviting more"
             )
+    if existing is None:
         existing = TeamInvite(team_id=team_id, email=address, status=INVITE_PENDING, created_at=at)
         db.add(existing)
     setattr(existing, "role", role)
@@ -158,13 +205,15 @@ def list_pending(db: Session, team_id: str, *, now: Optional[datetime] = None) -
     )
 
 
-def revoke(db: Session, team_id: str, invite_id: str) -> TeamInvite:
+def revoke(db: Session, team_id: str, invite_id: str, actor: User) -> TeamInvite:
     """Mark the team's pending invite ``invite_id`` revoked.
 
     Raises:
+        InviteForbidden: ``actor`` no longer manages ``team_id`` (re-read under the lock).
         InviteNotFound: no pending invite with that id belongs to ``team_id``.
     """
     team_service.lock_team(db, team_id)
+    _require_manager_locked(db, team_id, actor)
     invite = (
         db.query(TeamInvite)
         .filter(
@@ -285,6 +334,8 @@ def accept(
                 db.delete(old_team)
         else:
             db.delete(current)
+            assert current_team_id is not None
+            revoke_pending_for_member(db, current_team_id, str(user.id))
         left_team_id = current_team_id
         db.flush()
 

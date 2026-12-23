@@ -267,6 +267,8 @@ def _create_invite(
         )
     except team_invite_service.InviteConflict as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except team_invite_service.InviteForbidden as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     team = db.get(Team, team_id)
     team_name = str(team.name) if team else team_id
     try:
@@ -362,7 +364,9 @@ def revoke_invite(
     """Revoke one of the caller's team's pending invites (owner/admin). 404 otherwise."""
     team_id = _require_manager(db, current_user)
     try:
-        invite = team_invite_service.revoke(db, team_id, invite_id)
+        invite = team_invite_service.revoke(db, team_id, invite_id, current_user)
+    except team_invite_service.InviteForbidden as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except team_invite_service.InviteNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found"

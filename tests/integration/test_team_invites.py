@@ -675,3 +675,86 @@ def test_account_erasure_drops_invites_addressed_to_the_user(db_session):
     team_invite_service.create_or_refresh(db_session, team.id, "keep@example.com", "viewer", owner)
     account_erasure._erase_one(db_session, leaving)
     assert [i.email for i in db_session.query(TeamInvite).all()] == ["keep@example.com"]
+
+
+# ── review round 1 (Codex on 02d4112) ───────────────────────────────────────────
+
+
+def test_removing_a_member_revokes_their_pending_invites(client, db_session):
+    """A stale invite must not let a removed member back in without a new decision."""
+    owner, team = _owner_with_team(db_session)
+    member = _user(db_session, "inv-rm")
+    team_service.add_member(db_session, team.id, member, "viewer")
+    inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
+    assert (
+        client.delete(f"/api/teams/members/{member.id}", headers=_hdr(owner.id)).status_code == 200
+    )
+    db_session.expire_all()
+    assert db_session.get(TeamInvite, inv["id"]).status == "revoked"
+    r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(member.id))
+    assert r.status_code == 404
+    assert team_service.get_membership(db_session, member.id) is None
+
+
+def test_leaving_a_team_revokes_your_pending_invites_to_it(client, db_session):
+    owner, team = _owner_with_team(db_session)
+    member = _user(db_session, "inv-leave")
+    team_service.add_member(db_session, team.id, member, "viewer")
+    inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
+    assert (
+        client.delete(f"/api/teams/members/{member.id}", headers=_hdr(member.id)).status_code == 200
+    )
+    db_session.expire_all()
+    assert db_session.get(TeamInvite, inv["id"]).status == "revoked"
+
+
+def test_service_rechecks_manager_role_under_the_lock(db_session):
+    """The router's role check can be stale; the service re-reads it after locking."""
+    owner, team = _owner_with_team(db_session)
+    demoted = _user(db_session, "inv-demoted")
+    team_service.add_member(db_session, team.id, demoted, "admin")
+    inv = team_invite_service.create_or_refresh(
+        db_session, team.id, "a@example.com", "viewer", demoted
+    )
+    team_service.change_role(db_session, team.id, demoted.id, "viewer")
+    with pytest.raises(team_invite_service.InviteForbidden):
+        team_invite_service.create_or_refresh(
+            db_session, team.id, "b@example.com", "admin", demoted
+        )
+    with pytest.raises(team_invite_service.InviteForbidden):
+        team_invite_service.revoke(db_session, team.id, inv.id, demoted)
+    outsider, _ = _owner_with_team(db_session, "inv-outsider", "Elsewhere")
+    with pytest.raises(team_invite_service.InviteForbidden):
+        team_invite_service.create_or_refresh(
+            db_session, team.id, "c@example.com", "viewer", outsider
+        )
+    assert db_session.query(TeamInvite).filter_by(team_id=team.id).count() == 1
+
+
+def test_refreshing_an_expired_invite_respects_the_cap(client, db_session, monkeypatch):
+    monkeypatch.setattr(team_invite_service, "MAX_PENDING_PER_TEAM", 2)
+    owner, team = _owner_with_team(db_session)
+    _invite(client, owner.id, "old@example.com")
+    old = db_session.query(TeamInvite).filter_by(email="old@example.com").one()
+    old.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+    db_session.commit()
+    _invite(client, owner.id, "live1@example.com")
+    _invite(client, owner.id, "live2@example.com")
+    # at the cap: refreshing a live invite is fine, reviving an expired one is not
+    assert _invite(client, owner.id, "live1@example.com").status_code == 202
+    assert _invite(client, owner.id, "old@example.com").status_code == 409
+
+
+def test_leaving_by_accepting_elsewhere_revokes_invites_from_the_old_team(client, db_session):
+    owner, team = _owner_with_team(db_session)
+    old_owner, old_team = _owner_with_team(db_session, "inv-oldo", "Old")
+    mover = _user(db_session, "inv-mv2")
+    team_service.add_member(db_session, old_team.id, mover, "viewer")
+    stale = _invite(client, old_owner.id, mover.email, role="admin").json()["invite"]
+    inv = _invite(client, owner.id, mover.email).json()["invite"]
+    assert (
+        client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(mover.id)).status_code
+        == 200
+    )
+    db_session.expire_all()
+    assert db_session.get(TeamInvite, stale["id"]).status == "revoked"

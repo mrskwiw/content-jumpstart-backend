@@ -181,6 +181,10 @@ def remove_member(db: Session, team_id: str, target_user_id: str) -> None:
     if member.role == ROLE_OWNER:
         raise TeamError("cannot remove the team owner")
     db.delete(member)
+    # BUGS #320: an invite issued while they were a member must not let them back in.
+    from backend.services.team_invite_service import revoke_pending_for_member
+
+    revoke_pending_for_member(db, team_id, target_user_id)
     db.commit()
 
 
