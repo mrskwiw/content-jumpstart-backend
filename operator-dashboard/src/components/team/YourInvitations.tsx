@@ -1,0 +1,162 @@
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Mail } from 'lucide-react';
+import { toast } from 'sonner';
+import { TEAM_KEYS, teamsApi } from '@/api/teams';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { shouldRetryQuery } from '@/providers/queryClient';
+import type { MyTeamInvite } from '@/types/team';
+import { acceptConfirmText, formatInviteDate } from './inviteText';
+
+/** Props for {@link YourInvitations}. */
+export interface YourInvitationsProps {
+  /** Name of the team the user is on now, or null when solo (changes the confirm copy). */
+  currentTeamName: string | null;
+}
+
+/**
+ * "Your invitations" (BUGS #320): every invite addressed to the signed-in user, with
+ * Accept (confirmed in a dialog, since it moves them between teams) and Decline.
+ * A refusal such as a 409 is shown inside the dialog. Renders nothing while empty.
+ *
+ * @param props - The user's current team name
+ * @returns The section, or null when there are no invitations
+ */
+export default function YourInvitations({ currentTeamName }: YourInvitationsProps) {
+  const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState<MyTeamInvite | null>(null);
+  const [acceptError, setAcceptError] = useState<string | null>(null);
+
+  const { data } = useQuery({
+    queryKey: TEAM_KEYS.myInvites,
+    queryFn: () => teamsApi.listMyInvites(),
+    retry: shouldRetryQuery,
+  });
+
+  /** Refresh everything an accept/decline can change (team, invites, badge). */
+  const refreshTeam = () => queryClient.invalidateQueries({ queryKey: ['team'] });
+
+  const accept = useMutation({
+    mutationFn: (invite: MyTeamInvite) => teamsApi.acceptInvite(invite.id),
+    onSuccess: (_res, invite) => {
+      setConfirming(null);
+      setAcceptError(null);
+      void refreshTeam();
+      toast.success(`You joined ${invite.team_name}`);
+    },
+    onError: (err: unknown) =>
+      setAcceptError(getApiErrorMessage(err, 'Failed to accept the invitation')),
+  });
+
+  const decline = useMutation({
+    mutationFn: (invite: MyTeamInvite) => teamsApi.declineInvite(invite.id),
+    onSuccess: (_res, invite) => {
+      void refreshTeam();
+      toast.success(`Declined the invitation to ${invite.team_name}`);
+    },
+    onError: (err: unknown) =>
+      toast.error(getApiErrorMessage(err, 'Failed to decline the invitation')),
+  });
+
+  /** Close the confirm dialog and forget any error it showed. */
+  const closeConfirm = () => {
+    setConfirming(null);
+    setAcceptError(null);
+  };
+
+  const invites = data?.invites ?? [];
+  if (invites.length === 0) return null;
+
+  return (
+    <section
+      aria-labelledby="your-invitations-heading"
+      className="rounded-lg border border-primary-200 bg-primary-50/40 p-4 dark:border-primary-900/40 dark:bg-primary-950/20"
+    >
+      <h2
+        id="your-invitations-heading"
+        className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+      >
+        <Mail className="h-4 w-4" aria-hidden="true" /> Your invitations
+      </h2>
+      <ul className="space-y-2">
+        {invites.map((inv) => (
+          <li
+            key={inv.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white p-3 dark:bg-neutral-900"
+          >
+            <div className="text-sm">
+              <div className="font-medium text-neutral-900 dark:text-neutral-100">{inv.team_name}</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">
+                {inv.invited_by ? `${inv.invited_by} invited you` : 'You were invited'} as {inv.role}
+                {' · expires '}
+                {formatInviteDate(inv.expires_at)}
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAcceptError(null);
+                  setConfirming(inv);
+                }}
+                aria-label={`Accept invite to ${inv.team_name}`}
+                className="rounded-md bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-700"
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                onClick={() => decline.mutate(inv)}
+                disabled={decline.isPending}
+                aria-label={`Decline invite to ${inv.team_name}`}
+                className="rounded-md border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
+              >
+                Decline
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <AccessibleOverlay
+        open={confirming !== null}
+        onClose={closeConfirm}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      >
+        {confirming && (
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-neutral-900">
+            <OverlayTitle className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Join {confirming.team_name}?
+            </OverlayTitle>
+            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
+              {acceptConfirmText(confirming, currentTeamName)}
+            </p>
+            {acceptError && (
+              <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+                {acceptError}
+              </p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeConfirm}
+                className="rounded-md border border-neutral-300 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => accept.mutate(confirming)}
+                disabled={accept.isPending}
+                className="rounded-md bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+              >
+                Accept and switch teams
+              </button>
+            </div>
+          </div>
+        )}
+      </AccessibleOverlay>
+    </section>
+  );
+}

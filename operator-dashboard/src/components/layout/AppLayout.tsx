@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import ThemeToggle from '@/components/ui/ThemeToggle';
+import PendingInvitesBadge from '@/components/layout/PendingInvitesBadge';
 import AIAssistantSidebar from '@/components/ui/AIAssistantSidebar';
 import { creditsApi } from '@/api/credits';
 import { Badge } from '@/components/ui/Badge';
@@ -96,6 +97,7 @@ export default function AppLayout() {
                 )}
               </div>
             )}
+            {user && <PendingInvitesBadge refetchInterval={pollMs} />}
             <Button
               variant="outline"
               size="sm"

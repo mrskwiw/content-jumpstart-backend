@@ -20,3 +20,52 @@ export interface TeamInfo {
 export interface MyTeamResponse {
   team: TeamInfo | null;
 }
+
+/** A role an invite can grant (never owner). */
+export type InviteRole = Exclude<TeamRole, 'owner'>;
+
+/**
+ * A pending team invite as the team's managers see it (BUGS #320). Only what a
+ * manager typed — nothing about whether the address has an account.
+ */
+export interface TeamInvite {
+  id: string;
+  email: string;
+  role: InviteRole;
+  status: string;
+  invited_by: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+/** POST /api/teams/invites — the same answer for every valid invite. */
+export interface InviteCreatedResponse {
+  status: 'invited';
+  invite: TeamInvite;
+}
+
+/** GET /api/teams/invites — the caller's team's pending, unexpired invites. */
+export interface TeamInviteList {
+  invites: TeamInvite[];
+}
+
+/** An invite addressed to the caller (GET /api/teams/invites/mine). */
+export interface MyTeamInvite {
+  id: string;
+  team_name: string;
+  role: InviteRole;
+  invited_by: string | null;
+  expires_at: string;
+}
+
+/** GET /api/teams/invites/mine */
+export interface MyTeamInviteList {
+  invites: MyTeamInvite[];
+}
+
+/** POST /api/teams/invites/{id}/accept */
+export interface AcceptInviteResponse {
+  status: string;
+  team_id: string;
+  role: InviteRole;
+}

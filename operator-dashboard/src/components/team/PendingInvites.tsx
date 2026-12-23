@@ -1,0 +1,74 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { TEAM_KEYS, teamsApi } from '@/api/teams';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { shouldRetryQuery } from '@/providers/queryClient';
+import { formatInviteDate } from './inviteText';
+
+/**
+ * The manager's "Pending invites" table (BUGS #320): who was invited, with what
+ * role, when it expires, and a Revoke action. Lists only what managers typed —
+ * never whether an address has an account. Renders nothing while empty.
+ *
+ * @returns The table, or null when there are no pending invites
+ */
+export default function PendingInvites() {
+  const queryClient = useQueryClient();
+  const { data } = useQuery({
+    queryKey: TEAM_KEYS.invites,
+    queryFn: () => teamsApi.listInvites(),
+    retry: shouldRetryQuery,
+  });
+
+  const revoke = useMutation({
+    mutationFn: (inviteId: string) => teamsApi.revokeInvite(inviteId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: TEAM_KEYS.invites });
+      toast.success('Invite revoked');
+    },
+    onError: (err: unknown) => toast.error(getApiErrorMessage(err, 'Failed to revoke invite')),
+  });
+
+  const invites = data?.invites ?? [];
+  if (invites.length === 0) return null;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700">
+      <table className="w-full text-sm" aria-label="Pending invites">
+        <caption className="bg-neutral-50 px-4 py-2 text-left text-sm font-medium text-neutral-700 dark:bg-neutral-800/50 dark:text-neutral-200">
+          Pending invites
+        </caption>
+        <thead className="bg-neutral-50 text-left text-neutral-500 dark:bg-neutral-800/50 dark:text-neutral-400">
+          <tr>
+            <th className="px-4 py-2 font-medium">Email</th>
+            <th className="px-4 py-2 font-medium">Role</th>
+            <th className="px-4 py-2 font-medium">Expires</th>
+            <th className="px-4 py-2 text-right font-medium">Actions</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700">
+          {invites.map((inv) => (
+            <tr key={inv.id} className="bg-white dark:bg-neutral-900">
+              <td className="px-4 py-3 text-neutral-900 dark:text-neutral-100">{inv.email}</td>
+              <td className="px-4 py-3 text-neutral-700 dark:text-neutral-300">{inv.role}</td>
+              <td className="px-4 py-3 text-neutral-700 dark:text-neutral-300">
+                {formatInviteDate(inv.expires_at)}
+              </td>
+              <td className="px-4 py-3 text-right">
+                <button
+                  type="button"
+                  onClick={() => revoke.mutate(inv.id)}
+                  disabled={revoke.isPending}
+                  aria-label={`Revoke invite to ${inv.email}`}
+                  className="text-xs text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
+                >
+                  Revoke
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

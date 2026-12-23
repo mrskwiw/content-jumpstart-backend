@@ -5,6 +5,10 @@ import AppLayout from '../AppLayout';
 
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('@/api/credits', () => ({ creditsApi: { getBalance: jest.fn(() => Promise.resolve({ balance: 5 })) } }));
+jest.mock('@/api/teams', () => ({
+  TEAM_KEYS: { myInvites: ['team', 'invites', 'mine'] },
+  teamsApi: { listMyInvites: jest.fn(() => Promise.resolve({ invites: [] })) },
+}));
 jest.mock('@/components/ui/AIAssistantSidebar', () => ({ __esModule: true, default: () => null }));
 
 /** Bug #305: keyboard users skip ~20 nav stops via a skip link to <main id="main-content">. */

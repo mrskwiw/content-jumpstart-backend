@@ -2,7 +2,23 @@
  * Team collaboration API client (COLLAB-01).
  */
 import apiClient from './client';
-import type { MyTeamResponse, TeamInfo, TeamRole } from '@/types/team';
+import type {
+  AcceptInviteResponse,
+  InviteCreatedResponse,
+  InviteRole,
+  MyTeamInviteList,
+  MyTeamResponse,
+  TeamInfo,
+  TeamInviteList,
+  TeamRole,
+} from '@/types/team';
+
+/** React Query keys for the team domain, shared by the Team page and the header badge. */
+export const TEAM_KEYS = {
+  me: ['team', 'me'],
+  invites: ['team', 'invites'],
+  myInvites: ['team', 'invites', 'mine'],
+} as const;
 
 export const teamsApi = {
   /** The caller's team (or `{ team: null }` if they're solo). */
@@ -17,10 +33,46 @@ export const teamsApi = {
     return data;
   },
 
-  /** Invite an existing user by email (owner/admin only). */
-  async addMember(email: string, role: TeamRole): Promise<TeamInfo> {
-    const { data } = await apiClient.post<TeamInfo>('/api/teams/members', { email, role });
+  /**
+   * Invite an email address into the caller's team (owner/admin only). The answer is
+   * the same whoever the address belongs to; nobody joins until they accept (BUGS #320).
+   */
+  async inviteMember(email: string, role: InviteRole): Promise<InviteCreatedResponse> {
+    const { data } = await apiClient.post<InviteCreatedResponse>('/api/teams/invites', {
+      email,
+      role,
+    });
     return data;
+  },
+
+  /** The caller's team's pending, unexpired invites (owner/admin only). */
+  async listInvites(): Promise<TeamInviteList> {
+    const { data } = await apiClient.get<TeamInviteList>('/api/teams/invites');
+    return data;
+  },
+
+  /** Revoke one of the team's pending invites (owner/admin only). */
+  async revokeInvite(inviteId: string): Promise<void> {
+    await apiClient.delete(`/api/teams/invites/${encodeURIComponent(inviteId)}`);
+  },
+
+  /** Pending invites addressed to the signed-in user's email. */
+  async listMyInvites(): Promise<MyTeamInviteList> {
+    const { data } = await apiClient.get<MyTeamInviteList>('/api/teams/invites/mine');
+    return data;
+  },
+
+  /** Accept an invite: leave the current team and join the inviting one. */
+  async acceptInvite(inviteId: string): Promise<AcceptInviteResponse> {
+    const { data } = await apiClient.post<AcceptInviteResponse>(
+      `/api/teams/invites/${encodeURIComponent(inviteId)}/accept`
+    );
+    return data;
+  },
+
+  /** Decline an invite addressed to the caller. */
+  async declineInvite(inviteId: string): Promise<void> {
+    await apiClient.post(`/api/teams/invites/${encodeURIComponent(inviteId)}/decline`);
   },
 
   /** Change a member's role (owner/admin only). */
