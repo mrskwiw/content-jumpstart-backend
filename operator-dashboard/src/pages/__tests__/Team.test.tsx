@@ -166,7 +166,7 @@ describe('Your invitations', () => {
     );
     expect(api.acceptInvite).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1'));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1', false));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith('You joined Globex');
   });
@@ -302,7 +302,7 @@ describe('review round 4', () => {
     api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
     await waitFor(() =>
-      expect(api.acceptInvite).toHaveBeenLastCalledWith('tinv-9', 'viewer', 't1')
+      expect(api.acceptInvite).toHaveBeenLastCalledWith('tinv-9', 'viewer', 't1', false)
     );
   });
 
@@ -383,7 +383,22 @@ describe('fix round 1', () => {
     renderTeam();
     const dialog = await openAccept();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1'));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1', false));
+  });
+
+  it('a sole owner confirms the disband it was warned about', async () => {
+    api.getMyTeam.mockResolvedValue({
+      team: { ...OWNER_TEAM.team, members: [OWNER_TEAM.team.members[0]] },
+    } as never);
+    api.listMyInvites.mockResolvedValue({ invites: [MINE] });
+    api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
+    renderTeam();
+    const dialog = await openAccept();
+    expect(dialog).toHaveTextContent(/it will be deleted/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    await waitFor(() =>
+      expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', 't1', true)
+    );
   });
 
   it('M1: a solo user sends null as the expected team', async () => {
@@ -393,7 +408,7 @@ describe('fix round 1', () => {
     renderTeam();
     const dialog = await openAccept();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
-    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', null));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', null, false));
   });
 
   it('M2: an ambiguous accept failure is also toasted', async () => {

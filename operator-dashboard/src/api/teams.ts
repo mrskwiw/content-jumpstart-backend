@@ -72,15 +72,20 @@ export const teamsApi = {
    * @param expectedTeamId - The team the user was on when they confirmed (null = no
    *   team); the server refuses (409) if it changed, e.g. a team made in another tab.
    *   Leave it out to skip that check.
+   * @param expectedDisband - Whether the confirmation warned that accepting disbands the
+   *   user's current team; the server refuses (409) if that is no longer true, or became
+   *   true. Leave it out to skip that check.
    */
   async acceptInvite(
     inviteId: string,
     expectedRole?: InviteRole,
-    expectedTeamId?: string | null
+    expectedTeamId?: string | null,
+    expectedDisband?: boolean
   ): Promise<AcceptInviteResponse> {
     const body: AcceptInviteRequest = {};
     if (expectedRole) body.expected_role = expectedRole;
     if (expectedTeamId !== undefined) body.expected_team_id = expectedTeamId;
+    if (expectedDisband !== undefined) body.expected_disband = expectedDisband;
     const { data } = await apiClient.post<AcceptInviteResponse>(
       `/api/teams/invites/${encodeURIComponent(inviteId)}/accept`,
       Object.keys(body).length > 0 ? body : undefined

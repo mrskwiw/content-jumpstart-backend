@@ -64,7 +64,9 @@ export default function YourInvitations({
 
   const accept = useMutation({
     mutationFn: (invite: MyTeamInvite) =>
-      teamsApi.acceptInvite(invite.id, invite.role, currentTeamId),
+      // The disband flag is the one the dialog is showing, so the server can refuse
+      // (409) if accepting would now delete a team the user wasn't warned about.
+      teamsApi.acceptInvite(invite.id, invite.role, currentTeamId, currentTeamDisbands),
     onSuccess: (_res, invite) => {
       setConfirming(null);
       setAcceptError(null);

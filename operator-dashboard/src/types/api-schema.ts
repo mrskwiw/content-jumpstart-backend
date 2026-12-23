@@ -1014,7 +1014,8 @@ export interface paths {
          *     404 unless it is the caller's pending, unexpired invite; 403 when the caller's
          *     email address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409
          *     when the caller owns a team that still has other members, is already on the team,
-         *     or sent an ``expected_role`` / ``expected_team_id`` that no longer matches. Old solo
+         *     or sent an ``expected_role`` / ``expected_team_id`` / ``expected_disband`` that no
+         *     longer matches. Old solo
          *     work stays private to the caller (Decision #213). A disbanded solo team is audited.
          */
         post: operations["accept_invite_api_teams_invites__invite_id__accept_post"];
@@ -5630,12 +5631,16 @@ export interface components {
          *
          *     ``expected_team_id`` is the team the invitee was on when the confirmation was shown;
          *     send ``null`` for "no team". Leaving the key out skips that check.
+         *     ``expected_disband`` is whether the confirmation warned that accepting disbands the
+         *     invitee's current team; leaving it out skips that check.
          */
         AcceptInviteRequest: {
             /** Expected Role */
             expected_role?: string | null;
             /** Expected Team Id */
             expected_team_id?: string | null;
+            /** Expected Disband */
+            expected_disband?: boolean | null;
         };
         /** AccountStatus */
         AccountStatus: {

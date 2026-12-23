@@ -203,8 +203,9 @@ def issue(
     """Invite ``email`` into ``team_id`` with ``role``, or refresh its invite.
 
     Never looks up whether the address has an account. The row reused, in order: the
-    (team, email) pending row, expired or not; else an unexpired declined row, which is
-    revived to pending (managers still see it as pending, spec v1.1). Either gets the new
+    (team, email) pending row, expired or not; else its latest declined row, expired or
+    not, which is revived to pending (managers see a decline as pending, spec v1.1, and
+    the reused id/created_at must not reveal one either). Either gets the new
     role, inviter and a fresh 7-day expiry instead of a second row.
 
     ``send_email`` is True when no email went out for the row in the last
@@ -227,13 +228,13 @@ def issue(
     same_address = db.query(TeamInvite).filter(
         TeamInvite.team_id == team_id, TeamInvite.email == address
     )
-    existing = same_address.filter(TeamInvite.status == INVITE_PENDING).first()
-    if existing is None:
-        existing = (
-            same_address.filter(TeamInvite.status == INVITE_DECLINED, TeamInvite.expires_at > at)
-            .order_by(TeamInvite.expires_at.desc())
-            .first()
-        )
+    # A declined row is reused exactly like an unanswered one, expired or not, so the
+    # id and created_at a manager gets back never reveal a decline (review of 23a483d).
+    existing = (
+        same_address.filter(TeamInvite.status.in_(_LISTED_STATUSES))
+        .order_by((TeamInvite.status == INVITE_PENDING).desc(), TeamInvite.expires_at.desc())
+        .first()
+    )
     is_live = existing is not None and as_utc(cast(datetime, existing.expires_at)) > at
     if not is_live:
         # A new row, or reviving an expired one, raises the listed count: enforce the cap.
@@ -366,6 +367,7 @@ def accept(
     *,
     expected_role: Optional[str] = None,
     expected_team_id: object = UNSET,
+    expected_disband: Optional[bool] = None,
     now: Optional[datetime] = None,
 ) -> AcceptResult:
     """Move the caller into the invite's team with the invited role.
@@ -379,6 +381,9 @@ def accept(
         expected_role: the role the caller was shown; compared under the lock.
         expected_team_id: the team the caller was on when shown the confirmation
             (``None`` = no team); compared under the lock. Omit to skip the check.
+        expected_disband: whether the caller was warned that accepting disbands their
+            current team (they are its sole owner). Compared under the lock, so leaving
+            a team can't turn into deleting it, nor the reverse. None skips the check.
 
     Raises:
         InviteNotFound: not the caller's pending, unexpired invite.
@@ -415,17 +420,26 @@ def accept(
 
     left_team_id: Optional[str] = None
     disbanded_team_name: Optional[str] = None
+    if current is not None and current_team_id == target_team_id:
+        raise InviteConflict("You are already a member of this team")
+    if current is not None and current.role == ROLE_OWNER:
+        others = (
+            db.query(TeamMember)
+            .filter(TeamMember.team_id == current_team_id, TeamMember.user_id != user.id)
+            .count()
+        )
+        if others:
+            raise InviteConflict("Transfer ownership of your current team first")
+    # Past the check above, an owner is alone in their team: accepting disbands it.
+    would_disband = current is not None and current.role == ROLE_OWNER
+    if expected_disband is not None and expected_disband != would_disband:
+        change = "now disband" if would_disband else "no longer disband"
+        raise InviteConflict(
+            f"Your team changed since you opened this invitation: accepting would {change} "
+            "your current team. Review it and try again."
+        )
     if current is not None:
-        if current_team_id == target_team_id:
-            raise InviteConflict("You are already a member of this team")
         if current.role == ROLE_OWNER:
-            others = (
-                db.query(TeamMember)
-                .filter(TeamMember.team_id == current_team_id, TeamMember.user_id != user.id)
-                .count()
-            )
-            if others:
-                raise InviteConflict("Transfer ownership of your current team first")
             assert current_team_id is not None
             team_service.sweep_team(db, current_team_id)
             old_team = db.get(Team, current_team_id)

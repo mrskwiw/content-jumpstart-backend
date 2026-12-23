@@ -68,6 +68,8 @@ export interface AcceptInviteRequest {
   expected_role?: InviteRole;
   /** The team the user was on when they confirmed; null = no team. Omit to skip the check. */
   expected_team_id?: string | null;
+  /** Whether the confirmation warned that accepting disbands the current team. */
+  expected_disband?: boolean;
 }
 
 /** POST /api/teams/invites/{id}/accept */

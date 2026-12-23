@@ -175,10 +175,13 @@ class AcceptInviteRequest(BaseModel):
 
     ``expected_team_id`` is the team the invitee was on when the confirmation was shown;
     send ``null`` for "no team". Leaving the key out skips that check.
+    ``expected_disband`` is whether the confirmation warned that accepting disbands the
+    invitee's current team; leaving it out skips that check.
     """
 
     expected_role: Optional[str] = None
     expected_team_id: Optional[str] = None
+    expected_disband: Optional[bool] = None
 
 
 class InviteListResponse(BaseModel):
@@ -457,7 +460,8 @@ def accept_invite(
     404 unless it is the caller's pending, unexpired invite; 403 when the caller's
     email address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409
     when the caller owns a team that still has other members, is already on the team,
-    or sent an ``expected_role`` / ``expected_team_id`` that no longer matches. Old solo
+    or sent an ``expected_role`` / ``expected_team_id`` / ``expected_disband`` that no
+    longer matches. Old solo
     work stays private to the caller (Decision #213). A disbanded solo team is audited.
     """
     expected_team_id: object = team_invite_service.UNSET
@@ -470,6 +474,7 @@ def accept_invite(
             current_user,
             expected_role=body.expected_role if body is not None else None,
             expected_team_id=expected_team_id,
+            expected_disband=body.expected_disband if body is not None else None,
         )
     except team_invite_service.InviteNotFound as exc:
         raise HTTPException(
