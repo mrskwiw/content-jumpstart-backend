@@ -3,18 +3,26 @@
 The prevention fixtures in ``tests/conftest.py`` and ``backend/tests/conftest.py`` stop
 tests writing the real files; this is the second line of defence. At session start each
 env file's state is snapshotted: its bytes, or the fact that it does not exist. The bytes
-are also kept in an owner-only ``<file>.pytest-backup-<pid>`` copy, which survives a
-crashed run. After each test a cheap check names the test that changed a file; at
-session end any changed file is put back and the run is failed.
+are also kept in an owner-only ``<file>.pytest-backup-<pid>-<token>`` copy, which survives
+a crashed run (the random token makes the name unique even when a pid is reused). After
+each test a cheap check names the test that changed a file; at session end any changed
+file is put back and the run is failed.
 
 Nothing is ever destroyed:
 
-* Before a changed file is put back, its current bytes are saved to an owner-only
-  ``<file>.pytest-replaced-<pid>``, so an edit the developer made during the run is kept.
+* A changed file is first *moved* (atomically) to ``<file>.pytest-replaced-<pid>-<token>``,
+  so an edit made during the run is kept; the original is then re-created only if the
+  path is still free. If something re-created the file in between, that version is left
+  in place and the conflict is reported.
 * A backup left by a crashed run is never written over the env file. If the file still
-  matches it, the backup is deleted; otherwise it is renamed to
-  ``<file>.pytest-recovered-<pid>`` and a warning tells the developer to compare them.
-* A backup whose process is still running belongs to a concurrent run and is left alone.
+  matches it, the backup is deleted; otherwise it is moved to a fresh
+  ``<file>.pytest-recovered-<pid>-<token>`` and a warning tells the developer to compare.
+* A backup whose process is still running belongs to a concurrent run: this run takes
+  that backup's bytes as its own baseline, so overlapping runs agree on the original
+  even if a test of the first run already changed the file.
+* Only the exact legacy ``<file>.pytest-backup`` and the ``-<pid>-<token>`` names are
+  touched; any other file that merely starts with that prefix is left alone.
+* A session deletes only backup files it created itself.
 
 Existence is checked with ``os.path.exists``, never ``Path.exists``: the conftests patch
 ``Path.exists`` to hide these very files from tests.
@@ -26,7 +34,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
+import uuid
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +45,12 @@ from typing import Dict, List, Optional
 BACKUP_SUFFIX = ".pytest-backup"
 REPLACED_SUFFIX = ".pytest-replaced"
 RECOVERED_SUFFIX = ".pytest-recovered"
+
+_IDENTITY = re.compile(r"-(\d+)-([0-9a-f]{12})")
+
+
+def _new_identity() -> str:
+    return f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
 
 
 @dataclass
@@ -45,42 +61,58 @@ class EnvGuard:
     """
 
     paths: List[Path]
-    pid: int = field(default_factory=os.getpid)
+    identity: str = field(default_factory=_new_identity)
     snapshots: Dict[Path, Optional[bytes]] = field(default_factory=dict)
     leaked_by: Dict[Path, List[str]] = field(default_factory=dict)
     restored: List[Path] = field(default_factory=list)
     replaced_copies: Dict[Path, Path] = field(default_factory=dict)
+    conflicts: List[Path] = field(default_factory=list)
+    created: List[Path] = field(default_factory=list)
     active: bool = False
 
     def backup_path(self, path: Path) -> Path:
-        """Path of this run's on-disk backup copy for ``path``."""
-        return _sibling(path, BACKUP_SUFFIX, self.pid)
+        """Path of this session's on-disk backup copy for ``path``."""
+        return path.with_name(f"{path.name}{BACKUP_SUFFIX}-{self.identity}")
 
     def start(self) -> None:
-        """Deal with backups left by earlier runs, then snapshot every file's state."""
+        """Deal with backups left by other runs, then snapshot every file's state."""
         if self.active:
             return
         for path in self.paths:
-            self._settle_stale_backups(path)
-            if os.path.exists(path):
-                data = path.read_bytes()
-                self.snapshots[path] = data
-                _write_private(self.backup_path(path), data)
-            else:
-                self.snapshots[path] = None
+            baseline = self._settle_other_backups(path)
+            if baseline is None and os.path.exists(path):
+                baseline = path.read_bytes()
+            self.snapshots[path] = baseline
+            if baseline is not None:
+                backup = self.backup_path(path)
+                _write_private(backup, baseline, exclusive=True)
+                self.created.append(backup)
         self.active = True
 
-    def _settle_stale_backups(self, path: Path) -> None:
-        """Handle every ``<path>.pytest-backup*`` that isn't this run's own."""
-        for backup in sorted(path.parent.glob(path.name + BACKUP_SUFFIX + "*")):
-            owner = _owner_pid(backup.name, path.name + BACKUP_SUFFIX)
-            if owner == self.pid or (owner is not None and _pid_alive(owner)):
-                continue  # ours, or a concurrent run's
+    def _settle_other_backups(self, path: Path) -> Optional[bytes]:
+        """Handle backups of ``path`` left by other sessions.
+
+        Returns the bytes of a live concurrent session's backup (the shared baseline), or
+        None when there is none.
+        """
+        shared: Optional[bytes] = None
+        prefix = path.name + BACKUP_SUFFIX
+        for backup in sorted(path.parent.glob(prefix + "*")):
+            tail = backup.name[len(prefix) :]
+            match = _IDENTITY.fullmatch(tail)
+            if tail != "" and match is None:
+                continue  # not a backup of ours (e.g. a hand-made .pytest-backup.old)
+            if match is not None and tail[1:] == self.identity:
+                continue
+            owner = int(match.group(1)) if match is not None else None
+            if owner is not None and owner != os.getpid() and _pid_alive(owner):
+                shared = backup.read_bytes() if shared is None else shared
+                continue
             current = path.read_bytes() if os.path.exists(path) else None
             if current == backup.read_bytes():
                 backup.unlink()
                 continue
-            kept = _sibling(path, RECOVERED_SUFFIX, owner if owner is not None else 0)
+            kept = self._fresh_name(path, RECOVERED_SUFFIX)
             os.replace(backup, kept)
             warnings.warn(
                 f"A crashed test run left a backup of {path}, and the file differs from it. "
@@ -88,6 +120,16 @@ class EnvGuard:
                 "two and keep the one you want.",
                 stacklevel=2,
             )
+        return shared
+
+    def _fresh_name(self, path: Path, suffix: str) -> Path:
+        """A ``<path><suffix>-<identity>[-n]`` name that does not exist yet."""
+        candidate = path.with_name(f"{path.name}{suffix}-{self.identity}")
+        n = 1
+        while os.path.exists(candidate):
+            candidate = path.with_name(f"{path.name}{suffix}-{self.identity}-{n}")
+            n += 1
+        return candidate
 
     def changed(self) -> List[Path]:
         """Files whose state (bytes, or existence) now differs from the snapshot."""
@@ -109,24 +151,25 @@ class EnvGuard:
                 self.leaked_by[path].append(nodeid)
 
     def finish(self) -> Optional[str]:
-        """Put changed files back, delete this run's backups; return a failure message."""
+        """Put changed files back, delete this session's backups; return a failure message."""
         if not self.active:
             return None
         for path in self.changed():
             if os.path.exists(path):
-                copy = _sibling(path, REPLACED_SUFFIX, self.pid)
-                _write_private(copy, path.read_bytes())
+                copy = self._fresh_name(path, REPLACED_SUFFIX)
+                os.replace(path, copy)  # atomic: no later save can be lost
                 self.replaced_copies[path] = copy
             original = self.snapshots[path]
-            if original is None:
-                path.unlink()
-            else:
-                path.write_bytes(original)
+            if original is not None:
+                try:
+                    _write_private(path, original, exclusive=True)
+                except FileExistsError:
+                    self.conflicts.append(path)  # re-created meanwhile: keep that one
             self.restored.append(path)
-        for path in self.snapshots:
-            backup = self.backup_path(path)
+        for backup in self.created:
             if os.path.exists(backup):
                 backup.unlink()
+        self.created.clear()
         self.active = False
         if not self.restored:
             return None
@@ -136,30 +179,35 @@ class EnvGuard:
             line = f"  - {path}: changed during {', '.join(tests[:5])}"
             if path in self.replaced_copies:
                 line += f" (the changed version is saved at {self.replaced_copies[path]})"
+            if path in self.conflicts:
+                line += (
+                    "; NOT restored: the file was re-created while restoring, so that"
+                    " version was kept"
+                )
             lines.append(line)
         return "\n".join(lines)
 
 
-def _sibling(path: Path, suffix: str, pid: int) -> Path:
-    return path.with_name(f"{path.name}{suffix}-{pid}")
+def _write_private(path: Path, data: bytes, *, exclusive: bool = False) -> None:
+    """Write all of ``data`` to ``path``, owner-only (POSIX 0600).
 
-
-def _owner_pid(name: str, prefix: str) -> Optional[int]:
-    """The pid in ``<prefix>-<pid>``; None for a legacy backup without one."""
-    tail = name[len(prefix) :]
-    if tail.startswith("-") and tail[1:].isdigit():
-        return int(tail[1:])
-    return None
-
-
-def _write_private(path: Path, data: bytes) -> None:
-    """Write ``data`` to ``path``, readable and writable by the owner only (POSIX 0600)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+    ``exclusive`` refuses (FileExistsError) when ``path`` already exists. Short writes
+    are retried until every byte is written.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    flags |= os.O_EXCL if exclusive else os.O_TRUNC
+    fd = os.open(path, flags, 0o600)
     try:
-        os.write(fd, data)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise OSError(f"could not write {path}")
+            view = view[written:]
+        os.fsync(fd)
     finally:
         os.close(fd)
-    os.chmod(path, 0o600)  # the file may have existed with wider permissions
+    os.chmod(path, 0o600)
 
 
 def _pid_alive(pid: int) -> bool:
