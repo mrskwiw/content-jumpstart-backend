@@ -76,6 +76,27 @@ def _friendly_failure_detail(label: str, credit_cost: int, refund: str = "refund
     return f"{label} failed. Your {credit_cost} credits were refunded. Please try again."
 
 
+def _empty_result_detail(refund: str) -> str:
+    """User-facing message for a Determine Competitors run that found no competitors (#324).
+
+    Args:
+        refund: Outcome from ``_refund_failed_run``.
+
+    Returns:
+        The explanation plus what happened to the credits and what to do next.
+    """
+    if refund == "refund_failed":
+        credits = "We could not refund your credits automatically - please contact support."
+    elif refund == "not_charged":
+        credits = "No credits were charged."
+    else:
+        credits = "Your credits were refunded."
+    return (
+        f"No competitors were found for this business. {credits} "
+        "Add an industry or competitors to the client and try again."
+    )
+
+
 def _refund_failed_run(
     db: Session, user_id: str, tool_id: str, label: str, project_id: str, charged: bool
 ) -> str:
@@ -1022,6 +1043,13 @@ async def run_research(
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=error_msg,
+                )
+
+            # #324: the run completed but found nothing - a result problem, not a server fault.
+            if metadata.get("empty_result"):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=_empty_result_detail(refund),
                 )
 
             raise HTTPException(

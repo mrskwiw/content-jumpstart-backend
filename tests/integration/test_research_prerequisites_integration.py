@@ -474,7 +474,7 @@ class TestPrerequisiteEnforcement:
             client_id=test_client.id,
             user_id=test_user.id,
             status="completed",
-            data={"competitors": ["Acme Corp"]},
+            data={"primary_competitors": [{"name": "Acme Corp"}], "emerging_competitors": []},
             created_at=datetime.utcnow(),
             is_deleted=False,
         )

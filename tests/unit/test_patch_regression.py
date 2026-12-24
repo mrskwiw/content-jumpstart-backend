@@ -134,7 +134,9 @@ class TestIndustryFallbackNotTechnology:
         assert (
             '"Technology"' not in source
         ), 'Hardcoded "Technology" fallback found in determine_competitors — Bug #86 regression'
-        assert '"General business"' in source
+        # #324: the neutral literal was replaced by inference from the description.
+        assert "_infer_industry" in source
+        assert '"General business"' not in source
 
 
 # ---------------------------------------------------------------------------

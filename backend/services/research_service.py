@@ -304,7 +304,44 @@ class ResearchService:
             .all()
         )
 
-        return {tool[0] for tool in completed}
+        tools = {tool[0] for tool in completed}
+        return self._drop_empty_competitor_runs(db, tools, ResearchResult.project_id == project_id)
+
+    @staticmethod
+    def _has_competitors(data: Any) -> bool:
+        """True when a determine_competitors ``data`` payload lists at least one competitor."""
+        if not isinstance(data, dict):
+            return False
+        return bool(data.get("primary_competitors") or data.get("emerging_competitors"))
+
+    def _drop_empty_competitor_runs(self, db: Session, tools: set[str], scope: Any) -> set[str]:
+        """Remove ``determine_competitors`` from ``tools`` unless a completed run found competitors.
+
+        A completed run with no competitors (legacy rows from before empty results were
+        failed, #324) must not satisfy ``competitive_analysis``' prerequisite.
+
+        Args:
+            db: Database session.
+            tools: Tool ids with a completed result in ``scope``.
+            scope: SQLAlchemy filter clause limiting results to a project or client.
+        """
+        if "determine_competitors" not in tools:
+            return tools
+        from backend.models import ResearchResult
+
+        rows = (
+            db.query(ResearchResult.data)
+            .filter(
+                scope,
+                ResearchResult.tool_name == "determine_competitors",
+                ResearchResult.status == "completed",
+                ResearchResult.is_deleted.is_(False),
+            )
+            .all()
+        )
+        if any(self._has_competitors(row[0]) for row in rows):
+            return tools
+        return tools - {"determine_competitors"}
 
     def _get_completed_tools_for_client(self, db: Session, client_id: str) -> set[str]:
         """Get set of tool IDs that have been completed for this client across all projects"""
@@ -321,7 +358,8 @@ class ResearchService:
             .all()
         )
 
-        return {tool[0] for tool in completed}
+        tools = {tool[0] for tool in completed}
+        return self._drop_empty_competitor_runs(db, tools, ResearchResult.client_id == client_id)
 
     def _get_incomplete_tool_states_for_client(
         self, db: Session, client_id: str, tool_ids: list[str]
@@ -785,6 +823,23 @@ class ResearchService:
                 result.error = (
                     f"{FAILED_RUN_PREFIX}: {tool_name.replace('_', ' ').title()} finished "
                     "without producing any output. Please try again."
+                )
+
+            # #324: a Determine Competitors run that found nobody is not a result - billing it
+            # (and unlocking Competitive Analysis from it) is the bug. Fail it so the router
+            # refunds; the `empty_result` flag lets the router show the dedicated message.
+            if (
+                result.success
+                and tool_name == "determine_competitors"
+                and not self._has_competitors(result.metadata.get("data"))
+            ):
+                logger.warning(f"Research tool {tool_name} found no competitors; failing the run")
+                result.success = False
+                result.metadata["empty_result"] = True
+                result.error = (
+                    f"{FAILED_RUN_PREFIX}: no competitors were found for this business. "
+                    "Your credits were refunded. Add an industry or competitors to the client "
+                    "and try again."
                 )
 
             # User-visible failure text: only service-authored messages are kept; whatever
@@ -1338,6 +1393,11 @@ class ResearchService:
                     f"Auto-generated {len(content_samples)} content samples from business profile"
                 )
             inputs["content_samples"] = content_samples
+
+        elif tool_name == "determine_competitors":
+            # The client's saved industry drives the competitor search; without it the tool
+            # infers one from the description (#324). Never inject a placeholder here.
+            inputs["industry"] = params.get("industry") or client.industry or None
 
         elif tool_name == "brand_archetype":
             # Brand archetype needs tone and values

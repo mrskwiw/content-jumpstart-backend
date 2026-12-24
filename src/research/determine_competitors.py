@@ -61,7 +61,7 @@ class CompetitorDeterminer(ResearchTool, CommonValidationMixin):
         """Execute competitor discovery using Claude AI"""
 
         business_desc = inputs["business_description"]
-        industry = inputs.get("industry") or "General business"
+        industry = inputs.get("industry") or self._infer_industry(business_desc)
         business_name = inputs.get("business_name") or "Client"
         location = inputs.get("location")
 
@@ -96,6 +96,39 @@ class CompetitorDeterminer(ResearchTool, CommonValidationMixin):
         )
 
         return report
+
+    def _infer_industry(self, business_desc: str) -> str:
+        """Infer a short industry label from the business description.
+
+        Used when the client has no industry set, so the competitor search is not run for
+        the meaningless literal "General business" (#324).
+
+        Args:
+            business_desc: The client's business description.
+
+        Returns:
+            A 2-6 word industry label, or ``"Not specified"`` if the model call fails or
+            returns nothing usable.
+        """
+        prompt = (
+            "Name the industry this business operates in, in 2 to 6 words "
+            "(for example: 'Project management software' or 'Residential plumbing services'). "
+            "Reply with the industry only - no punctuation, quotes or explanation.\n\n"
+            f"Business description: {business_desc[:1500]}"
+        )
+        try:
+            raw = self._call_claude_api(prompt=prompt, max_tokens=40, temperature=0.2)
+        except Exception as exc:  # inference is best-effort; never fail the run over it
+            logger.warning(f"Industry inference failed: {exc}")
+            return "Not specified"
+        if not isinstance(raw, str):
+            return "Not specified"
+        lines = [ln for ln in raw.strip().splitlines() if ln.strip()]
+        if not lines:
+            return "Not specified"
+        words = lines[0].strip().strip("\"'`*. ").split()[:6]
+        label = " ".join(words).strip()
+        return label or "Not specified"
 
     def _discover_competitors_with_ai(
         self,
