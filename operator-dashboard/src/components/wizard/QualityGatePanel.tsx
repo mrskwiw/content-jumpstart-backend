@@ -9,7 +9,7 @@ import { Button, Textarea } from '@/components/ui';
 import { Badge } from '@/components/ui/Badge';
 import { ImagePostBadge } from '@/components/media/ImagePostBadge';
 import { displayContent } from '@/utils/postFormat';
-import { creditsPerPost } from '@/config/pricing';
+import { regenerationBatchCredits } from '@/config/pricing';
 
 /** The server's explanation for a failed request, else the client's message. */
 function regenerationErrorMessage(error: unknown): string {
@@ -83,8 +83,8 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
   };
 
   const hasFlags = flagged.length > 0;
-  // Same per-post rate as the single-post confirm (backend _generation_credit_cost).
-  const regenCost = flagged.reduce((sum, p) => sum + creditsPerPost(p.targetPlatform), 0);
+  // The backend bills the whole batch at its lowest-id post's platform rate.
+  const regenCost = regenerationBatchCredits(flagged);
 
   return (
     <>

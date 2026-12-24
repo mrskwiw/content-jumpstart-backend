@@ -34,6 +34,21 @@ export const CREDITS_PER_IMAGE_DEFAULT = 10;
 /** Most image posts one wizard batch can make (backend MAX_IMAGE_POSTS). */
 export const MAX_IMAGE_POSTS = 30;
 
+/**
+ * Credits for regenerating one batch of posts in ONE project. Mirrors backend/routers/generator.py:
+ * the whole batch is billed at the rate of the platform of its lowest-id post
+ * (`_regeneration_platform` in generator_service.py), times the batch size — not per post.
+ *
+ * @param posts - The posts in the batch (any order).
+ */
+export function regenerationBatchCredits(
+  posts: ReadonlyArray<{ id: string; targetPlatform?: string | null }>
+): number {
+  if (posts.length === 0) return 0;
+  const lowest = posts.reduce((a, b) => (b.id < a.id ? b : a));
+  return posts.length * creditsPerPost(lowest.targetPlatform);
+}
+
 export function creditsPerPost(targetPlatform: string | null | undefined): number {
   return (targetPlatform ?? '').toLowerCase() === 'blog'
     ? CREDITS_PER_POST_BLOG
