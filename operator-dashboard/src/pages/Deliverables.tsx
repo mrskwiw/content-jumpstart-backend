@@ -54,7 +54,18 @@ export default function Deliverables() {
   const [status, setStatus] = useState<DeliverableStatus | ''>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
+  // The Grouped/List choice lives in the URL so reload, Back and shared links keep it.
+  const viewMode: 'grouped' | 'list' = searchParams.get('view') === 'list' ? 'list' : 'grouped';
+  const setViewMode = (mode: 'grouped' | 'list') =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (mode === 'list') next.set('view', 'list');
+        else next.delete('view');
+        return next;
+      },
+      { replace: true },
+    );
   const [selected, setSelected] = useState<Deliverable | null>(null);
   // True when the drawer was opened from a Mark Delivered button, so it lands on the form.
   const [openMarkForm, setOpenMarkForm] = useState(false);
