@@ -41,3 +41,40 @@ export function getFieldErrors(error: unknown): Record<string, string> {
   }
   return result;
 }
+
+const INVALID_INPUT_MESSAGE = 'That input was invalid. Please check it and try again.';
+
+/**
+ * Turns an API error `detail` of any shape into display text, so it can never be rendered
+ * as a React child object (React error #31).
+ *
+ * A string is returned as is. A FastAPI 422 array yields the `msg` of each entry
+ * (without pydantic's "Value error, " prefix) joined with "; ". An object yields its
+ * `msg` or `message`. Anything else falls back to a generic message.
+ *
+ * @param detail - The `detail` field of an error response body.
+ * @returns A non-empty string safe to render.
+ */
+export function formatApiError(detail: unknown): string {
+  if (typeof detail === 'string') return detail.trim() ? detail : INVALID_INPUT_MESSAGE;
+  const clean = (m: string): string => m.replace(/^Value error, /, '');
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((entry) => {
+        if (typeof entry === 'string') return entry;
+        if (typeof entry === 'object' && entry !== null) {
+          const { msg } = entry as { msg?: unknown };
+          if (typeof msg === 'string') return clean(msg);
+        }
+        return '';
+      })
+      .filter((m) => m.length > 0);
+    return messages.length > 0 ? messages.join('; ') : INVALID_INPUT_MESSAGE;
+  }
+  if (typeof detail === 'object' && detail !== null) {
+    const { msg, message } = detail as { msg?: unknown; message?: unknown };
+    if (typeof msg === 'string' && msg) return clean(msg);
+    if (typeof message === 'string' && message) return message;
+  }
+  return INVALID_INPUT_MESSAGE;
+}

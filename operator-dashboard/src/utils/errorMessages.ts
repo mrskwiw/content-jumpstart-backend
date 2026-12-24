@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { formatApiError } from '@/api/errors';
 
 /**
  * Map auth/login errors to user-friendly messages without exposing internal details.
@@ -7,7 +8,7 @@ interface ApiErrorResponse {
   code?: string;
   error?: string;
   type?: string;
-  detail?: string;
+  detail?: unknown;
   message?: string;
 }
 
@@ -24,7 +25,8 @@ interface ApiErrorResponse {
 export function isEmailUnverifiedError(error: unknown): boolean {
   if (!axios.isAxiosError(error) || error.response?.status !== 403) return false;
   const data = (error.response?.data || {}) as ApiErrorResponse;
-  const detail = data.detail || data.message || '';
+  const raw = data.detail || data.message || '';
+  const detail = typeof raw === 'string' ? raw : '';
   return detail.toLowerCase().includes('verify your email');
 }
 
@@ -33,7 +35,7 @@ export function getAuthErrorMessage(error: unknown): string {
     const status = error.response?.status;
     const data = (error.response?.data || {}) as ApiErrorResponse;
     const code = data.code || data.error || data.type;
-    const detail = data.detail || data.message;
+    const detail = data.detail ? formatApiError(data.detail) : data.message;
     const bodyAsString = typeof data === 'string' ? data : '';
 
     if (bodyAsString.toLowerCase().includes('<!doctype') || bodyAsString.toLowerCase().includes('<html')) {
