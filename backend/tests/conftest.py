@@ -78,8 +78,8 @@ _WEB_SEARCH_ENV_VARS = (
 )
 
 
-#: The developer's real env files. ``settings_service._persist_to_env`` rewrites its
-#: ``_ENV_FILE`` only when that path ``exists()``.
+#: The developer's real env files. Code that rewrites an env file usually does so only
+#: when the path ``exists()`` (the pre-#345 web-search save did).
 _REAL_ENV_FILES = frozenset(
     str(p.resolve()).lower() for p in (project_root / "backend" / ".env", project_root / ".env")
 )
@@ -88,11 +88,8 @@ _REAL_ENV_FILES = frozenset(
 def _guard_real_env_files(monkeypatch):
     """Make the real ``.env`` files report as missing, so nothing can rewrite them.
 
-    Redirecting ``settings_service._ENV_FILE`` covers the module object found in
-    ``sys.modules`` at fixture time; a test that imported the functions from another
-    copy of the module (one re-imported after a ``sys.modules`` reshuffle) would still
-    write the real file. ``Path.exists`` is looked up on the class, so every copy sees
-    this guard.
+    ``Path.exists`` is looked up on the class, so every module (and every re-imported
+    copy of one) sees this guard.
     """
     real_exists = Path.exists
 
@@ -111,19 +108,10 @@ def _guard_real_env_files(monkeypatch):
 def _isolate_process_env(monkeypatch):
     """Keep tests out of the real environment and ``backend/.env`` — see tests/conftest.py.
 
-    ``_ENV_FILE`` points at a path that never exists, so ``_persist_to_env`` can't
-    rewrite the developer's file; both import names of the module are patched because
-    this tree also puts ``backend/`` itself on ``sys.path``.
+    The real ``.env`` files report as missing, so nothing can rewrite them.
     """
     for name in _DRY_RUN_VARS:
         monkeypatch.delenv(name, raising=False)
-    from backend.services import settings_service
-
-    isolated = temp_root / "isolated-settings-never-created.env"
-    monkeypatch.setattr(settings_service, "_ENV_FILE", isolated)
-    legacy = sys.modules.get("services.settings_service")
-    if legacy is not None:
-        monkeypatch.setattr(legacy, "_ENV_FILE", isolated)
     _guard_real_env_files(monkeypatch)
     # Importing backend.main load_dotenv()s the developer's real backend/.env, so real
     # search keys would otherwise reach every later test (order-dependent failures).

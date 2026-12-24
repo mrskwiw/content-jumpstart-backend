@@ -13,8 +13,10 @@ from backend.services import settings_service
 _REAL_BACKEND_ENV = (Path(__file__).resolve().parents[2] / "backend" / ".env").resolve()
 
 
-def test_settings_env_file_is_never_the_real_backend_env():
-    assert Path(settings_service._ENV_FILE).resolve() != _REAL_BACKEND_ENV
+def test_settings_service_has_no_env_file_writer():
+    # #345: the web-search save no longer mirrors keys into os.environ or backend/.env.
+    assert not hasattr(settings_service, "_persist_to_env")
+    assert not hasattr(settings_service, "_ENV_FILE")
 
 
 def test_leak_dry_run_and_web_search_vars():
@@ -50,17 +52,8 @@ def test_importing_the_agent_cli_does_not_load_dotenv(monkeypatch):
     assert calls == []
 
 
-def test_a_second_copy_of_settings_service_cannot_see_the_real_env_file(monkeypatch):
-    """A module copy the redirect never touched (re-imported under another name) still
-    points at the real backend/.env, but it reports as missing, so _persist_to_env can't
-    rewrite it. Checked via exists() only: nothing is written even if the guard broke."""
-    import importlib.util
-
-    monkeypatch.setenv("SETTINGS_ENCRYPTION_KEY", "x" * 43 + "=")  # import-time check only
-    spec = importlib.util.spec_from_file_location(
-        "backend.services.settings_service_second_copy", settings_service.__file__
-    )
-    copy = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(copy)
-    assert Path(copy._ENV_FILE).resolve() == _REAL_BACKEND_ENV
-    assert copy._ENV_FILE.exists() is False
+def test_the_real_backend_env_reports_as_missing():
+    """The autouse guard hides the developer's real backend/.env from every module, so
+    code that writes an env file only when it exists can't rewrite it. Checked via
+    exists() only: nothing is written even if the guard broke."""
+    assert _REAL_BACKEND_ENV.exists() is False

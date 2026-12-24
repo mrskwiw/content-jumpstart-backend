@@ -1,5 +1,6 @@
 """Task 16 (#314, #317): audit coverage/dedupe/stats, generic team invite, stored-key test."""
 
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -88,9 +89,12 @@ def test_admin_user_actions_are_audited_under_user_resource(client, db_session):
 
 def test_web_search_settings_change_is_audited_under_settings(client, db_session):
     _user(db_session, "t16-set")
+    env_before = dict(os.environ)
     r = client.post("/api/settings/web-search", json={"provider": "stub"}, headers=_hdr("t16-set"))
     assert r.status_code == 200, r.text
     assert len(_rows(db_session, resource_type="settings")) == 1
+    # #345: the save is per-user only; it never touches the shared process env.
+    assert dict(os.environ) == env_before
 
 
 # ── #314: duplicates ────────────────────────────────────────────────────────
@@ -235,6 +239,7 @@ def test_stored_web_search_key_can_be_tested_without_retyping(client, db_session
         provider="brave",
         brave_api_key="stored-secret-key",  # pragma: allowlist secret
     )
+    assert "BRAVE_API_KEY" not in os.environ  # #345: stored per-user only
     seen = {}
 
     class FakeClient:

@@ -11,7 +11,7 @@ Tests:
 """
 
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from backend.main import app
@@ -456,3 +456,39 @@ class TestResearchApplyEndpoint:
         # Existing real data must NOT be overwritten with placeholder fallbacks
         assert client_with_location.business_description == "Existing description"
         assert client_with_location.industry == "Existing industry"
+
+
+# ── #345: the search key is the requesting user's own ─────────────────────
+
+
+class TestResearchUsesRequestingUsersSearchKey:
+    def test_brief_searches_with_the_users_saved_key_only(
+        self, client, db_session, auth_headers, user_with_credits, monkeypatch
+    ):
+        from backend.services import settings_service
+        from src.utils.web_search import get_search_client
+
+        for name in ("BRAVE_API_KEY", "TAVILY_API_KEY", "SERPAPI_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+        own_key = "own-brave-key-345"  # pragma: allowlist secret
+        settings_service.set_web_search_config(
+            db_session, user_with_credits.id, provider="brave", brave_api_key=own_key
+        )
+        seen = {}
+
+        async def fake_run(**_kwargs):
+            seen["client"] = get_search_client()
+            return _make_fake_result()
+
+        with patch("backend.routers.client_research.ClientResearchAgent") as MockAgent:
+            MockAgent.return_value.run = fake_run
+            resp = client.post(
+                "/api/client-research/brief",
+                json={"name": "Acme Agency", "location": "Austin, TX"},
+                headers=auth_headers,
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert seen["client"].provider == "brave" and seen["client"].api_key == own_key
+        # The injection ended with the request: no-user-context callers get env only.
+        assert get_search_client().api_key != own_key

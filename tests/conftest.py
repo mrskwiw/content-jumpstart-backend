@@ -62,7 +62,7 @@ def _clear_instance_config_cache():
 #: stub publisher instead of the fail-closed path they assert (final review B2).
 _DRY_RUN_VARS = ("DISTRIBUTION_DRY_RUN", "MEDIA_DRY_RUN", "ANALYTICS_DRY_RUN")
 
-#: Env vars ``settings_service._persist_to_env`` writes (web-search settings).
+#: Web-search env vars (deploy-time fallbacks; nothing writes them at runtime, #345).
 _WEB_SEARCH_ENV_VARS = (
     "WEB_SEARCH_PROVIDER",
     "BRAVE_API_KEY",
@@ -71,8 +71,8 @@ _WEB_SEARCH_ENV_VARS = (
 )
 
 
-#: The developer's real env files. ``settings_service._persist_to_env`` rewrites its
-#: ``_ENV_FILE`` only when that path ``exists()``.
+#: The developer's real env files. Code that rewrites an env file usually does so only
+#: when the path ``exists()`` (the pre-#345 web-search save did).
 _REAL_ENV_FILES = frozenset(
     str(p.resolve()).lower()
     for p in (
@@ -85,11 +85,8 @@ _REAL_ENV_FILES = frozenset(
 def _guard_real_env_files(monkeypatch):
     """Make the real ``.env`` files report as missing, so nothing can rewrite them.
 
-    Redirecting ``settings_service._ENV_FILE`` covers the module object found in
-    ``sys.modules`` at fixture time; a test that imported the functions from another
-    copy of the module (one re-imported after a ``sys.modules`` reshuffle) would still
-    write the real file. ``Path.exists`` is looked up on the class, so every copy sees
-    this guard.
+    ``Path.exists`` is looked up on the class, so every module (and every re-imported
+    copy of one) sees this guard.
     """
     real_exists = Path.exists
 
@@ -105,20 +102,16 @@ def _guard_real_env_files(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_process_env(monkeypatch, tmp_path):
+def _isolate_process_env(monkeypatch):
     """Keep tests out of the real environment and the developer's ``backend/.env``.
 
     * Clears the ``*_DRY_RUN`` switches; tests that want a stub set them explicitly.
-    * Points ``settings_service._ENV_FILE`` at a path under ``tmp_path`` that does not
-      exist, so ``_persist_to_env`` can never rewrite ``project/backend/.env``.
-    * Snapshots the web-search env vars and restores them afterwards (``_persist_to_env``
-      writes ``os.environ`` directly, which monkeypatch would not undo).
+    * Makes the real ``.env`` files report as missing, so nothing rewrites them.
+    * Snapshots the web-search env vars and restores them afterwards (a direct
+      ``os.environ`` write is not something monkeypatch would undo).
     """
     for name in _DRY_RUN_VARS:
         monkeypatch.delenv(name, raising=False)
-    from backend.services import settings_service
-
-    monkeypatch.setattr(settings_service, "_ENV_FILE", tmp_path / "isolated-settings.env")
     _guard_real_env_files(monkeypatch)
     # Importing backend.main load_dotenv()s the developer's real backend/.env, so real
     # search keys would otherwise reach every later test (order-dependent failures).

@@ -771,21 +771,19 @@ class ResearchService:
                 inputs["current_content_topics"] = current_topics
 
         try:
-            # Inject user-configured search client so tools that call
-            # get_search_client() internally pick up the DB-stored API key
-            # rather than falling back to env-var lookup (which may be unset).
-            if SystemPrerequisiteType.WEB_SEARCH in system_prereqs:
-                from backend.services.web_search_factory import get_user_search_client
-                from src.utils.web_search import set_default_client
+            # Every tool runs with the project owner's search client (their saved keys,
+            # else the deploy-time env), so tools that call get_search_client() pick up
+            # the DB-stored key. The injection is scoped to this run (#345): other
+            # users' runs and background jobs never see this user's key.
+            from backend.services.web_search_factory import get_user_search_client
+            from src.utils.web_search import use_search_client
 
-                set_default_client(get_user_search_client(db, project.user_id))
-
-            # Instantiate and execute tool.
             # tool.execute() is synchronous and blocks for ~60s (Claude API calls).
             # Run it in a thread pool so the event loop stays free to handle other
             # requests (e.g. login, health checks) while the tool is running.
             tool = ToolClass(project_id=project_id)
-            result = await run_in_threadpool(tool.execute, inputs)
+            with use_search_client(get_user_search_client(db, project.user_id)):
+                result = await run_in_threadpool(tool.execute, inputs)
 
             # Get tool metadata for database storage
             from backend.routers.research import RESEARCH_TOOLS

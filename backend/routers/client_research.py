@@ -19,9 +19,11 @@ from backend.schemas.client_research_schemas import (
 )
 from backend.services import crud, credit_service
 from backend.services.credit_service import InsufficientCreditsError
+from backend.services.web_search_factory import get_user_search_client
 from backend.utils.http_rate_limiter import standard_limiter
 from backend.utils.logger import logger
 from src.agents.client_research_agent import ClientResearchAgent
+from src.utils.web_search import use_search_client
 
 router = APIRouter()
 
@@ -130,11 +132,12 @@ async def research_client_brief(
 
     try:
         agent = ClientResearchAgent()
-        result = await agent.run(
-            business_name=body.name,
-            location=body.location,
-            website=body.website,
-        )
+        with use_search_client(get_user_search_client(db, user_id)):
+            result = await agent.run(
+                business_name=body.name,
+                location=body.location,
+                website=body.website,
+            )
     except Exception as e:
         logger.error(f"Client research failed for '{body.name}': {e}", exc_info=True)
         refunded = _refund_run(db, user_id, body.name)
@@ -203,7 +206,8 @@ async def research_and_apply(
 
     try:
         agent = ClientResearchAgent()
-        result = await agent.run(business_name=str(client.name), location=client_location)
+        with use_search_client(get_user_search_client(db, user_id)):
+            result = await agent.run(business_name=str(client.name), location=client_location)
     except Exception as e:
         logger.error(f"Client research failed for client {client_id}: {e}", exc_info=True)
         refunded = _refund_run(db, user_id, client_id)

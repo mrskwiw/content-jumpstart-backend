@@ -6,7 +6,9 @@ Can be stubbed for development/testing.
 """
 
 import os
-from typing import List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+from typing import Iterator, List, Optional
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -413,26 +415,60 @@ class WebSearchClient:
         return " ".join(key_words[:max_terms])
 
 
-# Default client instance
+# Deploy-time default client, built from the process env only (never a user's key).
 _default_client: Optional[WebSearchClient] = None
 
+# The client of the research run in progress, with the requesting user's own keys.
+# A ContextVar, not a global (#345): it is visible only to the run that set it (each
+# request is its own asyncio task, and run_in_threadpool copies the context into the
+# worker thread), so one user's key never reaches another user's run or a caller with
+# no user context.
+_run_client: ContextVar[Optional[WebSearchClient]] = ContextVar(
+    "web_search_run_client", default=None
+)
 
-def set_default_client(client: WebSearchClient) -> None:
-    """Override the global default search client.
 
-    Called by the backend service layer to inject a user-configured client
-    (with DB-stored API keys) before executing a research tool, so that
-    tools calling ``get_search_client()`` pick up the correct provider and key.
+def set_default_client(client: WebSearchClient) -> Token:
+    """Use ``client`` for ``get_search_client()`` calls in the current context only.
+
+    Called by the backend service layer to inject a user-configured client (with that
+    user's DB-stored API keys) before executing a research tool. Other requests and
+    background jobs are unaffected. Prefer :func:`use_search_client`, which also undoes
+    the injection.
 
     Args:
-        client: Configured WebSearchClient instance to use as the default
+        client: Configured WebSearchClient instance for this run
+
+    Returns:
+        Token that ``_run_client.reset`` accepts to undo the injection
     """
-    global _default_client
-    _default_client = client
+    return _run_client.set(client)
+
+
+@contextmanager
+def use_search_client(client: WebSearchClient) -> Iterator[WebSearchClient]:
+    """Inject ``client`` for the duration of the ``with`` block, then restore the
+    previous one.
+
+    Args:
+        client: Configured WebSearchClient instance for this run
+
+    Yields:
+        The injected client
+    """
+    token = _run_client.set(client)
+    try:
+        yield client
+    finally:
+        _run_client.reset(token)
 
 
 def get_search_client(provider: Optional[str] = None) -> WebSearchClient:
-    """Get or create default web search client
+    """Get the search client for the current run.
+
+    Returns the client injected for this run (the requesting user's keys) when there is
+    one and it matches ``provider``. Otherwise returns a client built from the
+    deploy-time environment only.
 
     Args:
         provider: Search provider ("brave", "tavily", or "stub")
@@ -441,6 +477,10 @@ def get_search_client(provider: Optional[str] = None) -> WebSearchClient:
         WebSearchClient instance
     """
     global _default_client
+
+    run_client = _run_client.get()
+    if run_client is not None and (not provider or provider == run_client.provider):
+        return run_client
 
     if _default_client is None or (provider and provider != _default_client.provider):
         # Determine provider from environment or default to stub

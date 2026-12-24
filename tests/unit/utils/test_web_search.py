@@ -470,25 +470,38 @@ class TestSerpApiSearch:
 class TestSetDefaultClient:
     """Tests for set_default_client (line 384)."""
 
-    def test_set_default_client_overrides_singleton(self):
-        """set_default_client replaces the module-level singleton."""
+    def test_set_default_client_scopes_to_the_current_context(self):
+        """set_default_client injects for the current context only (#345); the
+        deploy-time singleton is untouched."""
+        import contextvars
+
         import src.utils.web_search as ws_module
         from src.utils.web_search import set_default_client
 
         custom_client = WebSearchClient(provider="stub")
-        set_default_client(custom_client)
+        before = ws_module._default_client
 
-        assert ws_module._default_client is custom_client
+        def run():
+            set_default_client(custom_client)
+            return ws_module._run_client.get()
+
+        assert contextvars.copy_context().run(run) is custom_client
+        assert ws_module._default_client is before
+        assert ws_module._run_client.get() is None
 
     def test_get_search_client_returns_injected_client(self):
         """get_search_client returns the client set by set_default_client."""
+        import contextvars
+
         from src.utils.web_search import get_search_client, set_default_client
 
         custom_client = WebSearchClient(provider="stub")
-        set_default_client(custom_client)
 
-        result = get_search_client()
-        assert result is custom_client
+        def run():
+            set_default_client(custom_client)
+            return get_search_client()
+
+        assert contextvars.copy_context().run(run) is custom_client
 
 
 class TestGetSearchClientProviderAutoDetect:
@@ -536,10 +549,13 @@ class TestGetSearchClientProviderAutoDetect:
         """get_search_client creates a new client when requested provider differs from singleton."""
         from src.utils.web_search import get_search_client, set_default_client
 
-        # Seed the singleton with stub
-        set_default_client(WebSearchClient(provider="stub"))
+        import contextvars
 
-        # Request a different provider (brave) — should create new client
-        new_client = get_search_client(provider="brave")
+        def run():
+            # Inject a stub client, then request a different provider (brave)
+            set_default_client(WebSearchClient(provider="stub"))
+            return get_search_client(provider="brave")
+
+        new_client = contextvars.copy_context().run(run)
         # Without a real API key it falls back to stub, but the new client was created
         assert isinstance(new_client, WebSearchClient)

@@ -6,13 +6,13 @@ applied (the same switch as the other Postgres tests). Production is Postgres, w
 ``settings.is_encrypted`` is a BOOLEAN column; SQLite accepts anything there, so the
 500 only reproduces on Postgres.
 
-The save path also mirrors values into ``os.environ`` and ``backend/.env``. The
-``isolated_env`` fixture points that file at a temp path and restores the process
-environment, so these tests never write ``backend/.env``.
+BUGS #345: the save is per-user only. It never writes ``os.environ``, ``backend/.env``
+or any instance-wide value, and one user's saved key is never another user's key.
 """
 
 import os
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,8 +33,7 @@ BRAVE_KEY = "brv-task19-" + "x" * 20  # pragma: allowlist secret
 
 @pytest.fixture
 def isolated_env(monkeypatch, tmp_path):
-    """Keep the save's env mirroring away from backend/.env and the real process env."""
-    monkeypatch.setattr(settings_service, "_ENV_FILE", tmp_path / "absent.env")
+    """Start every test with no deploy-time web-search env (restored at teardown)."""
     for key in ENV_KEYS:
         monkeypatch.setenv(key, "")  # records the original so teardown restores it
         monkeypatch.delenv(key)
@@ -155,3 +154,112 @@ def test_web_search_save_failure_is_a_clean_500_without_internals(db, monkeypatc
     )
     assert r.status_code == 500
     assert "psycopg2" not in r.text and "secret internals" not in r.text
+
+
+REAL_ENV_FILES = tuple(
+    Path(__file__).resolve().parents[2] / rel for rel in ("backend/.env", ".env")
+)
+
+
+def _file_state(path: Path):
+    """Bytes and mtime of ``path``, or None when it does not exist."""
+    if not path.is_file():
+        return None
+    return path.read_bytes(), path.stat().st_mtime_ns
+
+
+def test_web_search_save_does_not_touch_env(db, monkeypatch, tmp_path):
+    """#345: saving and deleting a key changes only the user's own rows.
+
+    The pre-fix code mirrored each key into ``os.environ`` and, when it exists, into the
+    settings module's env file. A real file stands in for it here (the conftest already
+    hides the developer's real ``backend/.env`` from the old code), and the real files'
+    bytes and mtimes are checked too.
+    """
+    stand_in = tmp_path / "stand-in.env"
+    stand_in.write_text("UNRELATED=1\n", encoding="utf-8")
+    monkeypatch.setattr(settings_service, "_ENV_FILE", stand_in, raising=False)
+    files = (stand_in, *REAL_ENV_FILES)
+    before_files = [_file_state(f) for f in files]
+    before_env = dict(os.environ)
+
+    uid = _user(db)
+    client = TestClient(app)
+    saved = client.post(
+        "/api/settings/web-search",
+        json={"provider": "brave", "brave_api_key": BRAVE_KEY},
+        headers=_hdr(uid),
+    )
+    assert saved.status_code == 200, saved.text
+    deleted = client.post(
+        "/api/settings/web-search",
+        json={"provider": "stub", "brave_api_key": ""},
+        headers=_hdr(uid),
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    assert dict(os.environ) == before_env
+    assert [_file_state(f) for f in files] == before_files
+
+
+def test_user_b_does_not_use_user_a_key(db, monkeypatch):
+    """#345: user A's saved key and provider are never user B's, on any reader."""
+    from backend.services.web_search_factory import get_user_search_client
+    from backend.utils.web_search_validator import is_web_search_configured
+
+    user_a, user_b = _user(db), _user(db)
+    client = TestClient(app)
+    r = client.post(
+        "/api/settings/web-search",
+        json={"provider": "brave", "brave_api_key": BRAVE_KEY},
+        headers=_hdr(user_a),
+    )
+    assert r.status_code == 200, r.text
+
+    # A sees their own key everywhere.
+    assert settings_service.get_web_search_config(db, user_a)["brave_api_key"] == BRAVE_KEY
+    assert get_user_search_client(db, user_a).api_key == BRAVE_KEY
+
+    # B sees nothing of A's: not the key, not the provider choice.
+    cfg_b = settings_service.get_web_search_config(db, user_b)
+    assert cfg_b["brave_api_key"] == "" and cfg_b["provider"] == "stub"
+    search_b = get_user_search_client(db, user_b)
+    assert search_b.api_key != BRAVE_KEY and search_b.provider == "stub"
+    assert is_web_search_configured(db, user_b)[0] is False
+    got = client.get("/api/settings/web-search", headers=_hdr(user_b)).json()
+    assert got == {
+        "provider": "stub",
+        "brave_api_key_configured": False,
+        "tavily_api_key_configured": False,
+        "serpapi_api_key_configured": False,
+    }
+    status_b = client.get("/api/settings/integrations/status", headers=_hdr(user_b)).json()
+    assert status_b["brave"] is False and status_b["web_search"] is False
+
+
+def test_deploy_time_key_is_the_only_shared_fallback(db, monkeypatch):
+    """A key the instance was deployed with is every user's fallback; deleting your own
+    key affects only your own row and never blanks the deploy-time key."""
+    monkeypatch.setenv("TAVILY_API_KEY", "deploy-time-tavily")  # pragma: allowlist secret
+    user_a, user_b = _user(db), _user(db)
+    client = TestClient(app)
+    for body in (
+        {"provider": "tavily", "tavily_api_key": "a-own-tavily"},  # pragma: allowlist secret
+        {"provider": "stub", "tavily_api_key": ""},
+    ):
+        r = client.post("/api/settings/web-search", json=body, headers=_hdr(user_a))
+        assert r.status_code == 200, r.text
+    r = client.post(
+        "/api/settings/web-search",
+        json={"provider": "tavily", "tavily_api_key": "b-own-tavily"},  # pragma: allowlist secret
+        headers=_hdr(user_b),
+    )
+    assert r.status_code == 200, r.text
+
+    assert os.environ["TAVILY_API_KEY"] == "deploy-time-tavily"  # pragma: allowlist secret
+    cfg_a = settings_service.get_web_search_config(db, user_a)
+    # A's delete removed only A's row: A is back on the deploy-time key, not blanked.
+    assert cfg_a["tavily_api_key"] == "deploy-time-tavily"  # pragma: allowlist secret
+    cfg_b = settings_service.get_web_search_config(db, user_b)
+    assert cfg_b["tavily_api_key"] == "b-own-tavily"  # pragma: allowlist secret
+    assert cfg_b["provider"] == "tavily"
