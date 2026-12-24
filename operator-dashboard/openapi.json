@@ -11921,8 +11921,27 @@
           "Audit Trail"
         ],
         "summary": "Get Audit Stats",
-        "description": "Return compliance dashboard aggregate stats.\n\nSuperusers see platform-wide totals. Regular users see only their own.",
+        "description": "Return compliance dashboard aggregate stats.\n\nSuperusers see platform-wide totals. Regular users see only their own.\n``tz_offset_minutes`` is the caller's UTC offset so \"today\" is their local day.",
         "operationId": "get_audit_stats_api_audit_stats_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tz_offset_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 840,
+              "minimum": -840,
+              "default": 0,
+              "title": "Tz Offset Minutes"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -11934,13 +11953,18 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearerWith401": []
-          }
-        ]
+        }
       }
     },
     "/api/audit/export.csv": {
@@ -12035,6 +12059,40 @@
                 }
               ],
               "title": "Date To"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
             }
           }
         ],
@@ -12152,6 +12210,40 @@
                 }
               ],
               "title": "Date To"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
             }
           }
         ],
@@ -14839,6 +14931,7 @@
         "properties": {
           "name": {
             "type": "string",
+            "maxLength": 80,
             "title": "Name"
           }
         },

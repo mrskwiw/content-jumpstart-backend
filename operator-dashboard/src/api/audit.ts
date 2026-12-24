@@ -40,6 +40,10 @@ export interface AuditFilters {
   status?: string;
   date_from?: string;
   date_to?: string;
+  /** Case-insensitive text match, as the page's search box (export only). */
+  search?: string;
+  /** Only entries by this acting user (export only). */
+  user_id?: string;
 }
 
 export const auditApi = {
@@ -48,8 +52,16 @@ export const auditApi = {
     return data;
   },
 
-  async stats(): Promise<ComplianceStats> {
-    const { data } = await apiClient.get<ComplianceStats>('/api/audit/stats');
+  /**
+   * Compliance stats.
+   *
+   * @param tzOffsetMinutes - Minutes the caller's clock is ahead of UTC, so "today" is the
+   *   caller's local day rather than the UTC day.
+   */
+  async stats(tzOffsetMinutes = 0): Promise<ComplianceStats> {
+    const { data } = await apiClient.get<ComplianceStats>('/api/audit/stats', {
+      params: { tz_offset_minutes: tzOffsetMinutes },
+    });
     return data;
   },
 
@@ -68,6 +80,8 @@ export const auditApi = {
     if (filters?.status && filters.status !== 'all') params.status = filters.status;
     if (filters?.date_from) params.date_from = filters.date_from;
     if (filters?.date_to) params.date_to = filters.date_to;
+    if (filters?.search?.trim()) params.search = filters.search.trim();
+    if (filters?.user_id && filters.user_id !== 'all') params.user_id = filters.user_id;
     const { data } = await apiClient.get<Blob>(`/api/audit/export.${format}`, {
       params,
       responseType: 'blob',

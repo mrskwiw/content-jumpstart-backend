@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import List, Literal, Optional, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -50,8 +50,11 @@ class MyTeamResponse(BaseModel):
     team: Optional[TeamResponse] = None
 
 
+TEAM_NAME_MAX_LENGTH = 80
+
+
 class CreateTeamRequest(BaseModel):
-    name: str
+    name: str = Field(max_length=TEAM_NAME_MAX_LENGTH)
 
 
 class AddMemberRequest(BaseModel):

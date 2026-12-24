@@ -5610,6 +5610,7 @@ export interface paths {
          * @description Return compliance dashboard aggregate stats.
          *
          *     Superusers see platform-wide totals. Regular users see only their own.
+         *     ``tz_offset_minutes`` is the caller's UTC offset so "today" is their local day.
          */
         get: operations["get_audit_stats_api_audit_stats_get"];
         put?: never;
@@ -16991,7 +16992,9 @@ export interface operations {
     };
     get_audit_stats_api_audit_stats_get: {
         parameters: {
-            query?: never;
+            query?: {
+                tz_offset_minutes?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17007,6 +17010,15 @@ export interface operations {
                     "application/json": Record<string, never>;
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     export_audit_csv_api_audit_export_csv_get: {
@@ -17017,6 +17029,8 @@ export interface operations {
                 status?: string | null;
                 date_from?: string | null;
                 date_to?: string | null;
+                search?: string | null;
+                user_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -17052,6 +17066,8 @@ export interface operations {
                 status?: string | null;
                 date_from?: string | null;
                 date_to?: string | null;
+                search?: string | null;
+                user_id?: string | null;
             };
             header?: never;
             path?: never;

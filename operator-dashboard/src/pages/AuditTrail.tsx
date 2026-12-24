@@ -135,12 +135,25 @@ const humanizeResourceType = (type: string): string => {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 };
 
-/** Oldest-first cutoff (ISO) for a date-range filter value, or `undefined` for all time. */
-const dateRangeStart = (range: string): string | undefined => {
-  const days: Record<string, number> = { today: 1, week: 7, month: 30, quarter: 90 };
-  const n = days[range];
-  return n ? new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString() : undefined;
+/** Rolling-window length in days for the date-range filter values. */
+const RANGE_DAYS: Record<string, number> = { week: 7, month: 30, quarter: 90 };
+
+/**
+ * Oldest allowed instant for a date-range filter value, or `undefined` for all time.
+ * "Today" is the start of the user's local calendar day, matching the Today stat card.
+ */
+const dateRangeCutoff = (range: string): Date | undefined => {
+  if (range === 'today') {
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    return midnight;
+  }
+  const n = RANGE_DAYS[range];
+  return n ? new Date(Date.now() - n * 24 * 60 * 60 * 1000) : undefined;
 };
+
+/** Minutes the browser's clock is ahead of UTC (UTC-6 is -360). */
+const localUtcOffsetMinutes = (): number => -new Date().getTimezoneOffset();
 
 export default function AuditTrail() {
   const [searchQuery, setSearchQuery] = useState('');
@@ -162,8 +175,8 @@ export default function AuditTrail() {
 
   // Fetch compliance stats from real API
   const statsQuery = useQuery<ComplianceStats>({
-    queryKey: ['compliance-stats'],
-    queryFn: () => auditApi.stats(),
+    queryKey: ['compliance-stats', localUtcOffsetMinutes()],
+    queryFn: () => auditApi.stats(localUtcOffsetMinutes()),
   });
   const complianceStats = statsQuery.data;
 
@@ -205,19 +218,9 @@ export default function AuditTrail() {
     }
 
     // Date range filter
-    if (dateRange !== 'all') {
-      const now = new Date();
-      const ranges: Record<string, number> = {
-        today: 1,
-        week: 7,
-        month: 30,
-        quarter: 90,
-      };
-      const days = ranges[dateRange];
-      if (days) {
-        const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-        filtered = filtered.filter(log => new Date(log.timestamp) >= cutoff);
-      }
+    const cutoff = dateRangeCutoff(dateRange);
+    if (cutoff) {
+      filtered = filtered.filter(log => new Date(log.timestamp) >= cutoff);
     }
 
     return filtered;
@@ -243,7 +246,9 @@ export default function AuditTrail() {
       action_type: selectedActionType !== 'all' ? selectedActionType : undefined,
       resource_type: selectedResourceType !== 'all' ? selectedResourceType : undefined,
       status: selectedStatus !== 'all' ? selectedStatus : undefined,
-      date_from: dateRangeStart(dateRange),
+      date_from: dateRangeCutoff(dateRange)?.toISOString(),
+      search: searchQuery,
+      user_id: selectedUser !== 'all' ? selectedUser : undefined,
     };
     setExportError(null);
     try {
@@ -598,7 +603,7 @@ export default function AuditTrail() {
           >
             <h2 id="audit-export-title" className="text-lg font-bold text-neutral-900 dark:text-neutral-100">Export Audit Logs</h2>
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-              Export {filteredLogs.length} filtered events for compliance reporting
+              Export the events matching your current search and filters ({filteredLogs.length} shown) for compliance reporting
             </p>
 
             {exportError && (

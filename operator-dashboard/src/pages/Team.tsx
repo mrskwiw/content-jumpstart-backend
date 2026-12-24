@@ -13,6 +13,8 @@ import type { InviteRole, TeamRole } from '@/types/team';
 
 const ASSIGNABLE_ROLES: InviteRole[] = ['admin', 'editor', 'viewer'];
 const TEAM_KEY = TEAM_KEYS.me;
+/** Mirrors the backend limit on a team name (CreateTeamRequest). */
+const TEAM_NAME_MAX_LENGTH = 80;
 
 function roleBadgeClass(role: TeamRole): string {
   switch (role) {
@@ -141,6 +143,7 @@ export default function Team() {
             <input
               type="text"
               aria-label="Team name"
+              maxLength={TEAM_NAME_MAX_LENGTH}
               value={newTeamName}
               onChange={(e) => setNewTeamName(e.target.value)}
               placeholder="Team name"
@@ -172,8 +175,11 @@ export default function Team() {
         currentTeamDisbands={team.my_role === 'owner' && team.members.length === 1}
       />
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
+        <div className="min-w-0">
+          <h1
+            className="truncate text-xl font-semibold text-neutral-900 dark:text-neutral-100"
+            title={team.name}
+          >
             {team.name}
           </h1>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">

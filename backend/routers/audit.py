@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -22,6 +23,23 @@ router = APIRouter()
 _RETENTION_DAYS = 90
 
 
+def local_day_start_utc(now: datetime, tz_offset_minutes: int) -> datetime:
+    """Return the UTC instant at which the caller's current local day began.
+
+    Args:
+        now: The current time (timezone-aware, UTC).
+        tz_offset_minutes: Minutes the caller's local clock is ahead of UTC
+            (``-new Date().getTimezoneOffset()`` in JavaScript; UTC-6 is ``-360``).
+
+    Returns:
+        Midnight of the caller's local day, expressed in UTC.
+    """
+    offset = timedelta(minutes=tz_offset_minutes)
+    local_now = now + offset
+    local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return local_midnight - offset
+
+
 def _build_query(
     db: Session,
     user_id: str,
@@ -31,14 +49,39 @@ def _build_query(
     status: Optional[str],
     date_from: Optional[str],
     date_to: Optional[str],
+    search: Optional[str] = None,
+    actor_id: Optional[str] = None,
 ):
     """Return a filtered AuditLog query.
 
-    Superusers see all entries. Regular users see only their own.
+    Superusers see all entries. Regular users see only their own, whatever ``actor_id``
+    asks for (the actor filter can only narrow, never widen).
+
+    ``search`` is a case-insensitive substring match across action, resource, details and
+    the acting user's name and email, the same fields the Audit Trail search box covers.
     """
     q = db.query(AuditLog)
     if not is_superuser:
         q = q.filter(AuditLog.user_id == user_id)
+    if actor_id:
+        q = q.filter(AuditLog.user_id == actor_id)
+    term = (search or "").strip().lower()
+    if term:
+        q = q.filter(
+            or_(
+                *(
+                    func.lower(func.coalesce(col, "")).contains(term, autoescape=True)
+                    for col in (
+                        AuditLog.action,
+                        AuditLog.resource_type,
+                        AuditLog.resource_name,
+                        AuditLog.details,
+                        AuditLog.user_name,
+                        AuditLog.user_email,
+                    )
+                )
+            )
+        )
 
     if action_type and action_type != "all":
         q = q.filter(AuditLog.action_type == action_type)
@@ -66,15 +109,17 @@ def _build_query(
 @standard_limiter.limit(READ_LIMIT)  # Bug #301: cheap read tier
 async def get_audit_stats(
     request: Request,
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return compliance dashboard aggregate stats.
 
     Superusers see platform-wide totals. Regular users see only their own.
+    ``tz_offset_minutes`` is the caller's UTC offset so "today" is their local day.
     """
     now = datetime.now(tz=timezone.utc)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = local_day_start_utc(now, tz_offset_minutes)
     thirty_days_ago = now - timedelta(days=30)
 
     base = db.query(AuditLog)
@@ -122,6 +167,8 @@ async def export_audit_csv(
     status: Optional[str] = Query(None),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    search: Optional[str] = Query(None, max_length=200),
+    user_id: Optional[str] = Query(None, max_length=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
@@ -135,6 +182,8 @@ async def export_audit_csv(
         status,
         date_from,
         date_to,
+        search,
+        user_id,
     )
     entries = q.limit(10000).all()
 
@@ -189,6 +238,8 @@ async def export_audit_json(
     status: Optional[str] = Query(None),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    search: Optional[str] = Query(None, max_length=200),
+    user_id: Optional[str] = Query(None, max_length=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
@@ -202,6 +253,8 @@ async def export_audit_json(
         status,
         date_from,
         date_to,
+        search,
+        user_id,
     )
     entries = q.limit(10000).all()
 
