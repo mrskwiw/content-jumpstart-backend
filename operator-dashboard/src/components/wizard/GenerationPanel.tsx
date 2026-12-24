@@ -179,9 +179,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       setRunId(run.id);
       setPollingEnabled(true);
     },
-    onError: (error) => {
-      alert(`Failed to start generation: ${getApiErrorMessage(error)}`);
-    },
+    // The failure is shown inline below the button (with the wait time on a 429).
   });
 
   // Poll for run status every 2s while pollingEnabled; effect handles stopping
@@ -363,7 +361,7 @@ export function GenerationPanel({ projectId, clientId, templateQuantities, custo
       )}
       {generate.error && (
         <div className="mt-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
-          {(generate.error as Error).message || 'Failed to queue generation'}
+          {getApiErrorMessage(generate.error, 'Failed to queue generation')}
         </div>
       )}
       {isSucceeded && (
