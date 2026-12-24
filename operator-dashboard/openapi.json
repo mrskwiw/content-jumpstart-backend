@@ -4913,7 +4913,7 @@
           "Deliverables"
         ],
         "summary": "Download Deliverable",
-        "description": "Download deliverable file.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project\n\nReturns the file as an attachment with appropriate headers.\nValidates file existence and path security.",
+        "description": "Download deliverable file.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project\n\nReturns the stored file as an attachment, byte-for-byte as it was delivered.\nValidates path security. Never regenerates or rewrites the stored file\n(BUGS #336): if it is gone, responds 404 \"This file is no longer available\".",
         "operationId": "download_deliverable_api_deliverables__deliverable_id__download_get",
         "security": [
           {

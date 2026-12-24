@@ -6,7 +6,7 @@ import { researchApi } from '@/api/research';
 import { deliverablesApi } from '@/api/deliverables';
 import { getHttpStatus } from '@/api/errors';
 import { getApiErrorMessage } from '@/utils/apiError';
-import { downloadHint } from '@/utils/deliverableDownload';
+import { downloadErrorMessage, downloadHint } from '@/utils/deliverableDownload';
 import type { Deliverable, ExportInput, ExportTarget } from '@/types/domain';
 import { Download, Loader2, CheckCircle, FlaskConical, FileOutput, Info } from 'lucide-react';
 
@@ -95,8 +95,10 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-    } catch {
-      setDownloadError('Download failed. Use View Deliverables to try again.');
+    } catch (error) {
+      setDownloadError(
+        downloadErrorMessage(error, 'Download failed. Use View Deliverables to try again.')
+      );
     }
   };
 

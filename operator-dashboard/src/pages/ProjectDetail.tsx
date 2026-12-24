@@ -40,7 +40,7 @@ import { cloneName, projectActionError } from '@/utils/projectActions';
 import { PostViewDialog } from '@/components/projects/PostViewDialog';
 import { RegeneratePostDialog } from '@/components/projects/RegeneratePostDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
-import { downloadHint } from '@/utils/deliverableDownload';
+import { downloadErrorMessage, downloadHint } from '@/utils/deliverableDownload';
 import {
   buildActivity,
   buildTimeline,
@@ -248,7 +248,7 @@ export default function ProjectDetail() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Download failed:', error);
-      alert('Failed to download file. Please try again.');
+      alert(downloadErrorMessage(error, 'Failed to download file. Please try again.'));
     }
   };
 

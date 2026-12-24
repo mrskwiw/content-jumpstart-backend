@@ -131,6 +131,10 @@ async def mark_delivered(
 # from media storage (asset keys), not the document-export file flow.
 _MEDIA_DELIVERABLE_FORMATS = {"audio", "video", "image"}
 
+# BUGS #336: user-facing copy when a deliverable's stored file is gone (the frontend
+# shows this string verbatim).
+DELIVERABLE_FILE_MISSING_DETAIL = "This file is no longer available"
+
 
 @router.get("/{deliverable_id}/download")
 @standard_limiter.limit("100/hour")  # TR-004: Standard operation
@@ -147,8 +151,9 @@ async def download_deliverable(
     Rate limit: 100/hour per IP+user (standard operation)
     Authorization: TR-021 - User must own deliverable's project
 
-    Returns the file as an attachment with appropriate headers.
-    Validates file existence and path security.
+    Returns the stored file as an attachment, byte-for-byte as it was delivered.
+    Validates path security. Never regenerates or rewrites the stored file
+    (BUGS #336): if it is gone, responds 404 "This file is no longer available".
     """
     # TR-021: deliverable already verified by dependency
 
@@ -183,61 +188,28 @@ async def download_deliverable(
                 detail="Access to this file is forbidden",
             )
     except (ValueError, OSError) as e:
+        logger.warning(f"Deliverable {deliverable.id} has an unusable path: {e}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid file path: {str(e)}",
+            detail="Invalid file path",
         )
 
-    # Check if file exists — if not, regenerate from DB (handles ephemeral storage loss)
-    if not file_path.exists():
-        logger.warning(f"Deliverable file missing, regenerating: {deliverable.path}")
-        try:
-            project = crud.get_project(db, deliverable.project_id)
-            client = crud.get_client(db, deliverable.client_id)
-            if not project or not client:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="File is missing and cannot be regenerated: project or client not found",
-                )
-
-            # Research-only deliverables have no run_id and no associated posts.
-            # Detect them by the absence of a run_id, then regenerate with research content.
-            is_research_only = deliverable.run_id is None
-            posts = []
-            if not is_research_only:
-                posts = crud.get_posts(
-                    db,
-                    project_id=deliverable.project_id,
-                    run_id=deliverable.run_id,
-                    limit=500,
-                )
-                # Exclude placeholder posts (failed generation) from deliverables
-                posts = [p for p in posts if not p.is_placeholder]
-                if not posts:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail="File is missing and cannot be regenerated: no posts found for this run",
-                    )
-
-            await generate_export_file(
-                posts=posts,
-                client=client,
-                project=project,
-                format=deliverable.format,
-                relative_path=deliverable.path,
-                include_research=is_research_only,
-                is_research_only=is_research_only,
-                db=db,
-            )
-            logger.info(f"Regenerated deliverable file: {deliverable.path}")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Failed to regenerate deliverable {deliverable.id}: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="File is missing and could not be regenerated",
-            )
+    # BUGS #336: a download serves the stored file and never rewrites it. The file is
+    # what the client was delivered; regenerating it here (the old missing-file
+    # fallback) overwrote the delivered record's path with a new document and moved
+    # its "last modified" to the moment of the download. Ruling: missing stored file
+    # → 404. On Render the disk is ephemeral, so this happens after a redeploy; a new
+    # file is an explicit export (POST /api/generator/export), which creates a NEW
+    # deliverable record.
+    if not file_path.is_file():
+        logger.warning(
+            f"Deliverable {deliverable.id} stored file is missing; not regenerating: "
+            f"{deliverable.path}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=DELIVERABLE_FILE_MISSING_DETAIL,
+        )
 
     # Determine media type based on file extension
     media_types = {

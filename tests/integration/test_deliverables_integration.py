@@ -13,7 +13,7 @@ List endpoint (GET /api/deliverables/)
 Download endpoint (GET /api/deliverables/{id}/download)
     - Non-existent id: 404
     - IDOR (TR-021): downloading another user's deliverable: 403
-    - Missing file triggers regeneration attempt: response is NOT 200 application/json
+    - Missing stored file: 404 "This file is no longer available" (never regenerated, #336)
 
 From-research endpoint (POST /api/deliverables/from-research)
     - Unauthenticated request: 401
@@ -22,7 +22,6 @@ From-research endpoint (POST /api/deliverables/from-research)
 """
 
 import uuid
-import pytest
 from pathlib import Path
 
 from backend.models import Deliverable, User, Client, Project
@@ -314,21 +313,20 @@ def test_download_other_users_deliverable_returns_403(
     )
 
 
-def test_download_own_deliverable_missing_file_triggers_regeneration(
-    client, db_session, test_user_headers, test_project, test_client
+def test_download_own_deliverable_missing_file_is_404(
+    client, db_session, test_user_headers, test_project, test_client, tmp_path, monkeypatch
 ):
     """
-    GET /api/deliverables/{id}/download — file-not-found path triggers regeneration.
+    GET /api/deliverables/{id}/download — a missing stored file is a plain 404.
 
-    The deliverable row exists in the database but its path points to a file
-    that does not exist on disk.  The endpoint must attempt regeneration and
-    must NOT return HTTP 200 with a JSON body (which would indicate the handler
-    accidentally serialised the Deliverable ORM object instead of a file).
-
-    Acceptable outcomes are: any non-200 response, OR a 200 that carries a
-    binary/text file content-type (not application/json).
+    BUGS #336: the download used to regenerate the document over the delivered
+    record's path. It now never regenerates; the caller gets 404 with the
+    user-facing copy "This file is no longer available" (no exception text).
     """
-    # Path that is syntactically safe but guaranteed non-existent
+    # Storage root (CWD-relative data/outputs) is an empty tmp dir, so the path is
+    # guaranteed missing. (The old regeneration wrote this very file into the repo's
+    # data/outputs, after which the "missing" file existed for every later run.)
+    monkeypatch.chdir(tmp_path)
     deliverable = _make_deliverable(
         db_session,
         test_project.id,
@@ -342,23 +340,9 @@ def test_download_own_deliverable_missing_file_triggers_regeneration(
         headers=test_user_headers,
     )
 
-    content_type = response.headers.get("content-type", "")
-
-    # The endpoint must not silently return a 200 JSON blob instead of a file.
-    if response.status_code == 200:
-        assert "application/json" not in content_type, (
-            "Endpoint returned 200 application/json for a missing file — "
-            "the handler likely returned the ORM object rather than a FileResponse. "
-            f"Content-Type: {content_type!r}"
-        )
-    else:
-        # Any non-200 status is acceptable (404 if regeneration fails, 500 on
-        # unexpected error, etc.).  The critical invariant is the one above.
-        assert response.status_code in {
-            400,
-            404,
-            500,
-        }, f"Unexpected status code {response.status_code} for missing-file download"
+    assert response.status_code == 404
+    assert not (tmp_path / "data" / "outputs" / deliverable.path).exists()
+    assert response.json()["detail"] == "This file is no longer available"
 
 
 # ===========================================================================
@@ -409,8 +393,8 @@ def test_from_research_valid_client_creates_deliverable(
     under data/outputs/ so the router's relative_to(Path("data/outputs")) call
     succeeds.  The endpoint must return HTTP 200 with a deliverable_id field.
     """
-    import uuid, shutil
-    from pathlib import Path
+    import uuid
+    import shutil
 
     # File must live under data/outputs/ because the router computes
     # actual_path = file_path.relative_to(Path("data/outputs"))

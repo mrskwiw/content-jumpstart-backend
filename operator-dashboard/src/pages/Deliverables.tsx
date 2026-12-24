@@ -21,7 +21,7 @@ import { formatDate } from '@/utils/preferences';
 import { DeliverableDrawer } from '@/components/deliverables/DeliverableDrawer';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { formatFileSize } from '@/utils/formatters';
-import { downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
+import { downloadErrorMessage, downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
 import { Button, Badge, Card, CardContent } from '@/components/ui';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 
@@ -152,8 +152,7 @@ export default function Deliverables() {
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Download failed:', error);
-      // Could add toast notification here
-      alert('Failed to download file. Please try again.');
+      alert(downloadErrorMessage(error, 'Failed to download file. Please try again.'));
     } finally {
       setDownloadingId(null);
     }

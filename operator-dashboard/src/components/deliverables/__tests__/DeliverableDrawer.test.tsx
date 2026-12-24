@@ -3,6 +3,7 @@ import { DeliverableDrawer } from '@/components/deliverables/DeliverableDrawer';
 import { deliverablesApi } from '@/api/deliverables';
 import { renderWithProviders } from '@/test-utils';
 import type { Deliverable } from '@/types/domain';
+import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 
 jest.mock('@/api/deliverables', () => ({
   deliverablesApi: {
@@ -14,6 +15,7 @@ jest.mock('@/api/deliverables', () => ({
 
 const mockedGetDetails = deliverablesApi.getDetails as jest.Mock;
 const mockedMarkDelivered = deliverablesApi.markDelivered as jest.Mock;
+const mockedDownload = deliverablesApi.download as jest.Mock;
 
 const mediaDeliverable: Deliverable = {
   id: 'd-img',
@@ -110,5 +112,40 @@ describe('DeliverableDrawer — media deliverables', () => {
 
     await waitFor(() => expect(mockedGetDetails).toHaveBeenCalledWith('d-doc'));
     expect(screen.queryByText(/media deliverable/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('DeliverableDrawer — download of a file that is gone (BUGS #336)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('shows "This file is no longer available." when the download 404s', async () => {
+    const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
+    mockedDownload.mockRejectedValue(
+      new AxiosError('Request failed with status code 404', 'ERR_BAD_REQUEST', config, undefined, {
+        status: 404,
+        statusText: 'Not Found',
+        headers: {},
+        config,
+        data: new Blob(['{"detail":"This file is no longer available"}']),
+      })
+    );
+    const { wrapper } = renderWithProviders();
+    render(<DeliverableDrawer deliverable={mediaDeliverable} onClose={() => {}} />, { wrapper });
+
+    fireEvent.click(await screen.findByRole('button', { name: /download/i }));
+
+    expect(await screen.findByText('This file is no longer available.')).toBeInTheDocument();
+    expect(screen.queryByText(/status code 404/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the generic retry copy for other download failures', async () => {
+    mockedDownload.mockRejectedValue(new Error('socket hang up'));
+    const { wrapper } = renderWithProviders();
+    render(<DeliverableDrawer deliverable={mediaDeliverable} onClose={() => {}} />, { wrapper });
+
+    fireEvent.click(await screen.findByRole('button', { name: /download/i }));
+
+    expect(await screen.findByText('Download failed. Please try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/socket hang up/i)).not.toBeInTheDocument();
   });
 });

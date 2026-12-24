@@ -4,7 +4,7 @@ import { X, Loader2, Download, FileText, CheckCircle } from 'lucide-react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { format } from 'date-fns';
 import { deliverablesApi } from '@/api/deliverables';
-import { downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
+import { downloadErrorMessage, downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
 import { formatFileSize } from '@/utils/formatters';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { Deliverable } from '@/types/domain';
@@ -183,7 +183,7 @@ export function DeliverableDrawer({ deliverable, onClose }: Props) {
  */
 function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
   const [downloading, setDownloading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   // Media deliverables are still deliverables — keep the metadata + delivery workflow.
@@ -194,7 +194,7 @@ function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
   });
 
   const handleDownload = async () => {
-    setFailed(false);
+    setDownloadError(null);
     setDownloading(true);
     try {
       const { blob, filename } = await deliverablesApi.download(
@@ -209,8 +209,8 @@ function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
       link.click();
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setDownloadError(downloadErrorMessage(error));
     } finally {
       setDownloading(false);
     }
@@ -248,8 +248,8 @@ function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
           <Download className={`h-4 w-4 ${downloading ? 'animate-bounce' : ''}`} />
           {downloading ? 'Downloading…' : 'Download'}
         </button>
-        {failed && (
-          <p className="text-xs text-red-600 dark:text-red-400">Download failed. Please try again.</p>
+        {downloadError && (
+          <p className="text-xs text-red-600 dark:text-red-400">{downloadError}</p>
         )}
       </div>
 

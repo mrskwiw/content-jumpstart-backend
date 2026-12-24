@@ -2209,8 +2209,9 @@ export interface paths {
          *     Rate limit: 100/hour per IP+user (standard operation)
          *     Authorization: TR-021 - User must own deliverable's project
          *
-         *     Returns the file as an attachment with appropriate headers.
-         *     Validates file existence and path security.
+         *     Returns the stored file as an attachment, byte-for-byte as it was delivered.
+         *     Validates path security. Never regenerates or rewrites the stored file
+         *     (BUGS #336): if it is gone, responds 404 "This file is no longer available".
          */
         get: operations["download_deliverable_api_deliverables__deliverable_id__download_get"];
         put?: never;
