@@ -41,21 +41,9 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
       }
     };
 
-    // Escape closes the menu and hands focus back to its trigger.
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
-      return () => {
-        document.removeEventListener('mousedown', handleClickOutside);
-        document.removeEventListener('keydown', handleKeyDown);
-      };
+      return () => document.removeEventListener('mousedown', handleClickOutside);
     }
   }, [isOpen]);
 
@@ -75,12 +63,22 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
   };
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div
+      className="relative"
+      ref={dropdownRef}
+      // Escape inside this dropdown (trigger or an action) closes it and returns focus to
+      // the trigger. Scoped to the wrapper so Escape elsewhere never steals focus back.
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && isOpen) {
+          setIsOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
       {/* Trigger button */}
       <button
         ref={triggerRef}
         aria-label="More actions"
-        aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={(e) => {
           e.stopPropagation();

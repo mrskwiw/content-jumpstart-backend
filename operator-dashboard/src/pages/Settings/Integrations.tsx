@@ -304,7 +304,7 @@ export default function Integrations() {
             <div className="space-y-3">
               <div>
                 <label htmlFor="brave-api-key" className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
-                  API Key
+                  Brave API Key
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -363,7 +363,7 @@ export default function Integrations() {
             <div className="space-y-3">
               <div>
                 <label htmlFor="tavily-api-key" className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
-                  API Key
+                  Tavily API Key
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -422,7 +422,7 @@ export default function Integrations() {
             <div className="space-y-3">
               <div>
                 <label htmlFor="serpapi-api-key" className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
-                  API Key
+                  SerpAPI API Key
                 </label>
                 <div className="flex gap-2">
                   <input

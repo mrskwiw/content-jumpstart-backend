@@ -293,8 +293,23 @@ describe('accessible names', () => {
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: 'View Details' })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('button', { name: 'View Details' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+
+  it('Row action menus: Escape pressed in another row does not pull focus back', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <div>
+        <QuickActionsDropdown actions={[{ label: 'Open A', onClick: jest.fn() }]} />
+        <QuickActionsDropdown actions={[{ label: 'Open B', onClick: jest.fn() }]} />
+      </div>,
+    );
+    const [first, second] = screen.getAllByRole('button', { name: 'More actions' });
+    await user.click(first);
+    second.focus();
+    fireEvent.keyDown(second, { key: 'Escape' });
+    expect(second).toHaveFocus();
   });
 });
