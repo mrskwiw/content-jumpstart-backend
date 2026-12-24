@@ -1016,7 +1016,29 @@ def publish_now(db: Session, sp: ScheduledPost) -> ScheduledPost:
 
 
 def _due_query(db: Session, statuses):
-    q = db.query(ScheduledPost).filter(ScheduledPost.status.in_(statuses))
+    """Scheduled posts in ``statuses`` that the scheduler may publish.
+
+    Posts of an archived client are skipped (BUGS #343, defense in depth: the archive
+    also cancels them), whether the post names the client or only one of its projects.
+    """
+    from sqlalchemy import and_, exists
+
+    from backend.models.client import Client
+    from backend.models.project import Project
+
+    archived_client = exists().where(
+        and_(Client.id == ScheduledPost.client_id, Client.is_deleted.is_(True))
+    )
+    archived_project_client = exists().where(
+        and_(
+            Project.id == ScheduledPost.project_id,
+            Client.id == Project.client_id,
+            Client.is_deleted.is_(True),
+        )
+    )
+    q = db.query(ScheduledPost).filter(
+        ScheduledPost.status.in_(statuses), ~archived_client, ~archived_project_client
+    )
     # Row-lock on Postgres so concurrent cron ticks skip each other's rows. The locks end at
     # the first commit (the first claim); _claim's conditional UPDATE is the real guard.
     if db.bind is not None and db.bind.dialect.name == "postgresql":

@@ -3149,7 +3149,7 @@
           "Clients"
         ],
         "summary": "Unarchive Client",
-        "description": "Restore an archived client and the projects its archive cascaded to (BUGS #327).\n\nAuthorized with the same team-aware write rule as ``verify_client_ownership``:\na teammate with a write role may restore; a caller who can read the client but\nnot write it (a view-only teammate, who already sees it under ``?archived=true``)\ngets 403; anyone else gets 404, so an archived client's existence is not\nrevealed to outsiders. Restoring a client that is not archived is a no-op that\nreturns it.",
+        "description": "Restore an archived client and the projects its archive cascaded to (BUGS #327).\n\nAuthorized with the same team-aware write rule as ``verify_client_ownership``:\na teammate with a write role may restore; a caller who can read the client but\nnot write it (a view-only teammate, who already sees it under ``?archived=true``)\ngets 403; anyone else gets 404, so an archived client's existence is not\nrevealed to outsiders. Restoring a client that is not archived is a no-op that\nreturns it.\n\nThe response counts the scheduled posts the archive cancelled: re-queued (still\nin the future) and not re-queued (their time passed while archived; BUGS #343).",
         "operationId": "unarchive_client_api_clients__client_id__unarchive_post",
         "security": [
           {
@@ -3173,7 +3173,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ClientResponse"
+                  "$ref": "#/components/schemas/ClientRestoreResponse"
                 }
               }
             }
@@ -14149,6 +14149,336 @@
         ],
         "title": "ClientResponse",
         "description": "Schema for client response.\n\nTR-022: Includes all fields including read-only ones"
+      },
+      "ClientRestoreResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "companyName": {
+            "type": "string",
+            "title": "Companyname"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "email"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "businessDescription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Businessdescription"
+          },
+          "idealCustomer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idealcustomer"
+          },
+          "mainProblemSolved": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mainproblemsolved"
+          },
+          "tonePreference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tonepreference"
+          },
+          "platforms": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/backend__schemas__enums__Platform"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platforms"
+          },
+          "customerPainPoints": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customerpainpoints"
+          },
+          "customerQuestions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customerquestions"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "competitors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competitors"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "founderName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foundername"
+          },
+          "brandPersonality": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brandpersonality"
+          },
+          "toneToAvoid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tonetoavoid"
+          },
+          "dataUsage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datausage"
+          },
+          "stories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stories"
+          },
+          "misconceptions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Misconceptions"
+          },
+          "measurableResults": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurableresults"
+          },
+          "postingFrequency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postingfrequency"
+          },
+          "mainCta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maincta"
+          },
+          "keyPhrases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyphrases"
+          },
+          "recommendedPlatforms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendedplatforms"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "scheduledPostsRequeued": {
+            "type": "integer",
+            "title": "Scheduledpostsrequeued",
+            "default": 0
+          },
+          "scheduledPostsNotRequeued": {
+            "type": "integer",
+            "title": "Scheduledpostsnotrequeued",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "companyName",
+          "createdAt"
+        ],
+        "title": "ClientRestoreResponse",
+        "description": "A restored client plus what happened to the scheduled posts its archive cancelled.\n\nBUGS #343: posts whose time is still ahead are re-queued; past-due ones stay\ncancelled, and the UI says how many."
       },
       "ClientToolStatus": {
         "properties": {

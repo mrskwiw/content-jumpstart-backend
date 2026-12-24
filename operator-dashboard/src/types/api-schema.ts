@@ -1639,6 +1639,9 @@ export interface paths {
          *     gets 403; anyone else gets 404, so an archived client's existence is not
          *     revealed to outsiders. Restoring a client that is not archived is a no-op that
          *     returns it.
+         *
+         *     The response counts the scheduled posts the archive cancelled: re-queued (still
+         *     in the future) and not re-queued (their time passed while archived; BUGS #343).
          */
         post: operations["unarchive_client_api_clients__client_id__unarchive_post"];
         delete?: never;
@@ -6323,6 +6326,82 @@ export interface components {
              * Format: date-time
              */
             createdAt: string;
+        };
+        /**
+         * ClientRestoreResponse
+         * @description A restored client plus what happened to the scheduled posts its archive cancelled.
+         *
+         *     BUGS #343: posts whose time is still ahead are re-queued; past-due ones stay
+         *     cancelled, and the UI says how many.
+         */
+        ClientRestoreResponse: {
+            /** Id */
+            id: string;
+            /** Companyname */
+            companyName: string;
+            /** Email */
+            email?: string | null;
+            /** Businessdescription */
+            businessDescription?: string | null;
+            /** Idealcustomer */
+            idealCustomer?: string | null;
+            /** Mainproblemsolved */
+            mainProblemSolved?: string | null;
+            /** Tonepreference */
+            tonePreference?: string | null;
+            /** Platforms */
+            platforms?: components["schemas"]["backend__schemas__enums__Platform"][] | null;
+            /** Customerpainpoints */
+            customerPainPoints?: string[] | null;
+            /** Customerquestions */
+            customerQuestions?: string[] | null;
+            /** Industry */
+            industry?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Competitors */
+            competitors?: string[] | null;
+            /** Location */
+            location?: string | null;
+            /** Foundername */
+            founderName?: string | null;
+            /** Brandpersonality */
+            brandPersonality?: string[] | null;
+            /** Tonetoavoid */
+            toneToAvoid?: string | null;
+            /** Datausage */
+            dataUsage?: string | null;
+            /** Stories */
+            stories?: string[] | null;
+            /** Misconceptions */
+            misconceptions?: string[] | null;
+            /** Measurableresults */
+            measurableResults?: string | null;
+            /** Postingfrequency */
+            postingFrequency?: string | null;
+            /** Maincta */
+            mainCta?: string | null;
+            /** Keyphrases */
+            keyPhrases?: string[] | null;
+            /** Recommendedplatforms */
+            recommendedPlatforms?: string[] | null;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Scheduledpostsrequeued
+             * @default 0
+             */
+            scheduledPostsRequeued: number;
+            /**
+             * Scheduledpostsnotrequeued
+             * @default 0
+             */
+            scheduledPostsNotRequeued: number;
         };
         /**
          * ClientToolStatus
@@ -11654,7 +11733,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ClientResponse"];
+                    "application/json": components["schemas"]["ClientRestoreResponse"];
                 };
             };
             /** @description Validation Error */

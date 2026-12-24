@@ -69,6 +69,14 @@ export interface SendEmailResponse {
   communication_id: number;
 }
 
+/** What a client restore did to the scheduled posts its archive cancelled (BUGS #343). */
+export interface RestoreClientOutcome {
+  /** Posts re-queued because their time is still ahead. */
+  scheduledPostsRequeued: number;
+  /** Posts left cancelled because their time passed while the client was archived. */
+  scheduledPostsNotRequeued: number;
+}
+
 export const clientsApi = {
   async list(archived = false): Promise<Client[]> {
     const { data } = await apiClient.get('/api/clients/', { params: { archived } });
@@ -161,8 +169,21 @@ export const clientsApi = {
     await apiClient.post(`/api/clients/${clientId}/archive`);
   },
 
-  async unarchive(clientId: string): Promise<void> {
-    await apiClient.post(`/api/clients/${clientId}/unarchive`);
+  /**
+   * Restores an archived client (BUGS #343: and re-queues its future scheduled posts).
+   *
+   * @param clientId - The archived client's id.
+   * @returns How many scheduled posts were re-queued, and how many stay cancelled
+   *   because their time passed while the client was archived.
+   */
+  async unarchive(clientId: string): Promise<RestoreClientOutcome> {
+    const { data } = await apiClient.post<Partial<RestoreClientOutcome>>(
+      `/api/clients/${clientId}/unarchive`,
+    );
+    return {
+      scheduledPostsRequeued: data?.scheduledPostsRequeued ?? 0,
+      scheduledPostsNotRequeued: data?.scheduledPostsNotRequeued ?? 0,
+    };
   },
   async exportProfile(clientId: string): Promise<{ blob: Blob; filename: string }> {
     const response = await apiClient.get(`/api/clients/${clientId}/export-profile`, {

@@ -92,7 +92,8 @@ export function DeleteClientDialog({
             {projectCount === undefined
               ? `${clientName} and its projects will be hidden.`
               : `${clientName} and its ${projectCount} project(s) will be hidden.`}{' '}
-            You can restore them from Show Archived within 90 days.
+            You can restore them from Show Archived within 90 days. Its scheduled posts will be
+            cancelled; those still in the future are re-queued if you restore it.
           </DialogDescription>
         </DialogHeader>
 

@@ -18,7 +18,8 @@ describe('DeleteClientDialog', () => {
     expect(screen.getByText(/2 project\(s\) will be hidden/)).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Acme and its 2 project(s) will be hidden. You can restore them from Show Archived within 90 days.',
+        'Acme and its 2 project(s) will be hidden. You can restore them from Show Archived within 90 days.' +
+          ' Its scheduled posts will be cancelled; those still in the future are re-queued if you restore it.',
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archive client' })).toBeInTheDocument();
@@ -29,7 +30,8 @@ describe('DeleteClientDialog', () => {
     render(<DeleteClientDialog {...baseProps} projectCount={undefined} />);
     expect(
       screen.getByText(
-        'Acme and its projects will be hidden. You can restore them from Show Archived within 90 days.',
+        'Acme and its projects will be hidden. You can restore them from Show Archived within 90 days.' +
+          ' Its scheduled posts will be cancelled; those still in the future are re-queued if you restore it.',
       ),
     ).toBeInTheDocument();
   });

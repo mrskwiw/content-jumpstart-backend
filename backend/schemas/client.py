@@ -330,3 +330,16 @@ class ClientResponse(BaseModel):
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
         return value.isoformat()
+
+
+class ClientRestoreResponse(ClientResponse):
+    """A restored client plus what happened to the scheduled posts its archive cancelled.
+
+    BUGS #343: posts whose time is still ahead are re-queued; past-due ones stay
+    cancelled, and the UI says how many.
+    """
+
+    scheduled_posts_requeued: int = Field(default=0, serialization_alias="scheduledPostsRequeued")
+    scheduled_posts_not_requeued: int = Field(
+        default=0, serialization_alias="scheduledPostsNotRequeued"
+    )

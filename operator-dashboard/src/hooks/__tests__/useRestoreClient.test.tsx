@@ -22,13 +22,37 @@ describe('useRestoreClient', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('200: restores, toasts and invalidates the five related caches', async () => {
-    (clientsApi.unarchive as jest.Mock).mockResolvedValue(undefined);
+    (clientsApi.unarchive as jest.Mock).mockResolvedValue({
+      scheduledPostsRequeued: 0,
+      scheduledPostsNotRequeued: 0,
+    });
     const { result, invalidate } = setup();
     await act(async () => { await result.current.mutateAsync('c1'); });
     expect(clientsApi.unarchive).toHaveBeenCalledWith('c1');
     expect(toast.success).toHaveBeenCalledWith('Client restored');
     const keys = invalidate.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0]);
-    expect(keys).toEqual(['clients', 'projects', 'posts', 'deliverables', 'research-results']);
+    expect(keys).toEqual([
+      'clients',
+      'projects',
+      'posts',
+      'deliverables',
+      'research-results',
+      'queue',
+      'distribution',
+    ]);
+  });
+
+  it('says how many scheduled posts came back and how many stay cancelled', async () => {
+    (clientsApi.unarchive as jest.Mock).mockResolvedValue({
+      scheduledPostsRequeued: 3,
+      scheduledPostsNotRequeued: 2,
+    });
+    const { result } = setup();
+    await act(async () => { await result.current.mutateAsync('c1'); });
+    expect(toast.success).toHaveBeenCalledWith(
+      'Client restored. 3 scheduled post(s) are queued again. ' +
+        '2 scheduled post(s) passed their time while archived and stay cancelled.',
+    );
   });
 
   it.each([

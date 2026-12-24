@@ -12,7 +12,12 @@ from backend.middleware.authorization import (
     verify_client_ownership,
     filter_user_clients,
 )  # TR-021: Authorization
-from backend.schemas.client import ClientCreate, ClientUpdate, ClientResponse
+from backend.schemas.client import (
+    ClientCreate,
+    ClientRestoreResponse,
+    ClientResponse,
+    ClientUpdate,
+)
 from backend.services import crud
 from backend.services.audit_service import get_client_ip, log_action
 from sqlalchemy.orm import Session
@@ -343,7 +348,7 @@ async def archive_client(
     return client
 
 
-@router.post("/{client_id}/unarchive", response_model=ClientResponse)
+@router.post("/{client_id}/unarchive", response_model=ClientRestoreResponse)
 @standard_limiter.limit(WRITE_LIMIT)  # Bug #301: cheap CRUD write tier
 async def unarchive_client(
     request: Request,
@@ -359,6 +364,9 @@ async def unarchive_client(
     gets 403; anyone else gets 404, so an archived client's existence is not
     revealed to outsiders. Restoring a client that is not archived is a no-op that
     returns it.
+
+    The response counts the scheduled posts the archive cancelled: re-queued (still
+    in the future) and not re-queued (their time passed while archived; BUGS #343).
     """
     from backend.services import data_privacy_service
 
@@ -369,9 +377,10 @@ async def unarchive_client(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: You don't own this client"
         )
+    outcome: dict = {}
     if client.is_deleted:
         try:
-            data_privacy_service.restore_soft_deleted_client(client_id, db)
+            outcome = data_privacy_service.restore_soft_deleted_client(client_id, db)
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -390,7 +399,12 @@ async def unarchive_client(
         resource_name=client.name,
         ip_address=get_client_ip(request),
     )
-    return client
+    return ClientRestoreResponse.model_validate(client).model_copy(
+        update={
+            "scheduled_posts_requeued": outcome.get("scheduled_posts_requeued", 0),
+            "scheduled_posts_not_requeued": outcome.get("scheduled_posts_not_requeued", 0),
+        }
+    )
 
 
 @router.get("/{client_id}/export-profile")

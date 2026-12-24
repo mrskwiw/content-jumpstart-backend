@@ -3,12 +3,15 @@ Data Privacy Service - GDPR & CCPA Compliance
 """
 
 import logging
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from backend.models.client import Client
+from backend.models.distribution import ScheduledPost
 from backend.models.project import Project
 from backend.models.post import Post
 from backend.models.research_result import ResearchResult
@@ -99,6 +102,112 @@ def _mark_deleted(row: Any, stamp: datetime) -> None:
     row.deleted_at = stamp
 
 
+#: Reason written on a scheduled post the client's archive cancelled (BUGS #343). The
+#: bracketed archive stamp is how restore tells these from posts cancelled any other way.
+ARCHIVE_CANCEL_REASON = "Canceled because the client was archived."
+#: The note carries the exact archive stamp, so restore matches it far more tightly than
+#: ``CASCADE_STAMP_WINDOW`` (which exists for legacy per-row stamps); a second archive
+#: seconds after a first is then still told apart.
+_ARCHIVE_STAMP_TOLERANCE = timedelta(milliseconds=1)
+_ARCHIVE_CANCEL_RE = re.compile(r"\[client-archive (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6})\]")
+
+
+def _naive_utc(value: Optional[datetime]) -> Optional[datetime]:
+    """``value`` as a naive UTC datetime (timestamptz loads aware on Postgres, naive on SQLite)."""
+    if value is None or value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _archive_cancel_note(stamp: datetime) -> str:
+    """The ``error_message`` for a scheduled post cancelled by the archive stamped ``stamp``."""
+    naive = _naive_utc(stamp)
+    return f"{ARCHIVE_CANCEL_REASON} [client-archive {naive:%Y-%m-%dT%H:%M:%S.%f}]"
+
+
+def _client_scheduled_posts(db: Session, client_id: str):
+    """Query of the client's scheduled posts: tagged with the client, or with one of its projects."""
+    project_ids = db.query(Project.id).filter(Project.client_id == client_id)
+    return db.query(ScheduledPost).filter(
+        or_(ScheduledPost.client_id == client_id, ScheduledPost.project_id.in_(project_ids))
+    )
+
+
+def _cancel_scheduled_posts_for_archive(db: Session, client_id: str, stamp: datetime) -> int:
+    """Cancel the client's pending scheduled posts, marked with the archive stamp (BUGS #343).
+
+    Conditional on ``status == 'pending'``, so a post the scheduler claimed meanwhile is
+    left to finish. Drafts are never published, so they are left alone.
+
+    Returns:
+        How many posts were cancelled.
+    """
+    ids = [
+        row.id
+        for row in _client_scheduled_posts(db, client_id)
+        .filter(ScheduledPost.status == "pending")
+        .with_entities(ScheduledPost.id)
+        .all()
+    ]
+    if not ids:
+        return 0
+    return (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id.in_(ids), ScheduledPost.status == "pending")
+        .update(
+            {
+                ScheduledPost.status: "canceled",
+                ScheduledPost.error_message: _archive_cancel_note(stamp),
+            },
+            synchronize_session=False,
+        )
+    )
+
+
+def _requeue_scheduled_posts_after_restore(
+    db: Session, client_id: str, stamp: Optional[datetime]
+) -> tuple[int, int]:
+    """Re-queue the posts the client's archive cancelled, if their time is still ahead.
+
+    Only posts whose note carries this archive's exact stamp (the note is written from
+    the same value as the client's ``deleted_at``; ``_ARCHIVE_STAMP_TOLERANCE`` only
+    absorbs storage rounding) are touched; posts cancelled before the archive, or by an earlier archive, stay
+    cancelled. Past-due ones stay cancelled too: publishing them late could surprise
+    the client.
+
+    Returns:
+        ``(requeued, not_requeued)``.
+    """
+    naive_stamp = _naive_utc(stamp)
+    if naive_stamp is None:
+        return 0, 0
+    now = datetime.utcnow()
+    requeued = not_requeued = 0
+    rows = (
+        _client_scheduled_posts(db, client_id)
+        .filter(
+            ScheduledPost.status == "canceled",
+            ScheduledPost.error_message.like(f"{ARCHIVE_CANCEL_REASON}%"),
+        )
+        .all()
+    )
+    for row in rows:
+        match = _ARCHIVE_CANCEL_RE.search(row.error_message or "")
+        if not match:
+            continue
+        cancelled_by = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S.%f")
+        if abs(cancelled_by - naive_stamp) > _ARCHIVE_STAMP_TOLERANCE:
+            continue
+        when = _naive_utc(row.scheduled_for)
+        if when is not None and when > now:
+            row.status = "pending"
+            row.error_message = None
+            requeued += 1
+        else:
+            not_requeued += 1
+    return requeued, not_requeued
+
+
 def soft_delete_client(client_id: str, db: Session, cascade: bool = True) -> Dict:
     """Archive (soft-delete) a client, and with ``cascade`` its whole content tree.
 
@@ -117,7 +226,10 @@ def soft_delete_client(client_id: str, db: Session, cascade: bool = True) -> Dic
     stamp = datetime.utcnow()
     _mark_deleted(client, stamp)
     deleted_counts = {"client": 1, "projects": 0, "posts": 0, "research_results": 0}
+    scheduled_posts_canceled = 0
     if cascade:
+        # BUGS #343: an archived client's queued posts must not go out.
+        scheduled_posts_canceled = _cancel_scheduled_posts_for_archive(db, client_id, stamp)
         for project in (
             db.query(Project)
             .filter(Project.client_id == client_id, Project.is_deleted.is_(False))
@@ -148,6 +260,7 @@ def soft_delete_client(client_id: str, db: Session, cascade: bool = True) -> Dic
         "client_id": client_id,
         "deleted_at": stamp.isoformat(),
         "deleted_counts": deleted_counts,
+        "scheduled_posts_canceled": scheduled_posts_canceled,
         "recovery_period_days": 30,
     }
 
@@ -614,6 +727,9 @@ def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
     microseconds to milliseconds apart, so an exact match would leave those children
     archived. A project archived on its own before the client stays archived.
 
+    Scheduled posts the archive cancelled are re-queued when their time is still
+    ahead; past-due ones stay cancelled and are counted (BUGS #343).
+
     Raises:
         ValueError: the client is not archived, or was archived over 90 days ago.
     """
@@ -665,8 +781,14 @@ def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
             .all()
         ):
             result.restore()
+    requeued, not_requeued = _requeue_scheduled_posts_after_restore(db, client_id, stamp)
     db.commit()
-    return {"status": "success", "client_id": client_id}
+    return {
+        "status": "success",
+        "client_id": client_id,
+        "scheduled_posts_requeued": requeued,
+        "scheduled_posts_not_requeued": not_requeued,
+    }
 
 
 def purge_soft_deleted_records(days_old: int, db: Session, dry_run: bool = True) -> Dict:
