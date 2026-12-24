@@ -1,8 +1,9 @@
 import { useState, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ROUTES } from '@/config/routes';
+import { getHttpStatus } from '@/api/errors';
 import {
   ArrowLeft,
   Edit,
@@ -68,7 +69,12 @@ export default function ProjectDetail() {
   const queryClient = useQueryClient();
 
   // Fetch project data
-  const { data: project, isLoading: projectLoading, isError: projectError } = useQuery({
+  const {
+    data: project,
+    isLoading: projectLoading,
+    isError: projectError,
+    error: projectFetchError,
+  } = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => projectsApi.get(projectId!),
     enabled: !!projectId,
@@ -174,6 +180,24 @@ export default function ProjectDetail() {
 
     return filtered;
   }, [projectPosts, platformFilter, templateFilter]);
+
+  // A deleted or never-existing project is a not-found state, not a load failure to retry (issue-058).
+  if (projectError && getHttpStatus(projectFetchError) === 404) {
+    return (
+      <div className="flex flex-col items-center justify-center p-12 text-center">
+        <p className="text-lg font-medium text-neutral-700 dark:text-neutral-300">Project not found</p>
+        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+          This project may have been deleted or you don&apos;t have access.
+        </p>
+        <Link
+          to={ROUTES.PROJECTS}
+          className="mt-4 text-sm text-blue-600 hover:underline dark:text-blue-400"
+        >
+          Back to Projects
+        </Link>
+      </div>
+    );
+  }
 
   if (projectError) {
     return (
