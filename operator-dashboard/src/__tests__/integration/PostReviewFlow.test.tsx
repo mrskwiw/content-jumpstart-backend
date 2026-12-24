@@ -115,7 +115,7 @@ describe('Post Review Flow Integration', () => {
 
     // Should show empty state
     await waitFor(() => {
-      expect(screen.getByText(/no posts|no content|empty/i)).toBeInTheDocument();
+      expect(screen.getByText(/no posts|no content|empty|nothing is awaiting review/i)).toBeInTheDocument();
     });
   });
 
