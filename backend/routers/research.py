@@ -884,12 +884,13 @@ async def run_research(
     except HTTPException:
         # Re-raise HTTPExceptions from sanitization (prompt injection detected)
         raise
-    except Exception as e:
-        # Unexpected error during sanitization
-        logger.error(f"Sanitization error for {input.tool}: {str(e)}", exc_info=True)
+    except Exception:
+        # Unexpected error during sanitization. Fires before any charge; the exception
+        # text stays in the log, never in the response (final review M1).
+        logger.exception(f"Sanitization error for {input.tool}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Security validation failed: {str(e)}",
+            detail="Couldn't validate the research inputs. Please try again.",
         )
 
     # AUTO-POPULATION: Competitive Analysis competitors from client profile

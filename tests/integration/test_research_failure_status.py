@@ -208,3 +208,36 @@ def test_failure_detail_does_not_claim_refund_when_refund_raises(
     assert "were refunded" not in detail
     assert "contact support" in detail.lower()
     assert "db down" not in detail
+
+
+def test_sanitizer_crash_returns_fixed_message_without_exception_text(
+    api: TestClient, setup: Dict[str, Any], monkeypatch: pytest.MonkeyPatch, db_session
+):
+    """Final review M1: the sanitizer's 500 never echoes exception text, and charges nothing."""
+    from backend.routers import research as research_router
+
+    monkeypatch.setattr(
+        "backend.utils.web_search_validator.is_web_search_configured",
+        lambda db: (True, "brave"),
+    )
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("SECRET-INTERNAL sanitizer blew up at /srv/app")
+
+    monkeypatch.setattr(research_router, "sanitize_research_params", boom)
+    before = db_session.get(User, setup["user"].id).credit_balance
+    r = api.post(
+        "/api/research/run",
+        headers=setup["headers"],
+        json={
+            "project_id": setup["project"].id,
+            "client_id": setup["client"].id,
+            "tool": "business_report",
+            "params": {"location": "Seattle, WA"},
+        },
+    )
+    assert r.status_code == 500, r.text
+    assert "SECRET-INTERNAL" not in r.text
+    assert r.json()["detail"] == "Couldn't validate the research inputs. Please try again."
+    db_session.expire_all()
+    assert db_session.get(User, setup["user"].id).credit_balance == before
