@@ -1,4 +1,4 @@
-import { useState, useEffect, memo } from 'react';
+import { useState, useEffect, useRef, memo } from 'react';
 import { ZodError } from 'zod';
 import { ClientBriefSchema, type ClientBrief } from '@/types/domain';
 import { User, Building2, Target, Lightbulb, MessageSquare, Save, MapPin } from 'lucide-react';
@@ -8,19 +8,25 @@ import { ClientResearchSection } from './ClientResearchSection';
 import { useQuery } from '@tanstack/react-query';
 import { creditsApi } from '@/api/credits';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { getFieldErrors } from '@/api/errors';
 import { TONE_OPTIONS, toneLabel } from '@/config/tones';
 
 interface Props {
   projectId?: string;
   initialData?: Partial<ClientBrief>;
   onSave?: (brief: ClientBrief) => void | Promise<void>;
+  /** Called whenever the form starts or stops differing from its initial values. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
+
+/** Longest company name the server accepts (clients.name is VARCHAR(255)). */
+const COMPANY_NAME_MAX_LENGTH = 255;
 
 /** On-screen order of the validated fields, used to focus the first invalid one. */
 const PROFILE_FIELD_ORDER = ['companyName', 'industry', 'businessDescription', 'idealCustomer', 'mainProblemSolved'];
 
 // Memoized to prevent re-renders when parent updates (Performance optimization - December 25, 2025)
-export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave }: Props) {
+export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave, onDirtyChange }: Props) {
   const [formData, setFormData] = useState<Partial<ClientBrief>>({
     companyName: initialData?.companyName || '',
     founderName: initialData?.founderName || '',
@@ -45,6 +51,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
     mainCta: initialData?.mainCta || '',
   });
 
+  const initialSnapshot = useRef<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -56,6 +63,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [keyword, setKeyword] = useState('');
+  const [keywordError, setKeywordError] = useState<string | null>(null);
   const [competitor, setCompetitor] = useState('');
   const [personalityTrait, setPersonalityTrait] = useState('');
   const [story, setStory] = useState('');
@@ -98,6 +106,24 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
     }
   }, [initialData]);
 
+  // Report dirtiness against the first-rendered values so the page can guard Cancel.
+  useEffect(() => {
+    const snapshot = JSON.stringify(formData);
+    if (initialSnapshot.current === null) initialSnapshot.current = snapshot;
+    onDirtyChange?.(snapshot !== initialSnapshot.current);
+  }, [formData, onDirtyChange]);
+
+  /** Sets one validated field and drops its (now stale) error. */
+  const setField = (field: 'companyName' | 'industry' | 'businessDescription' | 'idealCustomer' | 'mainProblemSolved', value: string) => {
+    setFormData({ ...formData, [field]: value });
+    setErrors((prev) => {
+      if (!(field in prev)) return prev;
+      const rest = { ...prev };
+      delete rest[field];
+      return rest;
+    });
+  };
+
   const addPainPoint = () => {
     if (painPoint.trim()) {
       setFormData({
@@ -139,13 +165,16 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
   };
 
   const addKeyword = () => {
-    if (keyword.trim()) {
-      setFormData({
-        ...formData,
-        keywords: [...(formData.keywords || []), keyword.trim()],
-      });
-      setKeyword('');
+    const next = keyword.trim();
+    if (!next) return;
+    const existing = formData.keywords || [];
+    if (existing.some((k) => k.toLowerCase() === next.toLowerCase())) {
+      setKeywordError(`"${next}" is already added`);
+      return;
     }
+    setKeywordError(null);
+    setFormData({ ...formData, keywords: [...existing, next] });
+    setKeyword('');
   };
 
   const removeKeyword = (index: number) => {
@@ -348,6 +377,17 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
         // Focus the first invalid field in on-screen order (the Save button is far below it).
         const first = PROFILE_FIELD_ORDER.find((f) => fieldErrors[f]) ?? Object.keys(fieldErrors)[0];
         if (first) document.getElementById(`profile-${first}`)?.focus();
+      } else if (Object.keys(getFieldErrors(error)).length > 0) {
+        // Server-side validation (422): show it against the field, like client-side errors.
+        const fieldErrors = getFieldErrors(error);
+        // The API calls the company name `name`; the form calls it `companyName`.
+        if ('name' in fieldErrors) {
+          fieldErrors.companyName = fieldErrors.name;
+          delete fieldErrors.name;
+        }
+        setErrors(fieldErrors);
+        const first = PROFILE_FIELD_ORDER.find((f) => fieldErrors[f]) ?? Object.keys(fieldErrors)[0];
+        if (first) document.getElementById(`profile-${first}`)?.focus();
       } else {
         // Handle other errors (e.g., API errors)
         // Say why (FastAPI detail, or "try again in N minutes" on a 429 - Bug #301).
@@ -389,8 +429,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             {...fieldA11y('companyName')}
             type="text"
             value={formData.companyName}
-            onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
+            onChange={(e) => setField('companyName', e.target.value)}
             placeholder="Acme Corp"
+            maxLength={COMPANY_NAME_MAX_LENGTH}
             className={`w-full rounded-md border px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 ${
               errors.companyName ? 'border-rose-500 dark:border-rose-400' : 'border-slate-200 dark:border-slate-700'
             }`}
@@ -426,7 +467,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             {...fieldA11y('industry')}
             type="text"
             value={formData.industry}
-            onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
+            onChange={(e) => setField('industry', e.target.value)}
             placeholder="e.g., dental practice, medical equipment manufacturer, project management software"
             className={`w-full rounded-md border px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 ${
               errors.industry ? 'border-rose-500 dark:border-rose-400' : 'border-slate-200 dark:border-slate-700'
@@ -476,7 +517,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
           <textarea
             {...fieldA11y('businessDescription')}
             value={formData.businessDescription}
-            onChange={(e) => setFormData({ ...formData, businessDescription: e.target.value })}
+            onChange={(e) => setField('businessDescription', e.target.value)}
             placeholder="We provide cloud-based project management software for small teams..."
             rows={4}
             className={`w-full rounded-md border px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 ${
@@ -511,7 +552,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
           <textarea
             {...fieldA11y('idealCustomer')}
             value={formData.idealCustomer}
-            onChange={(e) => setFormData({ ...formData, idealCustomer: e.target.value })}
+            onChange={(e) => setField('idealCustomer', e.target.value)}
             placeholder="Small business owners with 5-20 employees who struggle with team coordination..."
             rows={3}
             className={`w-full rounded-md border px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 ${
@@ -544,7 +585,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
           <textarea
             {...fieldA11y('mainProblemSolved')}
             value={formData.mainProblemSolved}
-            onChange={(e) => setFormData({ ...formData, mainProblemSolved: e.target.value })}
+            onChange={(e) => setField('mainProblemSolved', e.target.value)}
             placeholder="We eliminate the chaos of scattered communication and missed deadlines..."
             rows={3}
             className={`w-full rounded-md border px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 ${
@@ -731,7 +772,10 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
             <input id="profile-keyword"
               type="text"
               value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
+              onChange={(e) => {
+                setKeyword(e.target.value);
+                setKeywordError(null);
+              }}
               onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), addKeyword())}
               placeholder="Add a keyword (e.g., project management)"
               className="flex-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 px-3 py-2 text-sm"
@@ -744,6 +788,9 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
               Add
             </button>
           </div>
+          {keywordError && (
+            <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">{keywordError}</p>
+          )}
           {(formData.keywords || []).length > 0 && (
             <ul className="mt-2 flex flex-wrap gap-1">
               {formData.keywords?.map((kw, i) => (

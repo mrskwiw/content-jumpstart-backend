@@ -14,6 +14,9 @@ interface Props {
 
 const CREDIT_COST = 200;
 
+/** Why Research is disabled while its inputs are missing (issue-056). */
+const MISSING_INPUTS_HINT = 'Needs company name, description and location';
+
 function ConfidenceBadge({ score }: { score: number }) {
   if (score >= 0.7) {
     return (
@@ -66,6 +69,7 @@ export function ClientResearchSection({ businessName, location, creditBalance, o
   const [result, setResult] = useState<ClientResearchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const missingInputs = !businessName.trim() || !location.trim();
   const insufficientCredits = creditBalance !== undefined && creditBalance < CREDIT_COST;
 
   const handleResearch = async () => {
@@ -139,10 +143,18 @@ export function ClientResearchSection({ businessName, location, creditBalance, o
             </div>
           )}
 
+          {!result && missingInputs && (
+            <p id="client-research-missing" className="text-xs text-neutral-500 dark:text-neutral-400">
+              {MISSING_INPUTS_HINT}
+            </p>
+          )}
+
           {!result && (
             <Button
               onClick={handleResearch}
-              disabled={isLoading || insufficientCredits || !businessName.trim() || !location.trim()}
+              disabled={isLoading || insufficientCredits || missingInputs}
+              title={missingInputs ? MISSING_INPUTS_HINT : undefined}
+              aria-describedby={missingInputs ? 'client-research-missing' : undefined}
               type="button"
             >
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

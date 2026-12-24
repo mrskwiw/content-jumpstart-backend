@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
@@ -5,9 +6,13 @@ import { ClientProfilePanel } from '@/components/wizard/ClientProfilePanel';
 import { clientsApi } from '@/api';
 import { type ClientBrief } from '@/types/domain';
 
+/** Stable reference: the panel resyncs its form whenever `initialData` changes identity. */
+const EMPTY_PROFILE: Partial<ClientBrief> = {};
+
 export default function NewClient() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [dirty, setDirty] = useState(false);
 
   const createClientMutation = useMutation({
     mutationFn: async (clientData: ClientBrief) => {
@@ -52,6 +57,7 @@ export default function NewClient() {
   };
 
   const handleCancel = () => {
+    if (dirty && !window.confirm('Discard this new client? Your changes will be lost.')) return;
     navigate('/dashboard/clients');
   };
 
@@ -80,8 +86,9 @@ export default function NewClient() {
         {/* Client Profile Form */}
         <div className="bg-white dark:bg-neutral-900 rounded-lg border border-neutral-200 dark:border-neutral-700 shadow-sm">
           <ClientProfilePanel
-            initialData={{}}
+            initialData={EMPTY_PROFILE}
             onSave={handleSave}
+            onDirtyChange={setDirty}
           />
         </div>
 
@@ -96,7 +103,7 @@ export default function NewClient() {
             Cancel
           </button>
           <div className="text-sm text-neutral-500 dark:text-neutral-400">
-            Use the "Save Client Profile" button in the form above to create the client
+            Use the "Save Profile" button in the form above to create the client
           </div>
         </div>
       </div>

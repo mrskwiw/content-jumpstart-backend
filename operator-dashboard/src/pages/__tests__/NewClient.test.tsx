@@ -26,3 +26,36 @@ describe('NewClient (Bug #303)', () => {
     errorSpy.mockRestore();
   });
 });
+
+const mockNavigate = jest.fn();
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual<typeof import('react-router-dom')>('react-router-dom'),
+  useNavigate: () => mockNavigate,
+}));
+
+describe('NewClient Cancel (issue-060)', () => {
+  beforeEach(() => mockNavigate.mockClear());
+
+  it('leaves immediately when the form is untouched', () => {
+    const confirmSpy = jest.spyOn(window, 'confirm');
+    render(<NewClient />);
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard/clients');
+    confirmSpy.mockRestore();
+  });
+
+  it('asks first when the form is dirty, and stays if declined', async () => {
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<NewClient />);
+    fireEvent.change(document.getElementById('profile-companyName') as HTMLElement, { target: { value: 'Acme' } });
+    await screen.findByDisplayValue('Acme');
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard/clients');
+    confirmSpy.mockRestore();
+  });
+});
