@@ -2,7 +2,7 @@
 Projects router - CRUD operations for projects.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -13,9 +13,9 @@ from backend.middleware.authorization import (
 )  # TR-021: Authorization
 from backend.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from backend.services import crud
-from sqlalchemy import or_, select
+from sqlalchemy import asc, case, desc, func, or_, select
 from sqlalchemy.orm import Session
-from backend.utils.pagination import paginate_hybrid, get_pagination_params
+from backend.utils.pagination import paginate_hybrid, paginate_offset, get_pagination_params
 
 from backend.database import get_db
 from backend.models import Client, Project, User
@@ -23,6 +23,35 @@ from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_
 from backend.services.audit_service import get_client_ip, log_action
 
 router = APIRouter()
+
+# Sort keys the list endpoint accepts. The API names map to expressions here; a request value
+# is never used as a column name, so nothing user-supplied reaches the SQL text.
+ProjectSortKey = Literal["name", "client", "status", "updated_at", "created_at"]
+
+# Workflow order for the status sort (same order the Projects table showed client-side).
+_STATUS_ORDER = ["draft", "generating", "qa", "ready", "exported", "delivered", "error", "archived"]
+
+
+def _sort_expression(sort: ProjectSortKey):
+    """SQL expression for an allowlisted sort key."""
+    if sort == "name":
+        return func.lower(Project.name)
+    if sort == "client":
+        return (
+            select(func.lower(Client.name))
+            .where(Client.id == Project.client_id)
+            .correlate(Project)
+            .scalar_subquery()
+        )
+    if sort == "status":
+        return case(
+            {name: idx for idx, name in enumerate(_STATUS_ORDER)},
+            value=Project.status,
+            else_=len(_STATUS_ORDER),
+        )
+    if sort == "updated_at":
+        return func.coalesce(Project.updated_at, Project.created_at)
+    return Project.created_at
 
 
 @router.get("/")
@@ -43,6 +72,10 @@ async def list_projects(
         max_length=200,
         description="Case-insensitive match on project name, project ID, or client name",
     ),
+    sort: Optional[ProjectSortKey] = Query(
+        None, description="Sort column: name, client, status, updated_at or created_at"
+    ),
+    order: Literal["asc", "desc"] = Query("asc", description="Sort direction when sort is given"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -114,14 +147,27 @@ async def list_projects(
         )
 
     # Apply pagination
-    paginated = paginate_hybrid(
-        query=query,
-        page=pagination_params["page"],
-        cursor=pagination_params["cursor"],
-        page_size=pagination_params["page_size"],
-        order_by_field="created_at",
-        order_direction="desc",
-    )
+    if sort:
+        # An explicit sort orders the whole result set, then pages it (offset paging: the
+        # keyset cursor only understands created_at). created_at/id stay as tie-breakers.
+        expression = _sort_expression(sort)
+        query = query.order_by(asc(expression) if order == "asc" else desc(expression))
+        paginated = paginate_offset(
+            query=query,
+            page=pagination_params["page"] or 1,
+            page_size=pagination_params["page_size"],
+            order_by_field="created_at",
+            order_direction="desc",
+        )
+    else:
+        paginated = paginate_hybrid(
+            query=query,
+            page=pagination_params["page"],
+            cursor=pagination_params["cursor"],
+            page_size=pagination_params["page_size"],
+            order_by_field="created_at",
+            order_direction="desc",
+        )
 
     # Convert items to response schema (use by_alias=True for camelCase output, mode='json' for datetime serialization)
     projects_data = [

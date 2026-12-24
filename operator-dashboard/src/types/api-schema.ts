@@ -12016,6 +12016,10 @@ export interface operations {
                 client_id?: string | null;
                 /** @description Case-insensitive match on project name, project ID, or client name */
                 search?: string | null;
+                /** @description Sort column: name, client, status, updated_at or created_at */
+                sort?: ("name" | "client" | "status" | "updated_at" | "created_at") | null;
+                /** @description Sort direction when sort is given */
+                order?: "asc" | "desc";
             };
             header?: never;
             path?: never;

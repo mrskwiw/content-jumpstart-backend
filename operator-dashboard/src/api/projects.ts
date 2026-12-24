@@ -6,6 +6,10 @@ export interface ProjectFilters extends PaginationParams {
   clientId?: string;
   status?: ProjectStatus;
   search?: string;
+  /** Server-side sort column (allowlisted by the API). */
+  sort?: 'name' | 'client' | 'status' | 'updated_at' | 'created_at';
+  /** Sort direction; only meaningful with `sort`. */
+  order?: 'asc' | 'desc';
 }
 
 export interface CreateProjectInput {

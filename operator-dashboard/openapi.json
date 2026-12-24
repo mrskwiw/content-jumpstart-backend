@@ -3906,6 +3906,47 @@
               "title": "Search"
             },
             "description": "Case-insensitive match on project name, project ID, or client name"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "name",
+                    "client",
+                    "status",
+                    "updated_at",
+                    "created_at"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sort column: name, client, status, updated_at or created_at",
+              "title": "Sort"
+            },
+            "description": "Sort column: name, client, status, updated_at or created_at"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "description": "Sort direction when sort is given",
+              "default": "asc",
+              "title": "Order"
+            },
+            "description": "Sort direction when sort is given"
           }
         ],
         "responses": {

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
 import { generatorApi } from '@/api/generator';
@@ -41,6 +41,17 @@ function generateErrorMessage(error: unknown): string {
 /** Delay before typing in the search box triggers a server-side search. */
 const SEARCH_DEBOUNCE_MS = 300;
 
+/** Columns the table can sort by. */
+type SortField = 'name' | 'clientId' | 'status' | 'updatedAt';
+
+/** Table column to the API's allowlisted `sort` value. */
+const SORT_KEYS = {
+  name: 'name',
+  clientId: 'client',
+  status: 'status',
+  updatedAt: 'updated_at',
+} as const;
+
 export default function Projects() {
   const [searchParams, setSearchParams] = useSearchParams();
   const clientId = searchParams.get('clientId') || undefined;
@@ -52,7 +63,7 @@ export default function Projects() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
-  const [sortField, setSortField] = useState<keyof Project | ''>('');
+  const [sortField, setSortField] = useState<SortField | ''>('');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -68,7 +79,7 @@ export default function Projects() {
   }, [searchInput]);
 
   const { data, isLoading, refetch, isError, error, isFetching } = useQuery({
-    queryKey: ['projects', { search, status, clientId, page: currentPage, cursor, pageSize }],
+    queryKey: ['projects', { search, status, clientId, page: currentPage, cursor, pageSize, sortField, sortDirection }],
     queryFn: () => projectsApi.list({
       search: search || undefined,
       status: status || undefined,
@@ -76,6 +87,7 @@ export default function Projects() {
       page: cursor ? undefined : currentPage,
       cursor,
       page_size: pageSize,
+      ...(sortField ? { sort: SORT_KEYS[sortField], order: sortDirection } : {}),
     }),
   });
 
@@ -95,54 +107,11 @@ export default function Projects() {
     return client?.name || clientId; // Fallback to ID if name not found
   };
 
-  // Sort projects based on current sort field and direction
-  const sortedProjects = useMemo(() => {
-    if (!sortField) return projects;
-
-    return [...projects].sort((a, b) => {
-      const aValue = a[sortField];
-      const bValue = b[sortField];
-
-      // Handle null/undefined values
-      if (aValue == null && bValue == null) return 0;
-      if (aValue == null) return sortDirection === 'asc' ? 1 : -1;
-      if (bValue == null) return sortDirection === 'asc' ? -1 : 1;
-
-      // Special handling for status field - use workflow order
-      if (sortField === 'status') {
-        const statusOrder = {
-          'draft': 0,
-          'processing': 1,
-          'qa_review': 2,
-          'ready': 3,
-          'delivered': 4
-        };
-        const aOrder = statusOrder[aValue as keyof typeof statusOrder] ?? 999;
-        const bOrder = statusOrder[bValue as keyof typeof statusOrder] ?? 999;
-        const comparison = aOrder - bOrder;
-        return sortDirection === 'asc' ? comparison : -comparison;
-      }
-
-      // Compare values
-      let comparison = 0;
-      if (typeof aValue === 'string' && typeof bValue === 'string') {
-        // Use localeCompare with options for proper alphabetical sorting
-        comparison = aValue.localeCompare(bValue, undefined, { sensitivity: 'base' });
-      } else if (typeof aValue === 'number' && typeof bValue === 'number') {
-        comparison = aValue - bValue;
-      } else if (aValue instanceof Date && bValue instanceof Date) {
-        comparison = aValue.getTime() - bValue.getTime();
-      } else {
-        // For arrays or other types, convert to string
-        comparison = String(aValue).localeCompare(String(bValue), undefined, { sensitivity: 'base' });
-      }
-
-      return sortDirection === 'asc' ? comparison : -comparison;
-    });
-  }, [projects, sortField, sortDirection]);
+  // The server sorts the whole result set; this page just shows what it returned.
+  const sortedProjects = projects;
 
   // Handle sort toggling
-  const handleSort = (field: keyof Project) => {
+  const handleSort = (field: SortField) => {
     if (sortField === field) {
       // Toggle direction if clicking same field
       setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
@@ -151,7 +120,14 @@ export default function Projects() {
       setSortField(field);
       setSortDirection('asc');
     }
+    // A new order starts from the first page.
+    setCurrentPage(1);
+    setCursor(undefined);
   };
+
+  /** The `aria-sort` value for a sortable column header. */
+  const ariaSortFor = (field: SortField): 'ascending' | 'descending' | 'none' =>
+    sortField !== field ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending';
 
   const clearClientFilter = () => {
     setSearchParams({});
@@ -272,7 +248,7 @@ export default function Projects() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>
+                <TableHead aria-sort={ariaSortFor('name')}>
                   <button
                     onClick={() => handleSort('name')}
                     className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
@@ -285,7 +261,7 @@ export default function Projects() {
                     )}
                   </button>
                 </TableHead>
-                <TableHead>
+                <TableHead aria-sort={ariaSortFor('clientId')}>
                   <button
                     onClick={() => handleSort('clientId')}
                     className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
@@ -298,7 +274,7 @@ export default function Projects() {
                     )}
                   </button>
                 </TableHead>
-                <TableHead>
+                <TableHead aria-sort={ariaSortFor('status')}>
                   <button
                     onClick={() => handleSort('status')}
                     className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
@@ -312,7 +288,7 @@ export default function Projects() {
                   </button>
                 </TableHead>
                 <TableHead>Templates</TableHead>
-                <TableHead>
+                <TableHead aria-sort={ariaSortFor('updatedAt')}>
                   <button
                     onClick={() => handleSort('updatedAt')}
                     className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
