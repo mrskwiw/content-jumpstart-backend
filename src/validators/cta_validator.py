@@ -389,8 +389,10 @@ class CTAValidator:
         cta_types = []
 
         for post in posts:
-            # Get last 2 lines (where CTAs usually are)
-            lines = post.content.strip().split("\n")
+            # Get last 2 lines (where CTAs usually are). Blank lines and a trailing
+            # hashtag-only line (appended after QA) are ignored so they cannot
+            # hide the CTA / closing question (issue-033).
+            lines = self._body_lines(post.content)
             cta_section = "\n".join(lines[-2:]).lower()
 
             # Match against imperative CTA patterns
@@ -421,6 +423,21 @@ class CTAValidator:
             cta_types.append(cta_type)
 
         return cta_types
+
+    @staticmethod
+    def _body_lines(content: str) -> List[str]:
+        """Non-empty lines of ``content`` with trailing hashtag-only lines removed.
+
+        Args:
+            content: Full post text, possibly ending in an appended hashtag line.
+
+        Returns:
+            The prose lines, in order (never drops a line that has non-hashtag text).
+        """
+        lines = [ln.strip() for ln in content.strip().splitlines() if ln.strip()]
+        while len(lines) > 1 and all(tok.startswith("#") for tok in lines[-1].split()):
+            lines.pop()
+        return lines
 
     def _check_post_cta_placement(self, post: "Post") -> List[str]:
         """Check that this post's CTA is on the final line and is a statement.

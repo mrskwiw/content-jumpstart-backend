@@ -1755,6 +1755,14 @@ A post that is under 800 words FAILS quality validation and will be regenerated.
             phrases = '", "'.join(client_brief.key_phrases)
             prompt += f'\n\nKEY PHRASES TO USE: "{phrases}"'
 
+        if client_brief.main_cta and client_brief.main_cta.strip():
+            main_cta = " ".join(client_brief.main_cta.split())[:200]
+            prompt += (
+                f'\n\nCLIENT\'S MAIN CALL-TO-ACTION: "{main_cta}"\n'
+                "End the post with this call-to-action (or a close variation of it) "
+                "as the final line of the prose, before any hashtags."
+            )
+
         if client_brief.misconceptions:
             avoid = ", ".join(client_brief.misconceptions)
             prompt += f"\n\nCOMMON MISCONCEPTIONS TO ADDRESS: {avoid}"
