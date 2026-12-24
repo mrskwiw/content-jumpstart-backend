@@ -15,7 +15,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { DeleteClientDialog } from '@/components/DeleteClientDialog';
-import { deleteClient, exportClientData, downloadClientData } from '@/api/privacyApi';
+import { exportClientData, downloadClientData } from '@/api/privacyApi';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
@@ -49,26 +49,32 @@ export default function Clients() {
   const [showArchived, setShowArchived] = useState(false);
   const queryClient = useQueryClient();
 
-  // Delete client mutation
-  const deleteMutation = useMutation({
-    mutationFn: (clientId: string) => deleteClient(clientId, true),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['clients'] });
-      toast.success('Client deleted successfully');
-      setDeleteDialogOpen(false);
-    },
-    onError: (error: Error) => {
-      toast.error((error as Error & { response?: { data?: { detail?: string } } }).response?.data?.detail || 'Failed to delete client');
-    },
-  });
-
+  // One archive path: the row menu and the dialog both archive (recoverable via Restore).
   const archiveMutation = useMutation({
     mutationFn: (clientId: string) => clientsApi.archive(clientId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       toast.success('Client archived');
+      setDeleteDialogOpen(false);
     },
     onError: () => toast.error('Failed to archive client'),
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: (clientId: string) => clientsApi.unarchive(clientId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      toast.success('Client restored');
+    },
+    onError: (error: unknown) => {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      toast.error(
+        status === 403
+          ? "You don't have permission to restore this client."
+          : 'Failed to restore client',
+      );
+    },
   });
 
   const handleExportClientData = async () => {
@@ -479,24 +485,21 @@ export default function Clients() {
                               }
                             },
                           },
-                          {
-                            label: "Delete Client",
-                            icon: "delete",
-                            onClick: () => {
-                              setSelectedClient(client);
-                              setDeleteDialogOpen(true);
-                            },
-                            variant: "danger",
-                          },
-                          {
-                            label: "Archive Client",
-                            icon: 'archive',
-                            onClick: () => {
-                              if (confirm(`Archive client "${client.name}"? You can restore it later.`)) {
-                                archiveMutation.mutate(client.id);
+                          showArchived
+                            ? {
+                                label: 'Restore',
+                                icon: 'archive',
+                                onClick: () => restoreMutation.mutate(client.id),
                               }
-                            },
-                          },
+                            : {
+                                label: 'Archive Client',
+                                icon: 'archive',
+                                variant: 'danger',
+                                onClick: () => {
+                                  setSelectedClient(client);
+                                  setDeleteDialogOpen(true);
+                                },
+                              },
                         ]}
                       />
                     </TableCell>
@@ -524,7 +527,8 @@ export default function Clients() {
           onOpenChange={setDeleteDialogOpen}
           clientId={selectedClient.id}
           clientName={selectedClient.name}
-          onConfirmDelete={async () => { await deleteMutation.mutateAsync(selectedClient.id); }}
+          projectCount={selectedClient.totalProjects}
+          onConfirmDelete={async () => { await archiveMutation.mutateAsync(selectedClient.id); }}
           onExportData={handleExportClientData}
         />
       )}

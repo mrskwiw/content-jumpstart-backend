@@ -16,6 +16,8 @@ interface DeleteClientDialogProps {
   onOpenChange: (open: boolean) => void;
   clientId: string;
   clientName: string;
+  /** Number of the client's projects that the archive will hide. */
+  projectCount: number;
   /** Soft delete — archives the client, recoverable within 90 days */
   onConfirmDelete: () => Promise<void>;
   /** Hard delete — permanently erases all client data (GDPR right-to-erasure) */
@@ -27,6 +29,7 @@ export function DeleteClientDialog({
   open,
   onOpenChange,
   clientName,
+  projectCount,
   onConfirmDelete,
   onConfirmPermanentDelete,
   onExportData,
@@ -72,26 +75,17 @@ export function DeleteClientDialog({
         <DialogHeader>
           <DialogTitle>
             <span className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-red-500" />
-              Delete Client
+              <AlertTriangle className="h-5 w-5 text-amber-500" />
+              Archive {clientName}?
             </span>
           </DialogTitle>
           <DialogDescription>
-            You are about to delete <strong>{clientName}</strong>
+            {clientName} and its {projectCount} project(s) will be hidden. You can restore them
+            any time from Show Archived.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-2 text-sm">
-            <h4 className="font-medium">What will be deleted:</h4>
-            <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-              <li>Client profile and contact information</li>
-              <li>All projects and generated content</li>
-              <li>Research results and analytics data</li>
-              <li>Post history and deliverables</li>
-            </ul>
-          </div>
-
           {onExportData && !hasExported && (
             <Button
               variant="outline"
@@ -100,7 +94,7 @@ export function DeleteClientDialog({
               disabled={isDeleting}
             >
               <Download className="h-4 w-4 mr-2" />
-              Export Data Before Deletion
+              Export Data First
             </Button>
           )}
 
@@ -165,11 +159,11 @@ export function DeleteClientDialog({
             Cancel
           </Button>
           <Button
-            variant="danger"
+            variant="primary"
             onClick={handleArchive}
             disabled={isDeleting}
           >
-            {isDeleting ? 'Archiving...' : 'Archive Client (Recoverable)'}
+            {isDeleting ? 'Archiving...' : 'Archive client'}
           </Button>
         </DialogFooter>
       </DialogContent>

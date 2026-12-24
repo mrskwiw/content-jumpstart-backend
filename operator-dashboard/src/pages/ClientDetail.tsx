@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { ROUTES } from '@/config/routes';
 import {
   ArrowLeft,
@@ -106,10 +107,40 @@ export default function ClientDetail() {
   };
 
   // Fetch client data
-  const { data: client, isLoading: clientLoading, isError: clientError, refetch: refetchClient } = useQuery({
+  const queryClient = useQueryClient();
+  const { data: client, isLoading: clientLoading, isError: clientError, error: clientFetchError, refetch: refetchClient } = useQuery({
     queryKey: ['client', clientId],
     queryFn: () => clientsApi.get(clientId!),
     enabled: !!clientId,
+  });
+
+  // GET /clients/{id} 404s for an archived client. On a 404, check the archived
+  // list so we can offer Restore instead of a misleading "Client not found" (#327).
+  const clientNotFound =
+    clientError && (clientFetchError as { response?: { status?: number } } | null)?.response?.status === 404;
+  const archivedQuery = useQuery({
+    queryKey: ['clients', true],
+    queryFn: () => clientsApi.list(true),
+    enabled: !!clientId && clientNotFound,
+  });
+  const isArchived = !!archivedQuery.data?.some((c) => c.id === clientId);
+
+  const restoreClientMutation = useMutation({
+    mutationFn: () => clientsApi.unarchive(clientId!),
+    onSuccess: () => {
+      toast.success('Client restored');
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      void refetchClient();
+    },
+    onError: (error: unknown) => {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      toast.error(
+        status === 403
+          ? "You don't have permission to restore this client."
+          : 'Failed to restore client',
+      );
+    },
   });
 
   // BUGS #267: ask the server for THIS client's projects, posts and deliverables.
@@ -361,8 +392,36 @@ export default function ClientDetail() {
     }
   };
 
-  if (clientLoading) {
+  if (clientLoading || (clientNotFound && archivedQuery.isLoading)) {
     return <LoadingSpinner message="Loading client..." />;
+  }
+
+  if (clientError && isArchived) {
+    return (
+      <div className="flex flex-col items-center justify-center p-12 text-center">
+        <p className="text-lg font-medium text-neutral-700 dark:text-neutral-300">
+          This client is archived
+        </p>
+        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+          Restore it to bring back the client and its projects.
+        </p>
+        <div className="mt-4 flex items-center gap-4">
+          <button
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            onClick={() => restoreClientMutation.mutate()}
+            disabled={restoreClientMutation.isPending}
+          >
+            Restore
+          </button>
+          <button
+            className="text-sm text-blue-600 hover:underline dark:text-blue-400"
+            onClick={() => navigate(ROUTES.CLIENTS)}
+          >
+            Back to Clients
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (clientError || !client) {
@@ -1559,6 +1618,7 @@ export default function ClientDetail() {
           onOpenChange={setDeleteDialogOpen}
           clientId={client.id}
           clientName={client.name}
+          projectCount={projects.length}
           onConfirmDelete={() => archiveClientMutation.mutateAsync()}
           onConfirmPermanentDelete={() => permanentDeleteMutation.mutateAsync()}
           onExportData={handleExportProfile}
