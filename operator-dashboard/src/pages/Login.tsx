@@ -1,11 +1,12 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import axios from 'axios';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAuthErrorMessage, isEmailUnverifiedError } from '@/utils/errorMessages';
 import { Button, Input, Alert, AlertDescription } from '@/components/ui';
 import { ROUTES } from '@/config/routes';
+import { safePostLoginPath } from '@/utils/postLoginRedirect';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -22,12 +23,16 @@ export default function Login() {
 
   const { login, isAuthenticated, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawNext = searchParams.get('next');
+  // Deep link (issue-014): honor a validated ?next=, else the default landing route.
+  const landingPath = rawNext === null ? ROUTES.PORTFOLIO_NOTICE : safePostLoginPath(rawNext);
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
-      navigate(ROUTES.PORTFOLIO_NOTICE, { replace: true });
+      navigate(landingPath, { replace: true });
     }
-  }, [isAuthenticated, authLoading, navigate]);
+  }, [isAuthenticated, authLoading, navigate, landingPath]);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -37,7 +42,7 @@ export default function Login() {
 
     try {
       await login({ email, password, totp_code: mfaRequired ? totpCode : undefined });
-      navigate(ROUTES.PORTFOLIO_NOTICE, { replace: true });
+      navigate(landingPath, { replace: true });
     } catch (err: unknown) {
       // Backend signals MFA is required with 401 "MFA code required" — transition
       // to the TOTP step rather than treating it as a login failure.
