@@ -95,7 +95,8 @@ def get_project(db: Session, project_id: Any) -> Any:
             joinedload(Project.deliverables),
             joinedload(Project.runs),
         )
-        .filter(Project.id == project_id)
+        # BUGS #327/#329: an archived (soft-deleted) project is not found anywhere.
+        .filter(Project.id == project_id, Project.is_deleted.is_(False))
         .first()
     )
 
@@ -143,6 +144,7 @@ def get_projects(
             joinedload(Project.runs),
         )
 
+    query = query.filter(Project.is_deleted.is_(False))  # BUGS #327/#329: hide archived
     if status:
         query = query.filter(Project.status == status)
     if client_id:
@@ -202,6 +204,7 @@ def get_projects_cursor(
         )
 
     # Apply filters
+    query = query.filter(Project.is_deleted.is_(False))  # BUGS #327/#329: hide archived
     if status:
         query = query.filter(Project.status == status)
     if client_id:

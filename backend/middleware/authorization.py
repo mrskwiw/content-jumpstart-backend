@@ -135,6 +135,7 @@ async def verify_project_ownership(
     """
     from backend.services import crud
 
+    # crud.get_project excludes archived (soft-deleted) projects, so one is a 404 here.
     project = crud.get_project(db, project_id)
 
     if not project:
@@ -328,12 +329,15 @@ def filter_user_projects(db: Session, current_user: User):
     """
     from backend.models import Project
 
+    # BUGS #327/#329: archived (soft-deleted) projects are hidden from every listing.
+    live = db.query(Project).filter(Project.is_deleted.is_(False))
+
     # Superusers see all
     if current_user.is_superuser:
-        return db.query(Project)
+        return live
 
     # COLLAB-01: the caller's whole team, not just their own rows.
-    return _team_scope(db.query(Project), Project, db, current_user)
+    return _team_scope(live, Project, db, current_user)
 
 
 def filter_user_clients(db: Session, current_user: User):

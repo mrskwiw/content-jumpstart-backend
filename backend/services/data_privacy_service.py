@@ -4,7 +4,7 @@ Data Privacy Service - GDPR & CCPA Compliance
 
 import logging
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List
 from sqlalchemy.orm import Session
@@ -87,11 +87,35 @@ def _raw_rows(
     return [{k: _json_safe(v) for k, v in dict(r).items()} for r in result.mappings().all()]
 
 
+def _mark_deleted(row: Any, stamp: datetime) -> None:
+    """Soft-delete ``row`` with an explicit ``stamp`` (BUGS #327/#329).
+
+    ``SoftDeleteMixin.soft_delete()`` reads its own clock, so a cascade built from it
+    gives every row a slightly different ``deleted_at``. The cascade stamps the client
+    and every row it archives with ONE value, which is how restore tells a
+    cascade-archived row from one archived on its own earlier.
+    """
+    row.is_deleted = True
+    row.deleted_at = stamp
+
+
 def soft_delete_client(client_id: str, db: Session, cascade: bool = True) -> Dict:
+    """Archive (soft-delete) a client, and with ``cascade`` its whole content tree.
+
+    The one archive path for both ``POST /api/clients/{id}/archive`` and
+    ``DELETE /api/privacy/clients/{id}`` (BUGS #329). With ``cascade`` the client's
+    live projects, their live posts and its live research results are archived with
+    the client's own ``deleted_at``; rows already archived keep their earlier stamp,
+    so ``restore_soft_deleted_client`` leaves them archived.
+
+    Raises:
+        ValueError: the client does not exist or is already archived.
+    """
     client = db.query(Client).filter(Client.id == client_id, Client.is_deleted.is_(False)).first()
     if not client:
         raise ValueError(f"Client {client_id} not found")
-    client.soft_delete()
+    stamp = datetime.utcnow()
+    _mark_deleted(client, stamp)
     deleted_counts = {"client": 1, "projects": 0, "posts": 0, "research_results": 0}
     if cascade:
         for project in (
@@ -99,14 +123,14 @@ def soft_delete_client(client_id: str, db: Session, cascade: bool = True) -> Dic
             .filter(Project.client_id == client_id, Project.is_deleted.is_(False))
             .all()
         ):
-            project.soft_delete()
+            _mark_deleted(project, stamp)
             deleted_counts["projects"] += 1
             for post in (
                 db.query(Post)
                 .filter(Post.project_id == project.id, Post.is_deleted.is_(False))
                 .all()
             ):
-                post.soft_delete()
+                _mark_deleted(post, stamp)
                 deleted_counts["posts"] += 1
         for result in (
             db.query(ResearchResult)
@@ -116,13 +140,13 @@ def soft_delete_client(client_id: str, db: Session, cascade: bool = True) -> Dic
             )
             .all()
         ):
-            result.soft_delete()
+            _mark_deleted(result, stamp)
             deleted_counts["research_results"] += 1
     db.commit()
     return {
         "status": "success",
         "client_id": client_id,
-        "deleted_at": client.deleted_at.isoformat(),
+        "deleted_at": stamp.isoformat(),
         "deleted_counts": deleted_counts,
         "recovery_period_days": 30,
     }
@@ -574,18 +598,62 @@ def restore_user_account(user_id: str, db: Session) -> Dict:
 
 
 def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
+    """Restore an archived client and the rows its archive cascaded to (BUGS #327).
+
+    Only projects, posts and research results whose ``deleted_at`` equals the
+    client's are restored: those are the rows the client's archive stamped. A
+    project archived on its own before the client stays archived.
+
+    Raises:
+        ValueError: the client is not archived, or was archived over 90 days ago.
+    """
     client = db.query(Client).filter(Client.id == client_id, Client.is_deleted.is_(True)).first()
     if not client:
         raise ValueError(f"Client {client_id} not in deleted records")
-    if client.deleted_at and (datetime.utcnow() - client.deleted_at).days > 90:
+    stamp = client.deleted_at
+    # timestamptz columns load aware on Postgres, naive on SQLite: compare in naive UTC.
+    naive_stamp = (
+        stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        if stamp is not None and stamp.tzinfo is not None
+        else stamp
+    )
+    if naive_stamp and (datetime.utcnow() - naive_stamp).days > 90:
         raise ValueError(
             f"Client {client_id} was deleted more than 90 days ago and cannot be restored"
         )
     client.restore()
-    for p in (
-        db.query(Project).filter(Project.client_id == client_id, Project.is_deleted.is_(True)).all()
-    ):
-        p.restore()
+    if stamp is not None:
+        projects = (
+            db.query(Project)
+            .filter(
+                Project.client_id == client_id,
+                Project.is_deleted.is_(True),
+                Project.deleted_at == stamp,
+            )
+            .all()
+        )
+        for p in projects:
+            p.restore()
+            for post in (
+                db.query(Post)
+                .filter(
+                    Post.project_id == p.id,
+                    Post.is_deleted.is_(True),
+                    Post.deleted_at == stamp,
+                )
+                .all()
+            ):
+                post.restore()
+        for result in (
+            db.query(ResearchResult)
+            .filter(
+                ResearchResult.client_id == client_id,
+                ResearchResult.is_deleted.is_(True),
+                ResearchResult.deleted_at == stamp,
+            )
+            .all()
+        ):
+            result.restore()
     db.commit()
     return {"status": "success", "client_id": client_id}
 

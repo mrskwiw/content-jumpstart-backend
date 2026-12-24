@@ -1606,7 +1606,11 @@ export interface paths {
         put?: never;
         /**
          * Archive Client
-         * @description Soft-delete (archive) a client.
+         * @description Archive a client together with its projects, posts and research (BUGS #329).
+         *
+         *     Same path as ``DELETE /api/privacy/clients/{id}?cascade=true``: both call
+         *     ``data_privacy_service.soft_delete_client`` so an archived client never leaves
+         *     live projects behind.
          */
         post: operations["archive_client_api_clients__client_id__archive_post"];
         delete?: never;
@@ -1626,7 +1630,12 @@ export interface paths {
         put?: never;
         /**
          * Unarchive Client
-         * @description Restore an archived client.
+         * @description Restore an archived client and the projects its archive cascaded to (BUGS #327).
+         *
+         *     Authorized with the same team-aware write rule as ``verify_client_ownership``
+         *     (a teammate with a write role may restore); anyone else gets 404, so an archived
+         *     client's existence is not revealed. Restoring a client that is not archived is a
+         *     no-op that returns it.
          */
         post: operations["unarchive_client_api_clients__client_id__unarchive_post"];
         delete?: never;

@@ -1165,8 +1165,8 @@ async def get_all_research_results(
     from backend.models import Client, ResearchResult
 
     # BUGS #261: never list research that was soft-deleted, nor research of a client that
-    # is deleted or archived (a privacy delete with cascade=false, and archiving, flag only
-    # the client). The per-client listing already 404s for such a client via
+    # is deleted or archived (a privacy delete with cascade=false flags only the client;
+    # archiving now cascades, BUGS #329, but rows archived before that did not). The per-client listing already 404s for such a client via
     # crud.get_client, so this keeps the global listing consistent with it.
     query = (
         db.query(ResearchResult)

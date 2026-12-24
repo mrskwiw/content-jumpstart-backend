@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from backend.middleware.auth_dependency import get_current_user
 from backend.middleware.authorization import (
+    _check_ownership,
     verify_client_ownership,
     filter_user_clients,
 )  # TR-021: Authorization
@@ -314,9 +315,18 @@ async def archive_client(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Soft-delete (archive) a client."""
-    client.soft_delete()
-    db.commit()
+    """Archive a client together with its projects, posts and research (BUGS #329).
+
+    Same path as ``DELETE /api/privacy/clients/{id}?cascade=true``: both call
+    ``data_privacy_service.soft_delete_client`` so an archived client never leaves
+    live projects behind.
+    """
+    from backend.services import data_privacy_service
+
+    try:
+        data_privacy_service.soft_delete_client(client_id, db, cascade=True)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Client not found")
     db.refresh(client)
     log_action(
         db,
@@ -341,19 +351,26 @@ async def unarchive_client(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Restore an archived client."""
-    client = (
-        db.query(Client)
-        .filter(
-            Client.id == client_id,
-            Client.user_id == current_user.id,
-        )
-        .first()
-    )
-    if not client:
+    """Restore an archived client and the projects its archive cascaded to (BUGS #327).
+
+    Authorized with the same team-aware write rule as ``verify_client_ownership``
+    (a teammate with a write role may restore); anyone else gets 404, so an archived
+    client's existence is not revealed. Restoring a client that is not archived is a
+    no-op that returns it.
+    """
+    from backend.services import data_privacy_service
+
+    client = db.query(Client).filter(Client.id == client_id).first()
+    if not client or not _check_ownership("Client", client, current_user, db, is_write=True):
         raise HTTPException(status_code=404, detail="Client not found")
-    client.restore()
-    db.commit()
+    if client.is_deleted:
+        try:
+            data_privacy_service.restore_soft_deleted_client(client_id, db)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This client was archived more than 90 days ago and can no longer be restored.",
+            )
     db.refresh(client)
     log_action(
         db,

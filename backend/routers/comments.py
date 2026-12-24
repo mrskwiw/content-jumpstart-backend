@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user
 from backend.middleware.authorization import _check_ownership
-from backend.models import Post, User
+from backend.models import Post, Project, User
 from backend.services import comment_service, crud, team_service
 
 router = APIRouter()
@@ -116,7 +116,9 @@ def delete_comment(
     # manager of the post's team (resolved leniently, tolerating a soft-deleted parent).
     if not (comment.author_user_id == current_user.id or current_user.is_superuser):
         post = crud.get_post(db, comment.post_id)
-        project = crud.get_project(db, post.project_id) if post else None
+        # Not crud.get_project: that hides soft-deleted projects (BUGS #327/#329), and
+        # this lookup must still resolve the team of an archived project.
+        project = db.query(Project).filter(Project.id == post.project_id).first() if post else None
         team_id = project.team_id if project else None
         if not (team_id and team_service.is_manager(db, current_user.id, team_id)):
             raise HTTPException(

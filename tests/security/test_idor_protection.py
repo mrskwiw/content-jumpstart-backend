@@ -411,9 +411,10 @@ class TestFilterUserResources:
         superuser = _user("admin", is_superuser=True)
         db, query_mock = self._mock_db_with_model(Project)
         filter_user_projects(db, superuser)
-        # Superuser: query returned directly without filter()
+        # Superuser: every live project — only the archived filter (BUGS #327/#329),
+        # no ownership scoping.
         db.query.assert_called_once_with(Project)
-        query_mock.filter.assert_not_called()
+        query_mock.filter.assert_called_once()
 
     def test_filter_clients_regular_user_filtered(self):
         from backend.models import Client

@@ -1854,7 +1854,11 @@ async def generate_all(
     # cached snapshot (with its eagerly loaded posts and delete-orphan cascade) into
     # a session that later commits can revert the project and delete newer posts
     # (Codex review of 35923d3; the same hazard regenerate() already avoids).
-    project = db.query(Project).filter(Project.id == input.project_id).first()
+    project = (
+        db.query(Project)
+        .filter(Project.id == input.project_id, Project.is_deleted.is_(False))
+        .first()
+    )
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2155,7 +2159,11 @@ async def regenerate(
     # posts collection from the cache.  db.merge(cached_project) would import an
     # old Project.posts list that, combined with cascade="all, delete-orphan",
     # causes SQLAlchemy to DELETE freshly-generated posts on the next commit.
-    project = db.query(Project).filter(Project.id == input.project_id).first()
+    project = (
+        db.query(Project)
+        .filter(Project.id == input.project_id, Project.is_deleted.is_(False))
+        .first()
+    )
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2440,7 +2448,11 @@ async def export_package(
         #   violates foreign key constraint "deliverables_run_id_fkey"
         # /regenerate already avoids crud.get_project()+db.merge() for the same
         # reason (see its comment above) — this mirrors that fix.
-        project = db.query(Project).filter(Project.id == input.project_id).first()
+        project = (
+            db.query(Project)
+            .filter(Project.id == input.project_id, Project.is_deleted.is_(False))
+            .first()
+        )
         if not project:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
