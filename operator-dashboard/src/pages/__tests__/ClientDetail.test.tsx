@@ -195,6 +195,16 @@ describe('ClientDetail Page', () => {
       });
     });
 
+    it('issue-028: the action buttons wrap instead of overflowing at narrow widths', async () => {
+      renderPage();
+      const edit = await screen.findByRole('button', { name: /^edit$/i });
+      const actionRow = edit.parentElement as HTMLElement;
+      expect(actionRow).toHaveClass('flex-wrap');
+      // Delete sits in the same wrapping row, and the header stacks its info above it.
+      expect(screen.getByRole('button', { name: /^delete$/i }).parentElement).toBe(actionRow);
+      expect(actionRow.parentElement).toHaveClass('flex-wrap');
+    });
+
     it('should render client name as heading', async () => {
       // The status badge was removed from the header; the header now renders the
       // client name as an <h1>.
