@@ -192,6 +192,9 @@ export default function ClientDetail() {
   const {
     data: storiesData,
     isLoading: isLoadingStories,
+    isError: storiesFailed,
+    error: storiesError,
+    isFetching: storiesFetching,
     refetch: refetchStories
   } = useQuery({
     queryKey: ['client-stories', clientId],
@@ -281,6 +284,9 @@ export default function ClientDetail() {
   const {
     data: communicationsData,
     isLoading: isLoadingCommunications,
+    isError: communicationsFailed,
+    error: communicationsError,
+    isFetching: communicationsFetching,
     refetch: refetchCommunications,
   } = useQuery<Communication[]>({
     queryKey: ['client-communications', clientId],
@@ -439,6 +445,25 @@ export default function ClientDetail() {
             Back to Clients
           </button>
         </div>
+      </div>
+    );
+  }
+
+  // A 500/429/network failure is not "not found": say it failed and offer Retry (Bug #341).
+  if (clientError && !clientNotFound) {
+    return (
+      <div className="space-y-4 p-6">
+        <QueryErrorState
+          title="Couldn't load this client"
+          error={clientFetchError}
+          onRetry={() => void refetchClient()}
+        />
+        <button
+          className="text-sm text-blue-600 hover:underline dark:text-blue-400"
+          onClick={() => navigate(ROUTES.CLIENTS)}
+        >
+          Back to Clients
+        </button>
       </div>
     );
   }
@@ -1090,6 +1115,13 @@ export default function ClientDetail() {
                 <div className="flex justify-center p-8">
                   <Loader2 className="h-8 w-8 animate-spin text-primary-600 dark:text-primary-400" />
                 </div>
+              ) : storiesFailed && !storiesData ? (
+                <QueryErrorState
+                  title="Couldn't load stories"
+                  error={storiesError}
+                  onRetry={() => void refetchStories()}
+                  retrying={storiesFetching}
+                />
               ) : !storiesData || storiesData.stories.length === 0 ? (
                 <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-12 text-center">
                   <BookOpen className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-500" />
@@ -1420,7 +1452,7 @@ export default function ClientDetail() {
                       : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'
                   }`}
                 >
-                  {type === 'all' ? `All (${communications.length})` : type}
+                  {type === 'all' ? (communicationsFailed ? 'All' : `All (${communications.length})`) : type}
                 </button>
               ))}
             </div>
@@ -1429,6 +1461,13 @@ export default function ClientDetail() {
               <div className="flex justify-center py-8">
                 <Loader2 className="h-6 w-6 animate-spin text-neutral-400" />
               </div>
+            ) : communicationsFailed && !communicationsData ? (
+              <QueryErrorState
+                title="Couldn't load communications"
+                error={communicationsError}
+                onRetry={() => void refetchCommunications()}
+                retrying={communicationsFetching}
+              />
             ) : (
               <div className="space-y-3">
                 {communications.filter(c => commTypeFilter === 'all' || c.type === commTypeFilter).map((comm) => {
@@ -1500,7 +1539,7 @@ export default function ClientDetail() {
               </div>
             )}
 
-            {!isLoadingCommunications && communications.filter(c => commTypeFilter === 'all' || c.type === commTypeFilter).length === 0 && (
+            {!isLoadingCommunications && !(communicationsFailed && !communicationsData) && communications.filter(c => commTypeFilter === 'all' || c.type === commTypeFilter).length === 0 && (
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-12 text-center">
                 <MessageSquare className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-500" />
                 <p className="mt-4 font-medium text-neutral-700 dark:text-neutral-300">No communication history</p>

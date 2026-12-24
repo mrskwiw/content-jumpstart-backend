@@ -9,6 +9,7 @@ import { Alert, AlertDescription } from '@/components/ui/Alert';
 import { distributionApi, PlatformCredential } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 const PLATFORM_LABELS: Record<string, string> = {
   linkedin: 'LinkedIn',
@@ -51,6 +52,9 @@ export default function Connections() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['credentials'] }),
   });
 
+  // A failed status/credentials load must not read as "no platforms / no accounts" (Bug #341).
+  const failedQuery = [status, creds].find((q) => q.isError && !q.data);
+
   const platforms = status.data?.all ?? [];
   const configured = new Set(status.data?.configured ?? []);
   // A platform can now have multiple credentials — one per client (+ an account-level
@@ -89,6 +93,15 @@ export default function Connections() {
         </Alert>
       )}
 
+      {failedQuery ? (
+        <QueryErrorState
+          title="Couldn't load your connected accounts"
+          error={failedQuery.error}
+          onRetry={() => [status, creds].forEach((q) => q.isError && void q.refetch())}
+          retrying={status.isFetching || creds.isFetching}
+        />
+      ) : (
+      <>
       {/* Scope a new connection to a client (or account-level). */}
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
         <label htmlFor="connect-client" className="text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -218,6 +231,8 @@ export default function Connections() {
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }

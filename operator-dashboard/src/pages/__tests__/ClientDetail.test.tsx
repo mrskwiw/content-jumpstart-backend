@@ -164,7 +164,7 @@ describe('ClientDetail Page', () => {
 
   describe('Error States', () => {
     it('should show error message when client not found', async () => {
-      (clientsApi.get as jest.Mock).mockRejectedValue(new Error('Not found'));
+      (clientsApi.get as jest.Mock).mockRejectedValue({ response: { status: 404 } });
 
       renderPage();
 
@@ -174,7 +174,7 @@ describe('ClientDetail Page', () => {
     });
 
     it('should show back to clients button on error', async () => {
-      (clientsApi.get as jest.Mock).mockRejectedValue(new Error('Not found'));
+      (clientsApi.get as jest.Mock).mockRejectedValue({ response: { status: 404 } });
 
       renderPage();
 

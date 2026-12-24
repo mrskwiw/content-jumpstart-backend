@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
   Server, TrendingUp, Mail, Database, Globe, Search, Key,
   CheckCircle, AlertCircle, Eye, EyeOff, RefreshCw, Save, X,
@@ -281,15 +282,19 @@ export function IntegrationsTab() {
     refetchInterval: pollMs,
   });
 
-  const { data: webSearchConfig } = useQuery({
+  const webSearchQuery = useQuery({
     queryKey: ['settings', 'web-search'],
     queryFn: () => settingsApi.getWebSearchConfig(),
   });
+  const webSearchConfig = webSearchQuery.data;
 
-  const { data: integrationStatus } = useQuery({
+  const integrationStatusQuery = useQuery({
     queryKey: ['settings', 'integration-status'],
     queryFn: () => settingsApi.getIntegrationStatus(),
   });
+  const integrationStatus = integrationStatusQuery.data;
+  // A failed status load must not render every integration as "Not configured / Connect" (Bug #341).
+  const failedStatusQuery = [webSearchQuery, integrationStatusQuery].find((q) => q.isError && !q.data);
 
   const { data: integrations = mockIntegrations } = useQuery({
     queryKey: ['integrations', pytrendsHealth, webSearchConfig, integrationStatus],
@@ -335,6 +340,17 @@ export function IntegrationsTab() {
 
   void revokeApiKeyMutation; // used via UI (not yet wired to a button — existing behaviour preserved)
   void showKeyValue; void setShowKeyValue; void copyToClipboard; void copiedKey; void apiKeys;
+
+  if (failedStatusQuery) {
+    return (
+      <QueryErrorState
+        title="Couldn't load integration status"
+        error={failedStatusQuery.error}
+        onRetry={() => [webSearchQuery, integrationStatusQuery].forEach((q) => q.isError && void q.refetch())}
+        retrying={webSearchQuery.isFetching || integrationStatusQuery.isFetching}
+      />
+    );
+  }
 
   return (
     <>

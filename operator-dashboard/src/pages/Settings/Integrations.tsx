@@ -8,6 +8,7 @@ import { useState, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Search, Check, X, AlertCircle, Loader2, ExternalLink, Trash2 } from 'lucide-react';
 import { settingsApi, WebSearchConfig, IntegrationStatus } from '../../api/settings';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 export default function Integrations() {
   const queryClient = useQueryClient();
@@ -32,6 +33,9 @@ export default function Integrations() {
 
   // Load current configuration
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
+  // Load failures are shown, never rendered as "Not configured" / a Stub default (Bug #341).
+  const [configError, setConfigError] = useState<unknown>(null);
+  const [statusError, setStatusError] = useState<unknown>(null);
 
   useEffect(() => {
     loadConfig();
@@ -43,9 +47,11 @@ export default function Integrations() {
       const data = await settingsApi.getWebSearchConfig();
       setConfig(data);
       setProvider(data.provider);
+      setConfigError(null);
       setLoading(false);
     } catch (error) {
       console.error('Failed to load config:', error);
+      setConfigError(error);
       setLoading(false);
     }
   };
@@ -54,8 +60,23 @@ export default function Integrations() {
     try {
       const status = await settingsApi.getIntegrationStatus();
       setIntegrationStatus(status);
+      setStatusError(null);
     } catch (error) {
       console.error('Failed to load integration status:', error);
+      setStatusError(error);
+    }
+  };
+
+  /** Retry whichever of the two loads failed. */
+  const retryLoad = () => {
+    if (configError) {
+      setLoading(true);
+      setConfigError(null);
+      void loadConfig();
+    }
+    if (statusError) {
+      setStatusError(null);
+      void loadIntegrationStatus();
     }
   };
 
@@ -194,6 +215,15 @@ export default function Integrations() {
     );
   }
 
+  if (configError && !config) {
+    return (
+      <div className="max-w-4xl mx-auto p-6">
+        <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-gray-100">Integrations</h1>
+        <QueryErrorState title="Couldn't load your integration settings" error={configError} onRetry={retryLoad} />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto p-6">
       <div className="mb-8">
@@ -202,6 +232,15 @@ export default function Integrations() {
           Configure third-party services and API keys
         </p>
       </div>
+
+      {statusError ? (
+        <QueryErrorState
+          className="mb-6"
+          title="Couldn't load integration status"
+          error={statusError}
+          onRetry={retryLoad}
+        />
+      ) : null}
 
       {/* Web Search Section */}
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
@@ -525,6 +564,8 @@ export default function Integrations() {
         </div>
       </div>
 
+      {!statusError && (
+      <>
       {/* DataForSEO Trends Fallback — read-only status, configured via env vars */}
       <div className="mt-6 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg p-6 shadow-sm">
         <div className="flex items-center justify-between mb-4">
@@ -568,6 +609,8 @@ DATAFORSEO_PASSWORD=your_password`}
           </div>
         )}
       </div>
+      </>
+      )}
 
       {/* Info Section */}
       <div className="mt-6 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
