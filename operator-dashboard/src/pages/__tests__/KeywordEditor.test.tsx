@@ -22,14 +22,26 @@ jest.mock('@/api/keywords', () => ({
     importFromResult: jest.fn(),
   },
 }));
+jest.mock('@/api/clients', () => ({
+  clientsApi: { get: jest.fn(), update: jest.fn() },
+}));
 jest.mock('@/api/research', () => ({
   researchApi: { getClientHistory: jest.fn() },
 }));
 
 import { keywordsApi } from '@/api/keywords';
 import { researchApi } from '@/api/research';
+import { clientsApi } from '@/api/clients';
 const mockKw = keywordsApi as jest.Mocked<typeof keywordsApi>;
 const mockResearch = researchApi as jest.Mocked<typeof researchApi>;
+const mockClients = clientsApi as jest.Mocked<typeof clientsApi>;
+
+const PROFILE_CLIENT = {
+  id: 'client-1',
+  name: 'Acme',
+  keywords: ['kanban boards', 'sprint planning'],
+  createdAt: '2026-01-01T00:00:00Z',
+};
 
 const EMPTY_LIST = { primary: [], secondary: [], negative: [], quick_win: [], total: 0 };
 
@@ -50,6 +62,8 @@ describe('KeywordEditor', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockKw.getKeywords.mockResolvedValue(EMPTY_LIST);
+    mockClients.get.mockResolvedValue(PROFILE_CLIENT as never);
+    mockClients.update.mockResolvedValue(PROFILE_CLIENT as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     mockResearch.getClientHistory.mockResolvedValue({ results: [] } as any);
   });
@@ -73,5 +87,46 @@ describe('KeywordEditor', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /negative/i }));
     await waitFor(() => expect(screen.getByText(/to avoid/i)).toBeInTheDocument());
+  });
+
+  describe('profile keywords (issue-029)', () => {
+    it('shows the keywords stored on the client profile', async () => {
+      renderPage();
+      expect(await screen.findByText('kanban boards')).toBeInTheDocument();
+      expect(screen.getByText('sprint planning')).toBeInTheDocument();
+      expect(mockClients.get).toHaveBeenCalledWith('client-1');
+      expect(screen.getByRole('button', { name: /profile/i })).toHaveTextContent('2');
+    });
+
+    it('adds a keyword by writing the same client.keywords field', async () => {
+      renderPage();
+      const user = userEvent.setup();
+      await screen.findByText('kanban boards');
+      await user.type(screen.getByPlaceholderText(/add a profile keyword/i), 'remote teams{enter}');
+      await waitFor(() =>
+        expect(mockClients.update).toHaveBeenCalledWith('client-1', {
+          keywords: ['kanban boards', 'sprint planning', 'remote teams'],
+        }),
+      );
+    });
+
+    it('rejects a keyword that differs only in case', async () => {
+      renderPage();
+      const user = userEvent.setup();
+      await screen.findByText('kanban boards');
+      await user.type(screen.getByPlaceholderText(/add a profile keyword/i), 'Kanban Boards{enter}');
+      expect(await screen.findByText(/already in the list/i)).toBeInTheDocument();
+      expect(mockClients.update).not.toHaveBeenCalled();
+    });
+
+    it('removes a keyword from the profile list', async () => {
+      renderPage();
+      const user = userEvent.setup();
+      await screen.findByText('kanban boards');
+      await user.click(screen.getByRole('button', { name: /remove kanban boards/i }));
+      await waitFor(() =>
+        expect(mockClients.update).toHaveBeenCalledWith('client-1', { keywords: ['sprint planning'] }),
+      );
+    });
   });
 });

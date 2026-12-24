@@ -2,7 +2,8 @@
  * Standalone keyword editor page.
  * Route: /dashboard/clients/:clientId/keywords
  *
- * Loads all 4 keyword types from the DB on mount.
+ * Opens on the client profile's own keywords (`client.keywords`, the field the profile
+ * forms and SEO research write), plus the 4 typed keyword lists from the DB.
  * Customers (and operators) can add, edit, and remove keywords.
  * Changes take effect on the next SEO research run or content generation.
  */
@@ -14,8 +15,13 @@ import { ArrowLeft, RefreshCw, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { Card, CardContent, Button } from '@/components/ui';
 import { KeywordTypeTab } from '@/components/keywords/KeywordTypeTab';
+import { ProfileKeywordsTab } from '@/components/keywords/ProfileKeywordsTab';
+import { clientsApi } from '@/api/clients';
 import { keywordsApi, type KeywordType } from '@/api/keywords';
 import { researchApi } from '@/api/research';
+
+/** The profile tab edits `client.keywords`; the others edit typed rows in client_keywords. */
+type EditorTab = 'profile' | KeywordType;
 
 const TABS: { type: KeywordType; label: string; description: string }[] = [
   {
@@ -43,7 +49,7 @@ const TABS: { type: KeywordType; label: string; description: string }[] = [
 
 export default function KeywordEditor() {
   const { clientId } = useParams<{ clientId: string }>();
-  const [activeTab, setActiveTab] = useState<KeywordType>('primary');
+  const [activeTab, setActiveTab] = useState<EditorTab>('profile');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['client-keywords', clientId],
@@ -51,6 +57,13 @@ export default function KeywordEditor() {
     enabled: !!clientId,
     staleTime: 30_000,
   });
+
+  const profileQuery = useQuery({
+    queryKey: ['client', clientId],
+    queryFn: () => clientsApi.get(clientId!),
+    enabled: !!clientId,
+  });
+  const profileKeywords = profileQuery.data?.keywords ?? [];
 
   // Fetch latest SEO research result ID so we can offer "Refresh from research"
   const { data: researchHistory } = useQuery({
@@ -82,7 +95,7 @@ export default function KeywordEditor() {
     quick_win: data?.quick_win ?? [],
   };
 
-  const activeTabData = TABS.find((t) => t.type === activeTab)!;
+  const activeTabData = activeTab === 'profile' ? null : TABS.find((t) => t.type === activeTab)!;
 
   return (
     <div className="max-w-3xl mx-auto py-6 px-4 space-y-6">
@@ -120,8 +133,8 @@ export default function KeywordEditor() {
 
       {/* Tab navigation */}
       <div className="flex border-b border-neutral-200 dark:border-neutral-700 gap-0">
-        {TABS.map((tab) => {
-          const count = currentKeywords[tab.type].length;
+        {[{ type: 'profile' as const, label: 'Profile' }, ...TABS].map((tab) => {
+          const count = tab.type === 'profile' ? profileKeywords.length : currentKeywords[tab.type].length;
           return (
             <button
               key={tab.type}
@@ -150,10 +163,25 @@ export default function KeywordEditor() {
       <Card>
         <CardContent className="p-5 space-y-3">
           <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {activeTabData.description}
+            {activeTabData
+              ? activeTabData.description
+              : "The keywords on this client's profile. Edits here also update the profile form and are used for SEO research and generation."}
           </p>
 
-          {isLoading ? (
+          {activeTab === 'profile' ? (
+            profileQuery.isPending ? (
+              <div className="py-8 text-center text-sm text-neutral-400">Loading keywords…</div>
+            ) : profileQuery.isError ? (
+              <div className="py-8 text-center text-sm text-rose-500">
+                Could not load the profile keywords.{' '}
+                <button className="underline" onClick={() => profileQuery.refetch()}>
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <ProfileKeywordsTab clientId={clientId!} keywords={profileKeywords} />
+            )
+          ) : isLoading ? (
             <div className="py-8 text-center text-sm text-neutral-400">Loading keywords…</div>
           ) : isError ? (
             <div className="py-8 text-center text-sm text-rose-500">
@@ -167,7 +195,7 @@ export default function KeywordEditor() {
               clientId={clientId!}
               type={activeTab}
               keywords={currentKeywords[activeTab]}
-              label={activeTabData.label}
+              label={activeTabData!.label}
             />
           )}
         </CardContent>
