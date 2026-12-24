@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- route config module: exports a route array alongside its private redirect component. */
 import { Navigate, useLocation, type RouteObject } from 'react-router-dom';
 
 /**
