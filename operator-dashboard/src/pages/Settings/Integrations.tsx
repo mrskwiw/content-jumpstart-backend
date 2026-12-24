@@ -268,10 +268,11 @@ export default function Integrations() {
 
           {/* Provider Selection */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label htmlFor="active-provider" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
               Active Provider
             </label>
             <select
+              id="active-provider"
               value={provider}
               onChange={(e) => setProvider(e.target.value as 'brave' | 'tavily' | 'serpapi' | 'stub')}
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
@@ -302,11 +303,12 @@ export default function Integrations() {
 
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
+                <label htmlFor="brave-api-key" className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
                   API Key
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="brave-api-key"
                     type={showBraveKey ? 'text' : 'password'}
                     value={braveApiKey}
                     onChange={(e) => setBraveApiKey(e.target.value)}
@@ -360,11 +362,12 @@ export default function Integrations() {
 
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
+                <label htmlFor="tavily-api-key" className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
                   API Key
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="tavily-api-key"
                     type={showTavilyKey ? 'text' : 'password'}
                     value={tavilyApiKey}
                     onChange={(e) => setTavilyApiKey(e.target.value)}
@@ -418,11 +421,12 @@ export default function Integrations() {
 
             <div className="space-y-3">
               <div>
-                <label className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
+                <label htmlFor="serpapi-api-key" className="block text-sm text-gray-600 dark:text-gray-400 mb-1">
                   API Key
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="serpapi-api-key"
                     type={showSerpapiKey ? 'text' : 'password'}
                     value={serpapiApiKey}
                     onChange={(e) => setSerpapiApiKey(e.target.value)}

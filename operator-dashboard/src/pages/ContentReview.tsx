@@ -338,6 +338,7 @@ export default function ContentReview() {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
               <input
                 type="search"
+                aria-label="Search posts, clients and projects"
                 placeholder="Search posts, clients, projects..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -424,6 +425,7 @@ export default function ContentReview() {
 
           {/* Client Filter */}
           <select
+            aria-label="Filter by client"
             value={clientFilter}
             onChange={(e) => {
               setClientFilter(e.target.value);
@@ -439,6 +441,7 @@ export default function ContentReview() {
 
           {/* Project Filter */}
           <select
+            aria-label="Filter by project"
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
             className="rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400 disabled:opacity-50"
@@ -452,6 +455,7 @@ export default function ContentReview() {
 
           {/* Platform Filter */}
           <select
+            aria-label="Filter by platform"
             value={platformFilter}
             onChange={(e) => setPlatformFilter(e.target.value)}
             className="rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -513,7 +517,7 @@ export default function ContentReview() {
       {/* Content Display */}
       {viewMode === 'grid' && (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {filteredPosts.map((post) => (
+          {filteredPosts.map((post, index) => (
             <div
               key={post.id}
               data-testid="review-card"
@@ -526,6 +530,7 @@ export default function ContentReview() {
                 <div className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    aria-label={`Select post ${index + 1}`}
                     checked={selectedPosts.includes(post.id)}
                     onChange={() => handleSelectPost(post.id)}
                     className="rounded text-primary-600 dark:text-primary-500 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -554,6 +559,7 @@ export default function ContentReview() {
               {editingPostId === post.id ? (
                 <div className="space-y-2">
                   <textarea
+                    aria-label="Edit post content"
                     value={editContent}
                     onChange={(e) => setEditContent(e.target.value)}
                     className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -663,6 +669,7 @@ export default function ContentReview() {
                   <th className="px-6 py-3 text-left">
                     <input
                       type="checkbox"
+                      aria-label="Select all posts"
                       checked={selectedPosts.length === filteredPosts.length && filteredPosts.length > 0}
                       onChange={handleSelectAll}
                       className="rounded text-primary-600 dark:text-primary-500 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -692,7 +699,7 @@ export default function ContentReview() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700 bg-white dark:bg-neutral-900">
-                {filteredPosts.map((post) => (
+                {filteredPosts.map((post, index) => (
                   <tr
                     key={post.id}
                     className={`hover:bg-neutral-50 dark:hover:bg-neutral-800 ${
@@ -702,6 +709,7 @@ export default function ContentReview() {
                     <td className="whitespace-nowrap px-6 py-4">
                       <input
                         type="checkbox"
+                        aria-label={`Select post ${index + 1}`}
                         checked={selectedPosts.includes(post.id)}
                         onChange={() => handleSelectPost(post.id)}
                         className="rounded text-primary-600 dark:text-primary-500 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -774,7 +782,7 @@ export default function ContentReview() {
 
       {viewMode === 'full' && (
         <div className="space-y-4">
-          {filteredPosts.map((post) => (
+          {filteredPosts.map((post, index) => (
             <div
               key={post.id}
               className={`rounded-lg border bg-white dark:bg-neutral-900 p-6 ${
@@ -786,13 +794,14 @@ export default function ContentReview() {
                 <div className="flex items-start gap-4">
                   <input
                     type="checkbox"
+                    aria-label={`Select post ${index + 1}`}
                     checked={selectedPosts.includes(post.id)}
                     onChange={() => handleSelectPost(post.id)}
                     className="mt-1 rounded text-primary-600 dark:text-primary-500 focus:ring-primary-500 dark:focus:ring-primary-400"
                   />
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">{post.clientName}</h3>
+                      <h2 className="font-semibold text-neutral-900 dark:text-neutral-100">{post.clientName}</h2>
                       <span className="text-sm text-neutral-600 dark:text-neutral-400">→</span>
                       <span className="text-sm text-neutral-600 dark:text-neutral-400">{post.projectName}</span>
                     </div>
@@ -835,6 +844,7 @@ export default function ContentReview() {
               {editingPostId === post.id ? (
                 <div className="space-y-3">
                   <textarea
+                    aria-label="Edit post content"
                     value={editContent}
                     onChange={(e) => setEditContent(e.target.value)}
                     className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-3 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"

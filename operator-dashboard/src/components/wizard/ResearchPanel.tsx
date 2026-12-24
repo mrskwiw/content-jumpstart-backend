@@ -942,6 +942,7 @@ export const ResearchPanel = memo(function ResearchPanel({ projectId, clientId, 
                     <button
                       key={tool.name}
                       onClick={() => canSelect && toggleTool(tool.name)}
+                      aria-pressed={isSelected}
                       disabled={!canSelect}
                       className={`group relative rounded-lg border-2 p-3 text-left transition-all ${
                         isSelected

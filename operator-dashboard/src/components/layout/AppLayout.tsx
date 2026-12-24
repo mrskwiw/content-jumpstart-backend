@@ -1,5 +1,6 @@
 import { LogOut, PanelsTopLeft, FileStack, ClipboardList, Settings, Rocket, Users, Library, FileSearch, BarChart3, Coins, Globe, Share2, Send, TrendingUp, Clapperboard, Film } from 'lucide-react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import ThemeToggle from '@/components/ui/ThemeToggle';
@@ -38,6 +39,19 @@ const researchToolsItems = [
 export default function AppLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const firstRender = useRef(true);
+
+  // After a client-side route change keyboard focus would otherwise fall to <body>
+  // (the clicked control unmounts). Move it to <main> so Tab continues from the content.
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
   const { compactView } = usePreferences();
   const pollMs = useAutoRefreshInterval(30000);
 
@@ -201,7 +215,7 @@ export default function AppLayout() {
             </div>
           </nav>
         </aside>
-        <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
+        <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 outline-none">
           <Outlet />
         </main>
       </div>

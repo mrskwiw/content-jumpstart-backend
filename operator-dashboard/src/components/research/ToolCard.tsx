@@ -43,6 +43,7 @@ export const ToolCard = memo(function ToolCard({ tool, isSelected, onToggle, exe
       onClick={isDisabled ? undefined : onToggle}
       role="button"
       aria-label={`Select ${tool.label}`}
+      aria-pressed={isSelected}
       aria-disabled={isDisabled || undefined}
       tabIndex={isDisabled ? -1 : 0}
       onKeyDown={(e) => { if (!isDisabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onToggle(); } }}

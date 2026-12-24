@@ -19,8 +19,8 @@ export function PreferencesTab() {
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">UI Preferences</h2>
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Theme</label>
-            <select value={theme} onChange={e => setTheme(e.target.value as 'light' | 'dark' | 'system')} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500">
+            <label htmlFor="pref-theme" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Theme</label>
+            <select id="pref-theme" value={theme} onChange={e => setTheme(e.target.value as 'light' | 'dark' | 'system')} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500">
               <option value="light">Light</option>
               <option value="dark">Dark</option>
               <option value="system">System</option>
@@ -28,8 +28,8 @@ export function PreferencesTab() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Timezone</label>
-            <select value={values.timezone} onChange={e => setValue('timezone', e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500">
+            <label htmlFor="pref-timezone" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">Timezone</label>
+            <select id="pref-timezone" value={values.timezone} onChange={e => setValue('timezone', e.target.value)} className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500">
               <option value="">Browser default</option>
               <option value="UTC">UTC (Coordinated Universal Time)</option>
               <optgroup label="Americas">

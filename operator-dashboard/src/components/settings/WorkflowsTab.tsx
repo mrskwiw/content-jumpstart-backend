@@ -79,10 +79,10 @@ export function WorkflowsTab() {
                 {rule.config.daysDelay !== undefined && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-sm text-neutral-700 dark:text-neutral-300">Days Delay</label>
+                      <label htmlFor="survey-days-delay" className="text-sm text-neutral-700 dark:text-neutral-300">Days Delay</label>
                       <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{values.survey_days_delay} days</span>
                     </div>
-                    <input type="range" min="1" max="30" step="1" value={values.survey_days_delay} onChange={e => setValue('survey_days_delay', parseInt(e.target.value))} className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-primary-600 dark:accent-primary-500" />
+                    <input id="survey-days-delay" type="range" min="1" max="30" step="1" value={values.survey_days_delay} onChange={e => setValue('survey_days_delay', parseInt(e.target.value))} className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-primary-600 dark:accent-primary-500" />
                     <div className="flex justify-between text-xs text-neutral-500 dark:text-neutral-400"><span>1 day</span><span>15 days</span><span>30 days</span></div>
                   </div>
                 )}

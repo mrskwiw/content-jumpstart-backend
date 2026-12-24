@@ -130,10 +130,11 @@ function AddUserModal({
             </div>
           )}
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+            <label htmlFor="add-user-email" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
               Email
             </label>
             <input
+              id="add-user-email"
               type="email"
               value={formData.email}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -148,10 +149,11 @@ function AddUserModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+            <label htmlFor="add-user-name" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
               Full Name
             </label>
             <input
+              id="add-user-name"
               type="text"
               value={formData.fullName}
               onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
@@ -166,10 +168,11 @@ function AddUserModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+            <label htmlFor="add-user-password" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
               Password
             </label>
             <input
+              id="add-user-password"
               type="password"
               value={formData.password}
               onChange={(e) => setFormData({ ...formData, password: e.target.value })}
@@ -502,6 +505,7 @@ export default function UsersTab() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
           <input
             type="text"
+            aria-label="Search users by email or name"
             placeholder="Search by email or name..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -510,6 +514,7 @@ export default function UsersTab() {
         </div>
 
         <select
+          aria-label="Filter by status"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
           className="px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
@@ -520,6 +525,7 @@ export default function UsersTab() {
         </select>
 
         <select
+          aria-label="Filter by role"
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value as 'all' | 'admin' | 'user')}
           className="px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
@@ -694,10 +700,11 @@ export default function UsersTab() {
             </p>
 
             <div className="mb-4">
-              <label className="block text-sm font-medium mb-1 text-neutral-700 dark:text-neutral-300">
+              <label htmlFor="reset-user-password" className="block text-sm font-medium mb-1 text-neutral-700 dark:text-neutral-300">
                 New Password
               </label>
               <input
+                id="reset-user-password"
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}

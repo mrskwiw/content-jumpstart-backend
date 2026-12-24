@@ -99,6 +99,7 @@ export default function Login() {
                   id="email"
                   type="email"
                   label="Email address"
+                  autoComplete="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -112,6 +113,7 @@ export default function Login() {
                   <div className="relative">
                     <input
                       id="password"
+                      autoComplete="current-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       value={password}
@@ -163,6 +165,7 @@ export default function Login() {
                 ) : (
                   <Input
                     id="totp"
+                    autoComplete="one-time-code"
                     type="text"
                     label="Authenticator code"
                     required

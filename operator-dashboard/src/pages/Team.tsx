@@ -131,6 +131,7 @@ export default function Team() {
           >
             <input
               type="text"
+              aria-label="Team name"
               value={newTeamName}
               onChange={(e) => setNewTeamName(e.target.value)}
               placeholder="Team name"

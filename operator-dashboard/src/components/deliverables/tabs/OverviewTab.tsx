@@ -6,6 +6,7 @@ import { formatFileSize } from '@/utils/formatters';
 import { format } from 'date-fns';
 import { CheckCircle, X } from 'lucide-react';
 import { Button, Input, Textarea } from '@/components/ui';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 
 interface Props {
   deliverable: DeliverableDetails;
@@ -25,14 +26,18 @@ function MarkDeliveredDialog({ deliverable, onClose, onSubmit, isSubmitting }: M
   if (!deliverable) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4">
+    <AccessibleOverlay
+      open
+      onClose={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-black/60 px-4"
+    >
       <div className="w-full max-w-lg rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-xl">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Mark Delivered</h3>
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Mark Delivered</OverlayTitle>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">Deliverable ID: {deliverable.id}</p>
           </div>
-          <Button variant="ghost" size="icon" onClick={onClose}>
+          <Button variant="ghost" size="icon" aria-label="Close dialog" onClick={onClose}>
             <X className="h-5 w-5" />
           </Button>
         </div>
@@ -73,7 +78,7 @@ function MarkDeliveredDialog({ deliverable, onClose, onSubmit, isSubmitting }: M
           </Button>
         </div>
       </div>
-    </div>
+    </AccessibleOverlay>
   );
 }
 

@@ -328,6 +328,7 @@ export default function AuditTrail() {
               <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
               <input
                 type="text"
+                aria-label="Search audit log"
                 placeholder="Search by action, resource, user, or details..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
@@ -339,8 +340,9 @@ export default function AuditTrail() {
           {/* Filter Row */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Action Type</label>
+              <label htmlFor="audit-action-type" className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Action Type</label>
               <select
+                id="audit-action-type"
                 value={selectedActionType}
                 onChange={e => setSelectedActionType(e.target.value)}
                 className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -357,8 +359,9 @@ export default function AuditTrail() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Resource Type</label>
+              <label htmlFor="audit-resource-type" className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Resource Type</label>
               <select
+                id="audit-resource-type"
                 value={selectedResourceType}
                 onChange={e => setSelectedResourceType(e.target.value)}
                 className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -376,8 +379,9 @@ export default function AuditTrail() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Status</label>
+              <label htmlFor="audit-status" className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Status</label>
               <select
+                id="audit-status"
                 value={selectedStatus}
                 onChange={e => setSelectedStatus(e.target.value)}
                 className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -390,8 +394,9 @@ export default function AuditTrail() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">User</label>
+              <label htmlFor="audit-user" className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">User</label>
               <select
+                id="audit-user"
                 value={selectedUser}
                 onChange={e => setSelectedUser(e.target.value)}
                 className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
@@ -406,8 +411,9 @@ export default function AuditTrail() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Date Range</label>
+              <label htmlFor="audit-date-range" className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">Date Range</label>
               <select
+                id="audit-date-range"
                 value={dateRange}
                 onChange={e => setDateRange(e.target.value)}
                 className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"

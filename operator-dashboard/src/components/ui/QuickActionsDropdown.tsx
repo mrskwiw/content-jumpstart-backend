@@ -31,6 +31,7 @@ const ICON_MAP = {
 export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: QuickActionsDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   // Close on click outside
   useEffect(() => {
@@ -40,9 +41,21 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
       }
     };
 
+    // Escape closes the menu and hands focus back to its trigger.
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        document.removeEventListener('keydown', handleKeyDown);
+      };
     }
   }, [isOpen]);
 
@@ -65,6 +78,10 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
     <div className="relative" ref={dropdownRef}>
       {/* Trigger button */}
       <button
+        ref={triggerRef}
+        aria-label="More actions"
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
         onClick={(e) => {
           e.stopPropagation();
           setIsOpen(!isOpen);

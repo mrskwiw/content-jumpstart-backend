@@ -91,7 +91,7 @@ export function PlatformSelector({ selected, onChange }: PlatformSelectorProps) 
                   <label
                     key={platform.id}
                     className={`
-                      relative flex items-start p-4 cursor-pointer rounded-lg border-2 transition-all
+                      relative flex items-start p-4 cursor-pointer rounded-lg border-2 transition-all focus-within:ring-2 focus-within:ring-primary-500
                       ${
                         isSelected
                           ? 'border-primary-600 bg-primary-50 dark:bg-primary-900/20 dark:border-primary-500'
