@@ -6074,7 +6074,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/distribution/credentials": {
@@ -6274,7 +6279,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/distribution/oauth/{platform}/start": {

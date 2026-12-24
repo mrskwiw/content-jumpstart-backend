@@ -156,7 +156,7 @@ def _post_out(
 
 
 @router.get("/platforms")
-def list_platforms():
+def list_platforms(current_user=Depends(get_current_user)):
     """Platforms the distribution layer supports."""
     return {
         "platforms": list(SUPPORTED_PLATFORMS),
@@ -292,7 +292,7 @@ def update_credential(
 
 
 @router.get("/oauth/status")
-def oauth_status():
+def oauth_status(current_user=Depends(get_current_user)):
     """Which platforms have their OAuth app credentials configured in the
     environment (i.e. can be connected right now)."""
     # `all` = platforms connectable via THIS OAuth flow. Exclude the stub and any

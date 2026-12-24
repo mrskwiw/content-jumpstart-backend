@@ -36,16 +36,25 @@ def _hdr(user):
     return {"Authorization": f"Bearer {create_access_token(data={'sub': user.id})}"}
 
 
-def test_oauth_status_reflects_configured_platforms(client, monkeypatch):
+def test_oauth_status_reflects_configured_platforms(client, db_session, monkeypatch):
     monkeypatch.setenv("LINKEDIN_CLIENT_ID", "li-id")
     monkeypatch.setenv("LINKEDIN_CLIENT_SECRET", "li-secret")
     monkeypatch.delenv("TIKTOK_CLIENT_KEY", raising=False)
-    r = client.get("/api/distribution/oauth/status")
+    u = _make_user(db_session, "oauth-status@example.com", "user-oauthstatus")
+    r = client.get("/api/distribution/oauth/status", headers=_hdr(u))
     assert r.status_code == 200
     body = r.json()
     assert "linkedin" in body["configured"]
     assert "tiktok" not in body["configured"]
     assert "stub" not in body["all"]
+
+
+@pytest.mark.parametrize("path", ["/api/distribution/oauth/status", "/api/distribution/platforms"])
+def test_distribution_status_requires_auth(client, db_session, path):
+    """issue-065: instance metadata (which platforms exist/are configured) is not public."""
+    assert client.get(path).status_code == 401
+    u = _make_user(db_session, "dist-status-auth@example.com", "user-diststatusauth")
+    assert client.get(path, headers=_hdr(u)).status_code == 200
 
 
 def test_oauth_start_unconfigured_platform_400(client, db_session, monkeypatch):
