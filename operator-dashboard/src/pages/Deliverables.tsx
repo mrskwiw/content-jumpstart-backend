@@ -24,6 +24,7 @@ import { formatFileSize } from '@/utils/formatters';
 import { downloadErrorMessage, downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
 import { Button, Badge, Card, CardContent } from '@/components/ui';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 // Extract readable name from deliverable path
 function getDeliverableName(path: string): string {
@@ -56,7 +57,7 @@ export default function Deliverables() {
   const [selected, setSelected] = useState<Deliverable | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['deliverables', { status, projectId, clientId }],
     queryFn: () => deliverablesApi.list({
       status: status || undefined,
@@ -193,7 +194,7 @@ export default function Deliverables() {
               <div className="rounded-lg bg-primary-100 dark:bg-primary-900/20 p-2">
                 <Package className="h-5 w-5 text-primary-600 dark:text-primary-400" />
               </div>
-              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{stats.total}</span>
+              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{isError ? '—' : stats.total}</span>
             </div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-2">Total Deliverables</p>
           </CardContent>
@@ -204,7 +205,7 @@ export default function Deliverables() {
               <div className="rounded-lg bg-neutral-100 dark:bg-neutral-800 p-2">
                 <FileText className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />
               </div>
-              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{stats.draft}</span>
+              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{isError ? '—' : stats.draft}</span>
             </div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-2">Draft</p>
           </CardContent>
@@ -215,7 +216,7 @@ export default function Deliverables() {
               <div className="rounded-lg bg-indigo-100 dark:bg-indigo-900/20 p-2">
                 <Clock className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
               </div>
-              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{stats.ready}</span>
+              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{isError ? '—' : stats.ready}</span>
             </div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-2">Ready to Send</p>
           </CardContent>
@@ -226,7 +227,7 @@ export default function Deliverables() {
               <div className="rounded-lg bg-green-100 dark:bg-green-900/20 p-2">
                 <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400" />
               </div>
-              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{stats.delivered}</span>
+              <span className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{isError ? '—' : stats.delivered}</span>
             </div>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-2">Delivered</p>
           </CardContent>
@@ -314,9 +315,12 @@ export default function Deliverables() {
         {isLoading && <LoadingSpinner message="Loading deliverables..." />}
 
         {isError && (
-          <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-4">
-            <p className="text-sm text-red-600 dark:text-red-400">Failed to load deliverables. Please try again.</p>
-          </div>
+          <QueryErrorState
+            title="Couldn't load deliverables"
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+          />
         )}
 
         {!isLoading && !isError && filteredDeliverables.length === 0 && (

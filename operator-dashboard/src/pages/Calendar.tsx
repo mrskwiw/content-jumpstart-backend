@@ -19,6 +19,7 @@ import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
 import { downloadIcs } from '@/utils/ics';
 import { toast } from 'sonner';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { formatDateTime, formatTime } from '@/utils/preferences';
 import {
   format,
@@ -238,6 +239,9 @@ export default function Calendar() {
     data: scheduledPosts = [],
     isLoading,
     isError,
+    error: scheduleError,
+    isFetching: scheduleFetching,
+    refetch: refetchSchedule,
   } = useQuery({
     queryKey: ['distribution', 'queue'],
     queryFn: () => distributionApi.queue(),
@@ -384,11 +388,6 @@ export default function Calendar() {
           {isLoading && (
             <p className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">Loading schedule…</p>
           )}
-          {isError && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-              Couldn't load the posting schedule.
-            </p>
-          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -403,12 +402,23 @@ export default function Calendar() {
           <button
             type="button"
             onClick={exportIcs}
-            className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
+            disabled={isError}
+            title={isError ? "The schedule didn't load, so there is nothing to export" : undefined}
+            className="disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
             <Download className="h-4 w-4" />
             Export ICS
           </button>
         </div>
       </header>
+
+      {isError && (
+        <QueryErrorState
+          title="Couldn't load the posting schedule."
+          error={scheduleError}
+          onRetry={() => void refetchSchedule()}
+          retrying={scheduleFetching}
+        />
+      )}
 
       {/* Filters */}
       <div className="flex items-center gap-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-4">
@@ -759,7 +769,9 @@ export default function Calendar() {
               ) : (
                 <div className="text-center py-8">
                   <CalendarIcon className="h-8 w-8 text-neutral-300 dark:text-neutral-700 mx-auto mb-2" />
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400">No upcoming events</p>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                    {isError ? 'Schedule unavailable' : 'No upcoming events'}
+                  </p>
                 </div>
               )}
             </div>
@@ -775,7 +787,7 @@ export default function Calendar() {
                   <span className="text-sm text-neutral-700 dark:text-neutral-300">Scheduled Posts</span>
                 </div>
                 <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  {thisWeekPostCount}
+                  {isError ? '—' : thisWeekPostCount}
                 </span>
               </div>
               {abandonedCount > 0 && (

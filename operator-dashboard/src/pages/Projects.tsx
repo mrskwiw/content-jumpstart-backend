@@ -14,6 +14,7 @@ import { QuickActionsDropdown } from '@/components/ui/QuickActionsDropdown';
 import { getApiErrorMessage, getRetryAfterSeconds } from '@/utils/apiError';
 import { getHttpStatus } from '@/api/errors';
 import { toast } from 'sonner';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 /**
  * The user-facing message for a failed row Generate (#339). Server text is shown only
@@ -66,7 +67,7 @@ export default function Projects() {
     return () => clearTimeout(handle);
   }, [searchInput]);
 
-  const { data, isLoading, refetch, isError } = useQuery({
+  const { data, isLoading, refetch, isError, error, isFetching } = useQuery({
     queryKey: ['projects', { search, status, clientId, page: currentPage, cursor, pageSize }],
     queryFn: () => projectsApi.list({
       search: search || undefined,
@@ -337,14 +338,13 @@ export default function Projects() {
               )}
               {isError && (
                 <TableRow>
-                  <TableCell colSpan={6} className="py-6 text-center">
-                    <p className="text-rose-600 dark:text-rose-400">Failed to load projects.</p>
-                    <button
-                      className="mt-2 text-sm text-blue-600 hover:underline dark:text-blue-400"
-                      onClick={() => refetch()}
-                    >
-                      Retry
-                    </button>
+                  <TableCell colSpan={6} className="py-4">
+                    <QueryErrorState
+                      title="Couldn't load projects"
+                      error={error}
+                      onRetry={() => void refetch()}
+                      retrying={isFetching}
+                    />
                   </TableCell>
                 </TableRow>
               )}

@@ -7,6 +7,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { mediaApi, Estimate, GenerateBody } from '@/api/media';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { getApiErrorMessage, getErrorStatus } from '@/utils/apiError';
@@ -51,6 +52,8 @@ export default function MediaGenerate() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
+  // "Coming soon" is only for what the API says is unavailable; a failed load is an error (Bug #341).
+  const loadFailed = pipelines.isError && !pipelines.data;
   const availability = pipelines.data?.availability ?? {};
   const dryRun = pipelines.data?.dry_run === true;
   const maxScript = pipelines.data?.max_script_chars ?? DEFAULT_MAX_SCRIPT;
@@ -214,7 +217,7 @@ export default function MediaGenerate() {
         </div>
       )}
 
-      {!pipelines.isLoading && !anyAvailable && !imagesFromPosts && (
+      {!pipelines.isLoading && !loadFailed && !anyAvailable && !imagesFromPosts && (
         <div className="flex items-start gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
@@ -227,6 +230,14 @@ export default function MediaGenerate() {
         </div>
       )}
 
+      {loadFailed ? (
+        <QueryErrorState
+          title="Couldn't load media generation options"
+          error={pipelines.error}
+          onRetry={() => void pipelines.refetch()}
+          retrying={pipelines.isFetching}
+        />
+      ) : (
       <Card>
         <CardHeader>
           <CardTitle>What to make</CardTitle>
@@ -377,6 +388,7 @@ export default function MediaGenerate() {
           </form>
         </CardContent>
       </Card>
+      )}
 
       {estimate && (
         <Card ref={estimateRef} tabIndex={-1} aria-label="Cost estimate" className="outline-none">
@@ -423,9 +435,6 @@ export default function MediaGenerate() {
         </Card>
       )}
 
-      {pipelines.isError && (
-        <p className="text-xs text-red-600 dark:text-red-400">Couldn't load pipeline info.</p>
-      )}
     </div>
   );
 }

@@ -18,6 +18,22 @@ import { within } from '@testing-library/react';
 import { renderWithProviders, userEvent } from '@/__tests__/setup/test-utils';
 import Settings from '../Settings';
 
+// The Integrations tab shows an error (not "Not configured" cards) when its status
+// requests fail (#341), so give it real answers instead of hitting the network.
+jest.mock('@/api/settings', () => ({
+  settingsApi: {
+    getWebSearchConfig: jest.fn().mockResolvedValue({
+      provider: 'stub',
+      brave_api_key_configured: false,
+      tavily_api_key_configured: false,
+      serpapi_api_key_configured: false,
+    }),
+    getIntegrationStatus: jest.fn().mockResolvedValue({ anthropic: true }),
+    testConnection: jest.fn(),
+    updateWebSearchConfig: jest.fn(),
+  },
+}));
+
 // Mock window.URL
 global.URL.createObjectURL = jest.fn(() => 'blob:mock-url');
 global.URL.revokeObjectURL = jest.fn();

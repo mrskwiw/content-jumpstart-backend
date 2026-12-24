@@ -166,11 +166,12 @@ describe('MediaGenerate — availability comes from the server (MEDIA-WIZARD-01 
     expect((await screen.findAllByText(/needs HEYGEN_API_KEY/)).length).toBeGreaterThan(0);
   });
 
-  it('treats a failed availability check as nothing available', async () => {
+  it('a failed availability check is an error with Retry, not "coming soon" (#341); nothing is submittable', async () => {
     mockedPipelines.mockRejectedValue(new Error('boom'));
     renderPage();
-    expect(await screen.findByText(/media generation is coming soon/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /coming soon/i })).toBeDisabled();
+    expect(await screen.findByText(/couldn't load media generation options/i)).toBeInTheDocument();
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /estimate cost/i })).not.toBeInTheDocument();
   });
 });
 

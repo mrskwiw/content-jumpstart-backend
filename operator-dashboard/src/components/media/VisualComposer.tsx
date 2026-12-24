@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Textarea } from '@/components/ui/Textarea';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { creditsApi } from '@/api/credits';
 import { postsApi } from '@/api/posts';
@@ -224,6 +225,18 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
 
   if (pipelines.isLoading) {
     return <p className="text-sm text-neutral-500">Checking image generation…</p>;
+  }
+
+  // A failed check is not "coming soon": say it failed and let the user retry (Bug #341).
+  if (pipelines.isError && !pipelines.data) {
+    return (
+      <QueryErrorState
+        title="Couldn't check image generation"
+        error={pipelines.error}
+        onRetry={() => void pipelines.refetch()}
+        retrying={pipelines.isFetching}
+      />
+    );
   }
 
   if (!imagesAvailable) {
