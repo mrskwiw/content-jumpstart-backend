@@ -50,7 +50,9 @@ describe('downloadHint', () => {
 
 describe('downloadErrorMessage (BUGS #336)', () => {
   it('says the file is no longer available when the server answers 404', () => {
-    expect(FILE_NO_LONGER_AVAILABLE_MESSAGE).toBe('This file is no longer available.');
+    expect(FILE_NO_LONGER_AVAILABLE_MESSAGE).toBe(
+      'This file is no longer available. Export the project again to get a new copy.'
+    );
     expect(downloadErrorMessage(httpError(404))).toBe(FILE_NO_LONGER_AVAILABLE_MESSAGE);
   });
 

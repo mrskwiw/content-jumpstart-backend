@@ -134,8 +134,17 @@ describe('DeliverableDrawer — download of a file that is gone (BUGS #336)', ()
 
     fireEvent.click(await screen.findByRole('button', { name: /download/i }));
 
-    expect(await screen.findByText('This file is no longer available.')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'This file is no longer available. Export the project again to get a new copy.'
+      )
+    ).toBeInTheDocument();
     expect(screen.queryByText(/status code 404/i)).not.toBeInTheDocument();
+    // The screen knows the project, so it links to it to re-export.
+    expect(screen.getByRole('link', { name: /go to project/i })).toHaveAttribute(
+      'href',
+      '/dashboard/projects/p1'
+    );
   });
 
   it('keeps the generic retry copy for other download failures', async () => {

@@ -3,8 +3,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X, Loader2, Download, FileText, CheckCircle } from 'lucide-react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { format } from 'date-fns';
+import { Link } from 'react-router-dom';
+import { ROUTES } from '@/config/routes';
 import { deliverablesApi } from '@/api/deliverables';
-import { downloadErrorMessage, downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
+import {
+  downloadErrorMessage,
+  downloadHint,
+  FILE_NO_LONGER_AVAILABLE_MESSAGE,
+  isMediaDeliverable,
+} from '@/utils/deliverableDownload';
 import { formatFileSize } from '@/utils/formatters';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { Deliverable } from '@/types/domain';
@@ -249,7 +256,17 @@ function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
           {downloading ? 'Downloading…' : 'Download'}
         </button>
         {downloadError && (
-          <p className="text-xs text-red-600 dark:text-red-400">{downloadError}</p>
+          <p className="text-xs text-red-600 dark:text-red-400">
+            {downloadError}{' '}
+            {downloadError === FILE_NO_LONGER_AVAILABLE_MESSAGE && (
+              <Link
+                to={ROUTES.PROJECT_DETAIL(deliverable.projectId)}
+                className="underline hover:no-underline"
+              >
+                Go to project
+              </Link>
+            )}
+          </p>
         )}
       </div>
 

@@ -28,7 +28,8 @@ export function downloadHint(format: string, path: string): string {
 }
 
 /** Shown when a deliverable's stored file is gone (backend 404, BUGS #336). */
-export const FILE_NO_LONGER_AVAILABLE_MESSAGE = 'This file is no longer available.';
+export const FILE_NO_LONGER_AVAILABLE_MESSAGE =
+  'This file is no longer available. Export the project again to get a new copy.';
 
 /** Generic copy for any other download failure. */
 export const DOWNLOAD_FAILED_MESSAGE = 'Download failed. Please try again.';
