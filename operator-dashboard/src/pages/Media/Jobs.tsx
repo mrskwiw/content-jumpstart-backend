@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { Badge, BadgeProps } from '@/components/ui/Badge';
 import { mediaApi, MediaJob } from '@/api/media';
 import { distributionApi } from '@/api/distribution';
@@ -180,6 +181,13 @@ export default function MediaJobs() {
 
       {jobs.isLoading ? (
         <p className="text-sm text-slate-500">Loading…</p>
+      ) : jobs.isError && !jobs.data ? (
+        <QueryErrorState
+          title="Couldn't load your media jobs"
+          error={jobs.error}
+          onRetry={() => void jobs.refetch()}
+          retrying={jobs.isFetching}
+        />
       ) : runs.length === 0 ? (
         <p className="text-sm text-slate-500">
           No media jobs yet. Start one on the <span className="font-medium">Generate</span> page.

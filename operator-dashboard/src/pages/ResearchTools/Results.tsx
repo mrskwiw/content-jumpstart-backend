@@ -6,6 +6,7 @@ import { ResultDetailModal } from '../../components/research/ResultDetailModal';
 import { Filter, FileSearch } from 'lucide-react';
 import { ResearchResult } from '../../types/domain';
 import { humanizeEnum } from '@/utils/researchFormat';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 export default function ResearchResults() {
   const [filters, setFilters] = useState({
@@ -15,7 +16,7 @@ export default function ResearchResults() {
   });
   const [selectedResult, setSelectedResult] = useState<ResearchResult | null>(null);
 
-  const { data: results, isLoading } = useQuery({
+  const { data: results, isLoading, isError: resultsFailed, error: resultsError, refetch: refetchResults, isFetching: resultsFetching } = useQuery({
     queryKey: ['research-results', filters],
     queryFn: () =>
       researchApi.getAllResults({
@@ -138,7 +139,14 @@ export default function ResearchResults() {
 
       {/* Results List */}
       <div className="space-y-3">
-        {results && results.results.length > 0 ? (
+        {resultsFailed && !results ? (
+          <QueryErrorState
+            title="Couldn't load research results"
+            error={resultsError}
+            onRetry={() => void refetchResults()}
+            retrying={resultsFetching}
+          />
+        ) : results && results.results.length > 0 ? (
           results.results.map((result: ResearchResult) => (
             <ResultCard
               key={result.id}

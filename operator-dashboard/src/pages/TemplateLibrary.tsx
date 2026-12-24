@@ -18,6 +18,7 @@ import {
 import apiClient from '@/api/client';
 import { clientsApi } from '@/api';
 import { researchApi } from '@/api';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { Client } from '@/types/domain';
 
@@ -79,7 +80,14 @@ export default function TemplateLibrary() {
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
 
   // Real API data
-  const { data: templates = [], isLoading } = useQuery<Template[]>({
+  const {
+    data: templates = [],
+    isLoading,
+    isError: templatesFailed,
+    error: templatesError,
+    refetch: refetchTemplates,
+    isFetching: templatesFetching,
+  } = useQuery<Template[]>({
     queryKey: ['templates'],
     queryFn: async () => {
       const { data } = await apiClient.get('/api/generator/templates');
@@ -153,6 +161,20 @@ export default function TemplateLibrary() {
     return (
       <div className="flex items-center justify-center h-96">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600" />
+      </div>
+    );
+  }
+
+  if (templatesFailed && templates.length === 0) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">Template Library</h1>
+        <QueryErrorState
+          title="Couldn't load the template library"
+          error={templatesError}
+          onRetry={() => void refetchTemplates()}
+          retrying={templatesFetching}
+        />
       </div>
     );
   }

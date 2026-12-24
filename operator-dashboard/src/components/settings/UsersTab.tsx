@@ -12,6 +12,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import { usersApi } from '@/api/users';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import type { SystemUser, CreateUserRequest } from '@/types/user';
 import {
@@ -343,7 +344,14 @@ export default function UsersTab() {
   const [newPassword, setNewPassword] = useState('');
 
   // Queries
-  const { data: users = [], isLoading: usersLoading } = useQuery({
+  const {
+    data: users = [],
+    isLoading: usersLoading,
+    isError: usersFailed,
+    error: usersError,
+    refetch: refetchUsers,
+    isFetching: usersFetching,
+  } = useQuery({
     queryKey: ['admin-users'],
     queryFn: () => usersApi.list(),
   });
@@ -442,6 +450,17 @@ export default function UsersTab() {
       <div className="flex items-center justify-center py-12">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600" />
       </div>
+    );
+  }
+
+  if (usersFailed && users.length === 0) {
+    return (
+      <QueryErrorState
+        title="Couldn't load users"
+        error={usersError}
+        onRetry={() => void refetchUsers()}
+        retrying={usersFetching}
+      />
     );
   }
 
