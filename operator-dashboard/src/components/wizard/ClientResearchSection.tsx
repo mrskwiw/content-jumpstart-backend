@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Globe, Loader2, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { BriefDownloadButton } from '../ui/BriefDownloadButton';
@@ -63,6 +64,7 @@ function FieldRow({
 }
 
 export function ClientResearchSection({ businessName, location, creditBalance, onApply }: Props) {
+  const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<ClientResearchResult | null>(null);
@@ -98,6 +100,9 @@ export function ClientResearchSection({ businessName, location, creditBalance, o
       setError(msg);
     } finally {
       setIsLoading(false);
+      // The run is charged up front and refunded on failure: either way the ledger moved,
+      // so refresh the header balance and the credits page (issue-057).
+      void queryClient.invalidateQueries({ queryKey: ['credits'] });
     }
   };
 
