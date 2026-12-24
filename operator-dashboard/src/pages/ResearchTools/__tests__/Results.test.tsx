@@ -99,4 +99,13 @@ describe('Research Results client column (issue-018)', () => {
       expect(api.getAllResults).toHaveBeenLastCalledWith(expect.objectContaining({ clientId: 'c2' }))
     );
   });
+
+  it('says so, with a retry, when client names fail to load', async () => {
+    clients.list.mockRejectedValue(new Error('down'));
+    renderWithProviders(<ResearchResults />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/client names could not be loaded/i);
+    clients.list.mockResolvedValue([{ id: 'c1', name: 'Acme Dental' }] as never);
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
 });

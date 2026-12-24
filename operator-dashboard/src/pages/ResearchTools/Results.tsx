@@ -26,7 +26,7 @@ export default function ResearchResults() {
   });
 
   // Client names for the filter and the rows (results only carry a clientId).
-  const { data: clients = [] } = useQuery({
+  const { data: clients = [], isError: clientsFailed, refetch: refetchClients } = useQuery({
     queryKey: ['clients'],
     queryFn: () => clientsApi.list(),
   });
@@ -117,6 +117,15 @@ export default function ResearchResults() {
           </select>
         </div>
       </div>
+
+      {clientsFailed && (
+        <div role="alert" className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+          <span>Client names could not be loaded, so runs show no client.</span>
+          <button type="button" onClick={() => refetchClients()} className="font-medium underline">
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Results Stats */}
       {results && results.results.length > 0 && (
