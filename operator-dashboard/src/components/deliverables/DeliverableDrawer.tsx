@@ -28,6 +28,8 @@ import { ResearchTab } from './tabs/ResearchTab';
 interface Props {
   deliverable: Deliverable | null;
   onClose: () => void;
+  /** Open the Mark Delivered form as soon as the details load (set by a card's Mark Delivered button). */
+  openMarkDelivered?: boolean;
 }
 
 // Extract readable name from deliverable path
@@ -48,7 +50,7 @@ function getDeliverableName(path: string): string {
     .join(' ');
 }
 
-export function DeliverableDrawer({ deliverable, onClose }: Props) {
+export function DeliverableDrawer({ deliverable, onClose, openMarkDelivered = false }: Props) {
   // Media deliverables (image/audio/video) are stored as asset keys, not export files —
   // getDetails() (file preview / posts / QA) is export-oriented and would show binary
   // garbage / empty tabs for them, so skip it and render a media panel instead.
@@ -155,7 +157,7 @@ export function DeliverableDrawer({ deliverable, onClose }: Props) {
 
               <div className="flex-1 overflow-hidden">
                 <Tabs.Content value="overview" className="h-full overflow-y-auto">
-                  <OverviewTab deliverable={details} />
+                  <OverviewTab deliverable={details} openMarkForm={openMarkDelivered} />
                 </Tabs.Content>
 
                 <Tabs.Content value="preview" className="h-full overflow-y-auto">

@@ -56,6 +56,12 @@ export default function Deliverables() {
   const [formatFilter, setFormatFilter] = useState<string>('');
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
   const [selected, setSelected] = useState<Deliverable | null>(null);
+  // True when the drawer was opened from a Mark Delivered button, so it lands on the form.
+  const [openMarkForm, setOpenMarkForm] = useState(false);
+  const openDrawer = (d: Deliverable, markDelivered = false) => {
+    setOpenMarkForm(markDelivered);
+    setSelected(d);
+  };
   const { download: handleDownload, downloadingId } = useDeliverableDownload();
 
   const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
@@ -385,7 +391,7 @@ export default function Deliverables() {
                         </button>
                         {d.status !== 'delivered' && (
                           <button
-                            onClick={() => setSelected(d)}
+                            onClick={() => openDrawer(d, true)}
                             className="inline-flex items-center gap-1 rounded-lg bg-green-600 dark:bg-green-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 dark:hover:bg-green-600"
                           >
                             <CheckCircle className="h-3 w-3" />
@@ -490,7 +496,7 @@ export default function Deliverables() {
                         </button>
                         {d.status !== 'delivered' && (
                           <button
-                            onClick={() => setSelected(d)}
+                            onClick={() => openDrawer(d, true)}
                             className="rounded-lg bg-green-600 dark:bg-green-700 p-1 text-white hover:bg-green-700 dark:hover:bg-green-600"
                             title="Mark delivered"
                           >
@@ -507,7 +513,7 @@ export default function Deliverables() {
         )}
       </div>
 
-      <DeliverableDrawer deliverable={selected} onClose={() => setSelected(null)} />
+      <DeliverableDrawer deliverable={selected} openMarkDelivered={openMarkForm} onClose={() => setSelected(null)} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { DeliverableDetails } from '@/types/domain';
-import { FileText, AlertCircle } from 'lucide-react';
+import { FileText, AlertCircle, Download } from 'lucide-react';
+import { useDeliverableDownload } from '@/hooks/useDeliverableDownload';
 // Use PrismLight (tree-shaken build) with only markdown registered
 // Reduces bundle by ~500KB vs full Prism import (was loading 185 languages)
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -32,7 +33,33 @@ function MarkdownPreview({ content }: { content: string }) {
   );
 }
 
+/** Binary formats the server cannot turn into text; they are downloaded to be read. */
+const DOWNLOAD_ONLY_FORMATS = ['docx', 'pdf'];
+
 export function PreviewTab({ deliverable }: Props) {
+  const { download, downloadingId } = useDeliverableDownload();
+
+  if (DOWNLOAD_ONLY_FORMATS.includes(deliverable.format.toLowerCase())) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 p-6">
+        <FileText className="h-12 w-12 text-slate-300 mb-3" />
+        <p className="text-slate-600 dark:text-neutral-300 text-sm text-center font-medium">Download to view</p>
+        <p className="text-slate-400 text-xs text-center mt-1">
+          {deliverable.format.toUpperCase()} files can't be previewed here.
+        </p>
+        <button
+          type="button"
+          onClick={() => void download(deliverable)}
+          disabled={downloadingId === deliverable.id}
+          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+        >
+          <Download className="h-4 w-4" />
+          {downloadingId === deliverable.id ? 'Downloading...' : 'Download'}
+        </button>
+      </div>
+    );
+  }
+
   if (!deliverable.filePreview) {
     return (
       <div className="flex flex-col items-center justify-center h-64 p-6">

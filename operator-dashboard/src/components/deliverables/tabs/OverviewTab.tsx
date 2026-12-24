@@ -13,6 +13,8 @@ import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverl
 
 interface Props {
   deliverable: DeliverableDetails;
+  /** Start with the Mark Delivered form open (already-delivered deliverables never open it). */
+  openMarkForm?: boolean;
 }
 
 interface MarkDialogProps {
@@ -115,8 +117,8 @@ function MarkDeliveredDialog({ deliverable, onClose, onSubmit, isSubmitting }: M
   );
 }
 
-export function OverviewTab({ deliverable }: Props) {
-  const [showMarkDialog, setShowMarkDialog] = useState(false);
+export function OverviewTab({ deliverable, openMarkForm = false }: Props) {
+  const [showMarkDialog, setShowMarkDialog] = useState(openMarkForm && deliverable.status !== 'delivered');
   const queryClient = useQueryClient();
 
   const markDelivered = useMutation({
