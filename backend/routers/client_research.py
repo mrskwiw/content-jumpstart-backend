@@ -41,6 +41,61 @@ def _meaningful(value: object) -> bool:
     return True
 
 
+def _found_anything(brief: Any) -> bool:
+    """True when research discovered at least one real business detail (issue-020).
+
+    Tone and target platforms are ignored: the agent can default them without any evidence.
+    """
+    text_fields = (
+        brief.business_description,
+        brief.industry,
+        brief.ideal_customer,
+        brief.main_problem_solved,
+        brief.main_cta,
+        brief.measurable_results,
+        brief.founder_name,
+    )
+    list_fields = (
+        brief.keywords,
+        brief.competitors,
+        brief.customer_pain_points,
+        brief.customer_questions,
+        brief.key_phrases,
+        brief.brand_personality,
+    )
+    return any(_meaningful(v) for v in text_fields) or any(bool(v) for v in list_fields)
+
+
+def _refund_run(db: Session, user_id: str, subject: str) -> bool:
+    """Refund the research charge. Returns False (and logs) if the refund itself failed."""
+    try:
+        credit_service.refund_credits(
+            db=db,
+            user_id=user_id,
+            amount=CREDIT_COST,
+            description=f"Refund: client research failed for {subject}",
+            reference_type="client_research_refund",
+        )
+        return True
+    except Exception as refund_err:
+        logger.error(f"Credit refund failed for user {user_id}: {refund_err}")
+        return False
+
+
+def _failure_detail(what: str, refunded: bool) -> str:
+    """User-facing failure copy: what failed and what happened to the credits."""
+    if refunded:
+        return f"{what} Your {CREDIT_COST} credits were refunded."
+    return (
+        f"{what} We could not refund your {CREDIT_COST} credits automatically - "
+        "please contact support."
+    )
+
+
+_NOTHING_FOUND = "No business details were found for this name and location."
+_RESEARCH_CRASHED = "Client research failed."
+
+
 @router.post("/brief", response_model=ClientResearchResponse)
 @standard_limiter.limit("10/hour")
 async def research_client_brief(
@@ -82,17 +137,23 @@ async def research_client_brief(
         )
     except Exception as e:
         logger.error(f"Client research failed for '{body.name}': {e}", exc_info=True)
-        try:
-            credit_service.refund_credits(
-                db=db,
-                user_id=user_id,
-                amount=CREDIT_COST,
-                description=f"Refund: client research failed for {body.name}",
-                reference_type="client_research_refund",
-            )
-        except Exception as refund_err:
-            logger.error(f"Credit refund failed for user {user_id}: {refund_err}")
-        raise HTTPException(status_code=500, detail=f"Research failed: {str(e)}")
+        refunded = _refund_run(db, user_id, body.name)
+        raise HTTPException(
+            status_code=500,
+            detail=_failure_detail(_RESEARCH_CRASHED + " Please try again.", refunded),
+        )
+
+    if not _found_anything(result.brief):
+        # issue-020: an all-"Not found" result is no result - refund like Task 3's empty runs.
+        logger.warning(f"Client research for '{body.name}' found nothing; failing the run")
+        refunded = _refund_run(db, user_id, body.name)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=_failure_detail(
+                f"{_NOTHING_FOUND} Check the spelling or add the business website and try again.",
+                refunded,
+            ),
+        )
 
     return ClientResearchResponse(
         brief=result.brief.model_dump(mode="json"),
@@ -145,19 +206,23 @@ async def research_and_apply(
         result = await agent.run(business_name=str(client.name), location=client_location)
     except Exception as e:
         logger.error(f"Client research failed for client {client_id}: {e}", exc_info=True)
-        try:
-            credit_service.refund_credits(
-                db=db,
-                user_id=user_id,
-                amount=CREDIT_COST,
-                description=f"Refund: research failed for client {client_id}",
-                reference_type="client_research_refund",
-            )
-        except Exception as refund_err:
-            logger.error(f"Credit refund failed for user {user_id}: {refund_err}")
-        raise HTTPException(status_code=500, detail=f"Research failed: {str(e)}")
+        refunded = _refund_run(db, user_id, client_id)
+        raise HTTPException(
+            status_code=500,
+            detail=_failure_detail(_RESEARCH_CRASHED + " Please try again.", refunded),
+        )
 
     brief = result.brief
+
+    if not _found_anything(brief):
+        logger.warning(f"Client research for client {client_id} found nothing; failing the run")
+        refunded = _refund_run(db, user_id, client_id)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=_failure_detail(
+                f"{_NOTHING_FOUND} Check the client name and location and try again.", refunded
+            ),
+        )
 
     # Build update with only genuinely discovered fields (preserve existing client data).
     # _meaningful() filters out empty values AND agent fallback placeholders like
