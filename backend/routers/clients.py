@@ -2,7 +2,7 @@
 
 from typing import List
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -438,7 +438,7 @@ async def export_client_profile(
     # Generate markdown content
     content = f"""# Client Profile: {client.name}
 
-**Export Date:** {datetime.now().strftime("%B %d, %Y at %I:%M %p")}
+**Export Date:** {datetime.now(timezone.utc).strftime("%B %d, %Y at %I:%M %p")} UTC
 
 ---
 
@@ -447,6 +447,10 @@ async def export_client_profile(
 **Company Name:** {client.name}
 
 **Email:** {client.email or 'Not provided'}
+
+**Industry:** {client.industry or 'Not provided'}
+
+**Location:** {client.location or 'Not provided'}
 
 **Created:** {client.created_at.strftime("%B %d, %Y") if client.created_at else 'Unknown'}
 
