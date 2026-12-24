@@ -10,6 +10,8 @@ export interface ConfirmDialogProps {
   description: string;
   /** Label of the confirming button. */
   confirmLabel: string;
+  /** Label of the dismissing button (default `Cancel`). */
+  cancelLabel?: string;
   /** Style the confirm button as destructive. */
   destructive?: boolean;
   /** Disable both buttons while the confirmed action runs. */
@@ -32,6 +34,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = 'Cancel',
   destructive = false,
   busy = false,
   onConfirm,
@@ -55,7 +58,7 @@ export function ConfirmDialog({
             disabled={busy}
             className="rounded-md border border-neutral-300 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"

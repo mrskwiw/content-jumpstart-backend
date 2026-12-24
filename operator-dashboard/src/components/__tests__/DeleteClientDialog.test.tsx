@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { DeleteClientDialog } from '../DeleteClientDialog';
 
 const baseProps = {
@@ -43,5 +43,17 @@ describe('DeleteClientDialog', () => {
       />,
     );
     expect(screen.getByText(/permanently erase all data/i)).toBeInTheDocument();
+  });
+
+  it('#341: double-clicking Archive client confirms once; a rejected archive keeps the dialog open', async () => {
+    const onConfirmDelete = jest.fn(() => new Promise<void>((_, reject) => setTimeout(() => reject(new Error('x')), 30)));
+    const onOpenChange = jest.fn();
+    render(<DeleteClientDialog {...baseProps} projectCount={0} onConfirmDelete={onConfirmDelete} onOpenChange={onOpenChange} />);
+    const btn = screen.getByRole('button', { name: 'Archive client' });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await waitFor(() => expect(onConfirmDelete).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Archive client' })).toBeEnabled());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });

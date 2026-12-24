@@ -725,3 +725,58 @@ describe('Distribution Queue: honest wording and wrapping (QA-1223 issue-015, is
     expect(toast.success).not.toHaveBeenCalledWith('Post queued');
   });
 });
+
+describe('Distribution Queue: failures and feedback (#341)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+  });
+
+  it('a very long media URL is refused up front with a message, not an endless spinner', async () => {
+    renderWithProviders(<Queue />);
+    await screen.findByText('queued text');
+    typeContent('Hello');
+    fireEvent.change(screen.getByPlaceholderText('https://…'), {
+      target: { value: `https://cdn.example.com/${'a'.repeat(2000)}` },
+    });
+    expect(await screen.findByText(/too long/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add to queue/i })).toBeDisabled();
+    expect(dist.schedule).not.toHaveBeenCalled();
+  });
+
+  it('a failed Add to queue toasts and the button is usable again', async () => {
+    const { toast } = jest.requireMock('sonner') as { toast: { error: jest.Mock; success: jest.Mock } };
+    dist.schedule.mockRejectedValue({ response: { status: 500, data: {} } });
+    renderWithProviders(<Queue />);
+    await screen.findByText('queued text');
+    typeContent('Hello');
+    fireEvent.click(screen.getByRole('button', { name: /add to queue/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: /add to queue/i })).toBeEnabled());
+  });
+
+  it('Publish now toasts success and the row shows when it was posted, not the old future date', async () => {
+    const { toast } = jest.requireMock('sonner') as { toast: { error: jest.Mock; success: jest.Mock } };
+    dist.publishNow.mockResolvedValue(pendingPost({ status: 'posted' }) as never);
+    dist.queue
+      .mockResolvedValueOnce([pendingPost()] as never)
+      .mockResolvedValue([
+        pendingPost({ status: 'posted', posted_at: '2026-12-24T15:00:00Z', scheduled_for: '2099-02-10T10:00:00Z' }),
+      ] as never);
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /publish now/i }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/published/i)));
+    expect(await screen.findByText(/posted dec 24, 2026/i)).toBeInTheDocument();
+    expect(screen.queryByText(/2099/)).not.toBeInTheDocument();
+  });
+
+  it('a failed Publish now toasts', async () => {
+    const { toast } = jest.requireMock('sonner') as { toast: { error: jest.Mock; success: jest.Mock } };
+    dist.publishNow.mockRejectedValue({ response: { status: 500, data: {} } });
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /publish now/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+  });
+});

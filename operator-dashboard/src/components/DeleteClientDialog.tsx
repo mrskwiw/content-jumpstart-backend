@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -46,25 +46,34 @@ export function DeleteClientDialog({
     }
   };
 
-  const handleArchive = async () => {
+  // Set synchronously: `isDeleting` flips a tick after the click, so a fast double click
+  // would send the archive twice (the second answers "Client not found", QA #341).
+  const inFlight = useRef(false);
+
+  /**
+   * Runs a confirmed action once. The caller's mutation reports a failure (toast), so a
+   * rejection only keeps the dialog open for another try.
+   */
+  const runOnce = async (action: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsDeleting(true);
     try {
-      await onConfirmDelete();
+      await action();
       onOpenChange(false);
+    } catch {
+      // Reported by the caller (toast); stay open so the user can retry or cancel.
     } finally {
+      inFlight.current = false;
       setIsDeleting(false);
     }
   };
 
-  const handlePermanentDelete = async () => {
-    if (!onConfirmPermanentDelete) return;
-    setIsDeleting(true);
-    try {
-      await onConfirmPermanentDelete();
-      onOpenChange(false);
-    } finally {
-      setIsDeleting(false);
-    }
+  const handleArchive = () => runOnce(onConfirmDelete);
+
+  const handlePermanentDelete = () => {
+    if (!onConfirmPermanentDelete) return Promise.resolve();
+    return runOnce(onConfirmPermanentDelete);
   };
 
   const isPermanentConfirmed = confirmText === clientName;

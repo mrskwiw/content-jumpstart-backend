@@ -9,7 +9,11 @@
  */
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import { usersApi } from '@/api/users';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
@@ -376,7 +380,9 @@ export default function UsersTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users-stats'] });
+      toast.success('User activated.');
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't activate the user", error)),
   });
 
   const deactivateMutation = useMutation({
@@ -384,7 +390,9 @@ export default function UsersTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users-stats'] });
+      toast.success('User deactivated.');
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't deactivate the user", error)),
   });
 
   const promoteMutation = useMutation({
@@ -392,7 +400,9 @@ export default function UsersTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users-stats'] });
+      toast.success('User is now an admin.');
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't make the user an admin", error)),
   });
 
   const demoteMutation = useMutation({
@@ -400,7 +410,19 @@ export default function UsersTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users-stats'] });
+      toast.success('Admin access removed.');
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't remove admin access", error)),
+  });
+
+  // Make Admin / Deactivate change who can do what: ask first (a styled dialog, not confirm()).
+  const [confirmAction, setConfirmAction] = useState<{ kind: 'promote' | 'deactivate'; userId: string } | null>(null);
+  const confirmedUser = confirmAction ? users.find((u) => u.id === confirmAction.userId) : undefined;
+  const runConfirmed = useSingleFlight(async () => {
+    const action = confirmAction;
+    if (!action) return;
+    setConfirmAction(null);
+    await (action.kind === 'promote' ? promoteMutation : deactivateMutation).mutateAsync(action.userId);
   });
 
   const resetPasswordMutation = useMutation({
@@ -655,8 +677,8 @@ export default function UsersTab() {
                         user={user}
                         isCurrentUser={isCurrentUser}
                         onActivate={(id) => activateMutation.mutate(id)}
-                        onDeactivate={(id) => deactivateMutation.mutate(id)}
-                        onPromote={(id) => promoteMutation.mutate(id)}
+                        onDeactivate={(id) => setConfirmAction({ kind: 'deactivate', userId: id })}
+                        onPromote={(id) => setConfirmAction({ kind: 'promote', userId: id })}
                         onDemote={(id) => demoteMutation.mutate(id)}
                         onResetPassword={(u) => {
                           setSelectedUser(u);
@@ -678,6 +700,24 @@ export default function UsersTab() {
           </p>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction?.kind === 'promote'
+            ? `Make ${confirmedUser?.fullName || confirmedUser?.email || 'this user'} an admin?`
+            : `Deactivate ${confirmedUser?.fullName || confirmedUser?.email || 'this user'}?`
+        }
+        description={
+          confirmAction?.kind === 'promote'
+            ? 'Admins can manage every user and all instance settings.'
+            : 'They will be signed out and unable to log in until you activate them again.'
+        }
+        confirmLabel={confirmAction?.kind === 'promote' ? 'Make admin' : 'Deactivate'}
+        destructive={confirmAction?.kind === 'deactivate'}
+        onConfirm={runConfirmed}
+        onCancel={() => setConfirmAction(null)}
+      />
 
       {/* Add User Modal */}
       {showAddModal && (

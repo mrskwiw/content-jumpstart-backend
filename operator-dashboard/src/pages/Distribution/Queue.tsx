@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { distributionApi } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { failureMessage } from '@/utils/mutationError';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { usePreferences } from '@/hooks/usePreferences';
@@ -16,8 +17,10 @@ import { QueueRow } from './QueueRow';
 import {
   charCount,
   DEFAULT_MAX_CHARS,
+  isMediaUrlTooLong,
   isPastLocalTime,
   isValidMediaUrl,
+  MAX_MEDIA_URL_CHARS,
   localInputToIso,
 } from './queueInput';
 
@@ -106,6 +109,7 @@ export default function Queue() {
       toast.success('Added to the publishing queue');
       qc.invalidateQueries({ queryKey: ['queue'] });
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't add the post to the queue", error)),
     onSettled: () => {
       scheduleInFlight.current = false;
     },
@@ -113,10 +117,16 @@ export default function Queue() {
 
   const publishNow = useMutation({
     mutationFn: (id: string) => distributionApi.publishNow(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['queue'] }),
+    onSuccess: () => {
+      toast.success('Published. The post shows as posted below.');
+      return qc.invalidateQueries({ queryKey: ['queue'] });
+    },
     // A 409 PublishConflict ("Already publishing", "Outcome unknown - check <platform>")
     // changes server state; refresh so the row reflects it, and show the detail on the row.
-    onError: () => qc.invalidateQueries({ queryKey: ['queue'] }),
+    onError: (error: unknown) => {
+      toast.error(failureMessage("Couldn't publish the post", error));
+      return qc.invalidateQueries({ queryKey: ['queue'] });
+    },
     onSettled: () => {
       publishInFlight.current = false;
     },
@@ -277,7 +287,9 @@ export default function Queue() {
               />
               {mediaUrlInvalid && (
                 <span id="queue-media-error" className="mt-1 block text-xs text-red-600 dark:text-red-400">
-                  Enter a link that starts with http:// or https://
+                  {isMediaUrlTooLong(mediaUrl)
+                    ? `That link is too long (limit ${MAX_MEDIA_URL_CHARS} characters). Use a shorter link.`
+                    : 'Enter a link that starts with http:// or https://'}
                 </span>
               )}
             </label>

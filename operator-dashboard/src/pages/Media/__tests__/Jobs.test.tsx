@@ -281,3 +281,44 @@ describe('MediaJobs dry run and ordering (issue-040, issue-041)', () => {
     expect(iNew).toBeLessThan(iOld);
   });
 });
+
+describe('MediaJobs Cancel run (#341)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (mediaApi.pipelines as jest.Mock).mockResolvedValue({ pipelines: {}, availability: {}, image_credits: 0, dry_run: false });
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ status: 'submitting', error_message: undefined })]);
+  });
+
+  const confirmButton = async () => {
+    const dialog = await screen.findByRole('dialog');
+    return Array.from(dialog.querySelectorAll('button')).find((b) => /cancel (the )?run/i.test(b.textContent ?? '') && !/keep/i.test(b.textContent ?? ''))!;
+  };
+
+  it('asks before cancelling, cancels once on a double-click, and toasts', async () => {
+    (mediaApi.cancelRun as jest.Mock).mockImplementation(() => new Promise((r) => setTimeout(() => r({}), 50)));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /cancel run/i }));
+    expect(mediaApi.cancelRun).not.toHaveBeenCalled();
+    const btn = await confirmButton();
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await waitFor(() => expect(mediaApi.cancelRun).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  });
+
+  it('keeping the run sends nothing', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /cancel run/i }));
+    await confirmButton();
+    fireEvent.click(screen.getByRole('button', { name: /keep running/i }));
+    expect(mediaApi.cancelRun).not.toHaveBeenCalled();
+  });
+
+  it('a 500 toasts a friendly error', async () => {
+    (mediaApi.cancelRun as jest.Mock).mockRejectedValue({ response: { status: 500, data: {} } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /cancel run/i }));
+    fireEvent.click(await confirmButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+  });
+});

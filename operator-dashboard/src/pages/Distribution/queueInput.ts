@@ -15,6 +15,17 @@ export function charCount(text: string): number {
   return Array.from(text).length;
 }
 
+/** The longest media link the server accepts (mirrors `ScheduleCreate.media_url`). */
+export const MAX_MEDIA_URL_CHARS = 1500;
+
+/**
+ * Whether a media link is longer than the server accepts.
+ * @param value The media URL field.
+ */
+export function isMediaUrlTooLong(value: string): boolean {
+  return value.trim().length > MAX_MEDIA_URL_CHARS;
+}
+
 /**
  * Whether a media reference is acceptable: empty, an http(s) link with no spaces, or a
  * `media-asset://` id. Anything else (`javascript:`, a bare phrase) is refused up front.
@@ -23,7 +34,7 @@ export function charCount(text: string): number {
 export function isValidMediaUrl(value: string): boolean {
   const v = value.trim();
   if (!v) return true;
-  if (/\s/.test(v)) return false;
+  if (/\s/.test(v) || v.length > MAX_MEDIA_URL_CHARS) return false;
   if (v.startsWith('media-asset://')) return v.length > 'media-asset://'.length;
   try {
     const u = new URL(v);

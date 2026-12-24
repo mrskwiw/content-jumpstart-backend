@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -11,6 +11,9 @@ import { distributionApi } from '@/api/distribution';
 import { friendlyJobError, humanizeEnum } from '@/utils/researchFormat';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import { formatDateTime } from '@/utils/preferences';
 
 const STATUS: Record<string, BadgeProps['variant']> = {
@@ -88,7 +91,19 @@ export default function MediaJobs() {
 
   const cancelRun = useMutation({
     mutationFn: (runId: string) => mediaApi.cancelRun(runId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['media', 'jobs'] }),
+    onSuccess: () => {
+      toast.success('Run cancelled. Stages that already finished keep their results.');
+      return qc.invalidateQueries({ queryKey: ['media', 'jobs'] });
+    },
+    onError: (e: unknown) => toast.error(failureMessage("Couldn't cancel the run", e)),
+  });
+  // Cancelling is not undoable: ask first (a styled dialog), then send once.
+  const [cancelTarget, setCancelTarget] = useState<string | null>(null);
+  const cancelConfirmed = useSingleFlight(async () => {
+    const runId = cancelTarget;
+    if (!runId) return;
+    setCancelTarget(null);
+    await cancelRun.mutateAsync(runId);
   });
 
   const download = useMutation({
@@ -226,7 +241,7 @@ export default function MediaJobs() {
                     size="sm"
                     variant="secondary"
                     loading={cancelRun.isPending}
-                    onClick={() => cancelRun.mutate(runId)}
+                    onClick={() => setCancelTarget(runId)}
                   >
                     Cancel run
                   </Button>
@@ -299,6 +314,16 @@ export default function MediaJobs() {
           );
         })
       )}
+      <ConfirmDialog
+        open={cancelTarget !== null}
+        title="Cancel this run?"
+        description="Stages that are still waiting or rendering will stop. Stages that already finished keep their results."
+        confirmLabel="Cancel run"
+        cancelLabel="Keep running"
+        destructive
+        onConfirm={cancelConfirmed}
+        onCancel={() => setCancelTarget(null)}
+      />
     </div>
   );
 }

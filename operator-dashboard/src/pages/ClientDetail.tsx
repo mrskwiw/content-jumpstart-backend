@@ -51,6 +51,7 @@ import { getApiErrorMessage } from '@/utils/apiError';
 import { getHttpStatus } from '@/api/errors';
 import { useRestoreClient } from '@/hooks/useRestoreClient';
 import { toast } from 'sonner';
+import { failureMessage } from '@/utils/mutationError';
 
 type TabType = 'overview' | 'projects' | 'research' | 'stories' | 'content' | 'deliverables' | 'billing' | 'communication';
 
@@ -254,7 +255,7 @@ export default function ClientDetail() {
       navigate(ROUTES.CLIENTS);
     },
     onError: (error) => {
-      alert(`Failed to delete client: ${getApiErrorMessage(error)}`);
+      toast.error(failureMessage("Couldn't delete the client", error));
     },
   });
 
@@ -265,7 +266,7 @@ export default function ClientDetail() {
       navigate(ROUTES.CLIENTS);
     },
     onError: (error) => {
-      alert(`Permanent deletion failed: ${getApiErrorMessage(error)}`);
+      toast.error(failureMessage('Permanent deletion failed', error));
     },
   });
 
@@ -276,7 +277,7 @@ export default function ClientDetail() {
       navigate(ROUTES.CLIENTS);
     },
     onError: (error) => {
-      alert(`Failed to archive client: ${getApiErrorMessage(error)}`);
+      toast.error(failureMessage("Couldn't archive the client", error));
     },
   });
 
@@ -601,11 +602,7 @@ export default function ClientDetail() {
               New Project
             </button>
             <button
-              onClick={() => {
-                if (client && confirm(`Are you sure you want to archive ${client.name}? You can restore it later.`)) {
-                  archiveClientMutation.mutate();
-                }
-              }}
+              onClick={() => setDeleteDialogOpen(true)}
               disabled={archiveClientMutation.isPending}
               className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >

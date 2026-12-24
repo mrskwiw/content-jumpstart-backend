@@ -152,6 +152,9 @@ export function QueueRow({
             <span className="text-xs font-medium uppercase text-slate-500">{post.platform}</span>
             {isDraft ? (
               <span className="text-xs text-slate-500">Not scheduled</span>
+            ) : post.status === 'posted' && post.posted_at ? (
+              // A published post shows when it went out, not the (maybe future) time it was booked for.
+              <span className="text-xs text-slate-400">Posted {formatDateTime(post.posted_at)}</span>
             ) : (
               <span className="text-xs text-slate-400">{formatDateTime(post.scheduled_for)}</span>
             )}
