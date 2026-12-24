@@ -5,7 +5,7 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import { auditApi } from '@/api/audit';
 import { downloadBlob } from '@/api/privacyApi';
-import { getApiErrorMessage } from '@/utils/apiError';
+import { getApiErrorMessage, getErrorStatus } from '@/utils/apiError';
 import type { AuditEntry, ComplianceStats } from '@/api/audit';
 import {
   FileText,
@@ -125,6 +125,23 @@ const formatDateTime = (timestamp: string) => {
   });
 };
 
+/**
+ * Readable form of a snake_case resource type for display (`team_invite` -> `Team invite`).
+ *
+ * @param type - Raw resource type from the audit API
+ */
+const humanizeResourceType = (type: string): string => {
+  const spaced = type.replace(/_/g, ' ').trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
+
+/** Oldest-first cutoff (ISO) for a date-range filter value, or `undefined` for all time. */
+const dateRangeStart = (range: string): string | undefined => {
+  const days: Record<string, number> = { today: 1, week: 7, month: 30, quarter: 90 };
+  const n = days[range];
+  return n ? new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString() : undefined;
+};
+
 export default function AuditTrail() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedActionType, setSelectedActionType] = useState<string>('all');
@@ -226,6 +243,7 @@ export default function AuditTrail() {
       action_type: selectedActionType !== 'all' ? selectedActionType : undefined,
       resource_type: selectedResourceType !== 'all' ? selectedResourceType : undefined,
       status: selectedStatus !== 'all' ? selectedStatus : undefined,
+      date_from: dateRangeStart(dateRange),
     };
     setExportError(null);
     try {
@@ -233,7 +251,10 @@ export default function AuditTrail() {
       downloadBlob(blob, `audit_log.${format}`);
       setShowExportModal(false);
     } catch (err) {
-      setExportError(getApiErrorMessage(err, 'The export failed. Please try again.'));
+      // Only an HTTP answer gets a status-based message; anything else (network, a thrown
+      // Error) must never put its raw text in front of the user.
+      const fallback = 'The export failed. Please try again.';
+      setExportError(getErrorStatus(err) !== undefined ? getApiErrorMessage(err, fallback) : fallback);
     }
   };
 
@@ -373,6 +394,7 @@ export default function AuditTrail() {
                 <option value="settings">Settings</option>
                 <option value="template">Templates</option>
                 <option value="team">Teams</option>
+                <option value="team_invite">Team invites</option>
                 <option value="data">Data exports</option>
                 <option value="client">Clients</option>
               </select>
@@ -538,7 +560,7 @@ export default function AuditTrail() {
                         <td className="px-6 py-4">
                           <div>
                             <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{log.resource}</p>
-                            <p className="text-xs text-neutral-500 dark:text-neutral-400 capitalize">{log.resourceType}</p>
+                            <p className="text-xs text-neutral-500 dark:text-neutral-400">{humanizeResourceType(log.resourceType)}</p>
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-6 py-4">
@@ -568,8 +590,13 @@ export default function AuditTrail() {
       {/* Export Modal */}
       {showExportModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 dark:bg-neutral-950/60">
-          <div className="w-full max-w-md rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 p-6 shadow-xl">
-            <h2 className="text-lg font-bold text-neutral-900 dark:text-neutral-100">Export Audit Logs</h2>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="audit-export-title"
+            className="w-full max-w-md rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 p-6 shadow-xl"
+          >
+            <h2 id="audit-export-title" className="text-lg font-bold text-neutral-900 dark:text-neutral-100">Export Audit Logs</h2>
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
               Export {filteredLogs.length} filtered events for compliance reporting
             </p>
@@ -672,7 +699,7 @@ export default function AuditTrail() {
               <div>
                 <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Resource</p>
                 <p className="mt-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100">{selectedLog.resource}</p>
-                <p className="text-xs text-neutral-600 dark:text-neutral-400 capitalize">Type: {selectedLog.resourceType}</p>
+                <p className="text-xs text-neutral-600 dark:text-neutral-400">Type: {humanizeResourceType(selectedLog.resourceType)}</p>
               </div>
 
               <div>

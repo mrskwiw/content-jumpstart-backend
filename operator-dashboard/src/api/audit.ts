@@ -16,7 +16,7 @@ export interface AuditEntry {
   resource: string;
   resourceType:
     | 'project' | 'deliverable' | 'user' | 'settings' | 'template' | 'client' | 'post' | 'brief'
-    | 'team' | 'data' | 'token' | 'payment' | 'research';
+    | 'team' | 'team_invite' | 'data' | 'token' | 'payment' | 'research';
   details: string;
   ipAddress: string;
   status: 'success' | 'failed' | 'warning';
