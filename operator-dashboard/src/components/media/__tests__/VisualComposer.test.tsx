@@ -4,6 +4,7 @@ import { mediaApi } from '@/api/media';
 import { creditsApi } from '@/api/credits';
 import { postsApi } from '@/api/posts';
 import { renderWithProviders } from '@/test-utils';
+import { CREDITS_PER_IMAGE_PROMPT } from '@/config/pricing';
 
 jest.mock('@/api/media', () => ({
   TERMINAL_JOB_STATUSES: ['done', 'failed', 'canceled'],
@@ -60,6 +61,19 @@ async function writePrompts() {
   fireEvent.click(await screen.findByRole('button', { name: /write image prompts/i }));
   return screen.findAllByRole('textbox', { name: /image prompt/i });
 }
+
+describe('VisualComposer prompt-writing cost label (issue-034)', () => {
+  it('says prompts are free only because the backend charges nothing for them', async () => {
+    // Mirrors backend/services/media/visuals.py write_prompts ("Spends tokens, never credits";
+    // tests/integration/test_media_visuals.py::test_prompts_spend_no_credits).
+    expect(CREDITS_PER_IMAGE_PROMPT).toBe(0);
+    renderComposer();
+    expect(await screen.findByText(/writing prompts is free/i)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /write image prompts/i }));
+    await screen.findAllByRole('textbox', { name: /image prompt/i });
+    expect(balance).toHaveBeenCalled();
+  });
+});
 
 describe('VisualComposer (MEDIA-WIZARD-01 step 6)', () => {
   it('shows "Coming soon" and never writes prompts when images are unavailable', async () => {

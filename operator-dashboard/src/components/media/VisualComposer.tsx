@@ -6,6 +6,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { creditsApi } from '@/api/credits';
 import { postsApi } from '@/api/posts';
+import { CREDITS_PER_IMAGE_PROMPT } from '@/config/pricing';
 import {
   mediaApi,
   TERMINAL_JOB_STATUSES,
@@ -288,7 +289,9 @@ export function VisualComposer({ posts, preselectedIds, requiredIds, onChosen }:
             Write image prompts
           </Button>
           <p className="text-xs text-neutral-500">
-            Writing prompts is free. You'll see the cost before anything is generated.
+            {CREDITS_PER_IMAGE_PROMPT === 0
+              ? "Writing prompts is free. You'll see the cost before anything is generated."
+              : `Writing prompts costs ${CREDITS_PER_IMAGE_PROMPT} credits per post. You'll see the image cost before anything is generated.`}
           </p>
         </section>
       ) : (

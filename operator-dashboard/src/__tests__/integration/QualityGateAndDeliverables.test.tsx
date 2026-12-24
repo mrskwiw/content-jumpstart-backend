@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
@@ -316,6 +316,8 @@ describe('Quality Gate and Deliverables', () => {
 
       const regenerateButton = screen.getByRole('button', { name: /regenerate all flagged/i });
       await user.click(regenerateButton);
+      // The cost confirm comes first; nothing is charged until it is accepted.
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^regenerate \(/i }));
 
       // Should trigger regeneration callback (mock API has 1500ms delay)
       await waitFor(
@@ -337,6 +339,8 @@ describe('Quality Gate and Deliverables', () => {
 
       const regenerateButton = screen.getByRole('button', { name: /regenerate all flagged/i });
       await user.click(regenerateButton);
+      // The cost confirm comes first; nothing is charged until it is accepted.
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^regenerate \(/i }));
 
       // Button should show loading state
       await waitFor(() => {

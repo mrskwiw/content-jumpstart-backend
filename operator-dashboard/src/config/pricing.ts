@@ -24,6 +24,11 @@ export const CREDITS_PER_POST_SOCIAL = 5;
 
 /** MEDIA-WIZARD-02: an AI caption for an image post costs the microblog (social post) rate. */
 export const CREDITS_PER_IMAGE_CAPTION = CREDITS_PER_POST_SOCIAL;
+/**
+ * Credits charged for "Write image prompts": none. Mirrors backend/services/media/visuals.py
+ * write_prompts ("Spends tokens, never credits"); only generating the images is charged.
+ */
+export const CREDITS_PER_IMAGE_PROMPT = 0;
 /** Credits per image (MEDIA-WIZARD-01); the server's /api/media/pipelines image_credits wins. */
 export const CREDITS_PER_IMAGE_DEFAULT = 10;
 /** Most image posts one wizard batch can make (backend MAX_IMAGE_POSTS). */

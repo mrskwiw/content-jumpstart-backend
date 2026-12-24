@@ -9,6 +9,7 @@ import { Button, Textarea } from '@/components/ui';
 import { Badge } from '@/components/ui/Badge';
 import { ImagePostBadge } from '@/components/media/ImagePostBadge';
 import { displayContent } from '@/utils/postFormat';
+import { creditsPerPost } from '@/config/pricing';
 
 /** The server's explanation for a failed request, else the client's message. */
 function regenerationErrorMessage(error: unknown): string {
@@ -30,6 +31,8 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
   // Shown instead of treating it as done, so nobody pays to regenerate the same
   // posts again meanwhile; the server refuses that too (409).
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
+  // "Regenerate all flagged" spends credits, so it asks first and states the cost.
+  const [confirmingRegen, setConfirmingRegen] = useState(false);
 
   const flagged = posts.filter((p) => p.status === 'flagged' || (p.flags && p.flags.length > 0));
   const approved = posts.filter((p) => p.status === 'approved' || (!p.flags || p.flags.length === 0));
@@ -80,6 +83,8 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
   };
 
   const hasFlags = flagged.length > 0;
+  // Same per-post rate as the single-post confirm (backend _generation_credit_cost).
+  const regenCost = flagged.reduce((sum, p) => sum + creditsPerPost(p.targetPlatform), 0);
 
   return (
     <>
@@ -162,11 +167,12 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
             <div className="mt-3 flex justify-end">
               <button
                 disabled={regen.isPending}
-                onClick={() => regen.mutate(flagged.map((f) => f.id))}
+                onClick={() => setConfirmingRegen(true)}
                 className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 dark:hover:bg-blue-800 disabled:opacity-50"
               >
                 <RotateCw className="h-4 w-4" />
                 {regen.isPending ? 'Regenerating...' : 'Regenerate all flagged'}
+                {!regen.isPending && <span className="font-normal opacity-90">({regenCost} credits)</span>}
               </button>
             </div>
           </div>
@@ -234,6 +240,33 @@ export function QualityGatePanel({ posts, projectId, onRegenerated }: Props) {
           </div>
         )}
       </div>
+
+      {/* Cost confirm for "Regenerate all flagged" */}
+      <Dialog open={confirmingRegen} onOpenChange={setConfirmingRegen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Regenerate {flagged.length} flagged {flagged.length === 1 ? 'post' : 'posts'}?</DialogTitle>
+            <DialogDescription>
+              This replaces their current text with new versions and uses{' '}
+              <span className="font-medium">{regenCost} credits</span>.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setConfirmingRegen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setConfirmingRegen(false);
+                regen.mutate(flagged.map((f) => f.id));
+              }}
+            >
+              Regenerate ({regenCost} credits)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Edit Dialog */}
       <Dialog open={!!editingPost} onOpenChange={(open) => !open && handleCancel()}>
