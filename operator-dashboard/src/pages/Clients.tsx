@@ -450,7 +450,7 @@ export default function Clients() {
                           {
                             label: 'Create Project',
                             icon: 'edit',
-                            onClick: () => navigate(ROUTES.WIZARD, { state: { clientId: client.id, clientName: client.name } }),
+                            onClick: () => navigate(`${ROUTES.WIZARD}?clientId=${encodeURIComponent(client.id)}`),
                           },
                           {
                             label: 'Send Email',

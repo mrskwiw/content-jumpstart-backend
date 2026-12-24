@@ -373,7 +373,7 @@ export default function Projects() {
                           {
                             label: 'Open Wizard',
                             icon: 'edit',
-                            onClick: () => navigate(ROUTES.WIZARD, { state: { projectId: project.id } }),
+                            onClick: () => navigate(`${ROUTES.WIZARD}?projectId=${encodeURIComponent(project.id)}`),
                           },
                           {
                             label: 'View Deliverables',

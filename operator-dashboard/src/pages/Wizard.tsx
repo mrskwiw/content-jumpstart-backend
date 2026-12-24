@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { WizardStepper } from '@/components/wizard/WizardStepper';
 import { ClientProfilePanel } from '@/components/wizard/ClientProfilePanel';
@@ -95,12 +95,17 @@ export default function Wizard() {
   const location = useLocation();
   const qc = useQueryClient();
 
-  // Explicit navigation state (e.g. "New Project" from a client page) always wins;
+  // Explicit navigation context (e.g. "New Project" from a client page) always wins;
   // otherwise resume whatever was last persisted so leaving the wizard mid-flow
   // (reload, back button, a bare /dashboard/wizard link) doesn't strand the project.
-  const navProjectId = (location.state as { projectId?: string })?.projectId ?? null;
-  const navClientId = (location.state as { clientId?: string })?.clientId ?? null;
-  const [persisted] = useState(() => (navProjectId ? null : readPersistedWizardState()));
+  // Context travels in the query string (?clientId= / ?projectId=) so it survives a
+  // reload and a shared link; router state is still read for older callers.
+  const [searchParams] = useSearchParams();
+  const navState = (location.state as { projectId?: string; clientId?: string } | null) ?? null;
+  const navProjectId = searchParams.get('projectId') ?? navState?.projectId ?? null;
+  const navClientId = searchParams.get('clientId') ?? navState?.clientId ?? null;
+  const hasNavContext = !!(navProjectId || navClientId);
+  const [persisted] = useState(() => (hasNavContext ? null : readPersistedWizardState()));
 
   const [projectId, setProjectId] = useState<string | null>(navProjectId ?? persisted?.projectId ?? null);
   const [clientId, setClientId] = useState<string | null>(navClientId ?? persisted?.clientId ?? null);
@@ -110,7 +115,9 @@ export default function Wizard() {
   const [clientBrief, setClientBrief] = useState<ClientBrief | null>(null);
   const [selectedTemplates] = useState<number[]>([]);
   const [showKeywordError, setShowKeywordError] = useState(false);
-  const [isCreatingNewClient, setIsCreatingNewClient] = useState<boolean>(persisted ? persisted.isCreatingNewClient : true);
+  const [isCreatingNewClient, setIsCreatingNewClient] = useState<boolean>(
+    hasNavContext ? false : persisted ? persisted.isCreatingNewClient : true,
+  );
 
   // Template quantities state (new pricing model)
   const [templateQuantities, setTemplateQuantities] = useState<Record<number, number>>(persisted?.templateQuantities ?? {});
@@ -197,12 +204,25 @@ export default function Wizard() {
     },
   });
 
-  // Mutation to create project
+  // Mutation to save the wizard's project. The wizard owns ONE project per client:
+  // when a project for this same client already exists (second Save Profile,
+  // re-selecting the client, resuming) it is PATCHed instead of POSTing a duplicate.
   const createProjectMutation = useMutation({
-    mutationFn: (data: CreateProjectInput) => projectsApi.create(data),
+    mutationFn: async (data: CreateProjectInput) => {
+      const existing = projectId ? await projectsApi.get(projectId).catch(() => null) : null;
+      if (existing && existing.clientId === data.clientId) {
+        return projectsApi.update(existing.id, {
+          name: data.name,
+          platforms: data.platforms,
+          tone: data.tone,
+        });
+      }
+      return projectsApi.create(data);
+    },
     onSuccess: (data) => {
       setProjectId(data.id);
       qc.invalidateQueries({ queryKey: ['project', data.id] });
+      qc.invalidateQueries({ queryKey: ['projects'] });
     },
   });
 
@@ -211,6 +231,14 @@ export default function Wizard() {
     queryFn: () => projectsApi.get(projectId!),
     enabled: !!projectId,
   });
+
+  // A project opened without a client (?projectId=, "Open Wizard" on a project row)
+  // takes its client from the project, so the profile is preselected, not blank.
+  // (Adjusted during render, React's documented pattern for state derived from data.)
+  if (!clientId && project?.clientId) {
+    setClientId(project.clientId);
+    setIsCreatingNewClient(false);
+  }
 
   const { data: runs } = useQuery({
     queryKey: ['runs', { projectId }],
@@ -331,12 +359,14 @@ export default function Wizard() {
     }
   };
 
+  const keywordList = clientBrief?.keywords ?? selectedClient?.keywords;
+  const keywordsKnown = keywordList !== undefined;
+  const keywordCount = keywordList?.length ?? 0;
+
   // Validates keyword count before advancing to the templates step.
   // Falls back to selectedClient.keywords in case clientBrief hasn't been
   // hydrated yet (existing-client path: populated asynchronously via useEffect).
   const handleAdvanceToTemplates = () => {
-    const keywordCount =
-      clientBrief?.keywords?.length ?? selectedClient?.keywords?.length ?? 0;
     if (keywordCount < 5) {
       setShowKeywordError(true);
       return;
@@ -621,14 +651,18 @@ export default function Wizard() {
 
       {activeStep === 'research' && projectId && clientId && (
         <div className="space-y-4">
-          {showKeywordError && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20 p-4">
+          {keywordsKnown && keywordCount < 5 && (
+            <div
+              data-testid="keyword-requirement"
+              role={showKeywordError ? 'alert' : 'note'}
+              className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20 p-4"
+            >
               <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">
-                At least 5 keywords are required before selecting templates.
+                At least 5 keywords are required before you can skip research or continue to templates.
               </p>
               <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
-                You currently have {clientBrief?.keywords?.length ?? selectedClient?.keywords?.length ?? 0} keyword
-                {(clientBrief?.keywords?.length ?? selectedClient?.keywords?.length ?? 0) === 1 ? '' : 's'}.
+                You currently have {keywordCount} keyword{keywordCount === 1 ? '' : 's'}.
+                Research itself is optional, but the keywords are used to write your content.
                 Please return to the <strong>Client Profile</strong> tab and add keywords before continuing.
               </p>
               <button

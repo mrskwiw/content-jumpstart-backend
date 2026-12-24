@@ -2,6 +2,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import Wizard from '@/pages/Wizard';
 import { renderWithProviders } from '@/test-utils';
 import { clientsApi } from '@/api/clients';
+import { projectsApi } from '@/api/projects';
 
 jest.mock('@/api/projects', () => ({
   projectsApi: {
@@ -14,6 +15,7 @@ jest.mock('@/api/projects', () => ({
       platforms: ['linkedin'],
     }),
     create: jest.fn(),
+    update: jest.fn().mockResolvedValue({ id: 'p1', clientId: 'c1', name: 'Demo Project' }),
   },
 }));
 
@@ -225,5 +227,98 @@ describe('Wizard page', () => {
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(jest.mocked(clientsApi.list).mock.calls.length).toBe(callsBeforeRetry + 1);
+  });
+  describe('QA-1223 wizard context (issue-032 / issue-054)', () => {
+    beforeEach(() => {
+      jest.mocked(projectsApi.create).mockClear();
+      jest.mocked(projectsApi.update).mockClear();
+      jest.mocked(clientsApi.get).mockClear();
+      jest.mocked(clientsApi.get).mockResolvedValue({ id: 'c1', name: 'Client c1' } as never);
+    });
+
+    it('issue-054: a ?clientId= query string preselects that client in "Use Existing Client" mode', async () => {
+      const { wrapper } = renderWithProviders(['/dashboard/wizard?clientId=c1']);
+      render(<Wizard />, { wrapper });
+
+      await waitFor(() => expect(clientsApi.get).toHaveBeenCalledWith('c1'));
+      expect(screen.queryByText(/a new client will be created/i)).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Continue to Research' })).toBeInTheDocument();
+    });
+
+    it('issue-054: a ?projectId= query string resumes that project and derives its client', async () => {
+      const { wrapper } = renderWithProviders(['/dashboard/wizard?projectId=p1']);
+      render(<Wizard />, { wrapper });
+
+      await screen.findByText(/Demo Project/);
+      await waitFor(() => expect(clientsApi.get).toHaveBeenCalledWith('c1'));
+    });
+
+    it('issue-054: a fresh client query string is not overridden by a stale persisted session', async () => {
+      localStorage.setItem(
+        WIZARD_STORAGE_KEY,
+        JSON.stringify({ projectId: 'old', clientId: 'other', activeStep: 'quality', maxReachedStep: 'quality', isCreatingNewClient: false }),
+      );
+      const { wrapper } = renderWithProviders(['/dashboard/wizard?clientId=c1']);
+      render(<Wizard />, { wrapper });
+
+      await waitFor(() => expect(clientsApi.get).toHaveBeenCalledWith('c1'));
+      expect(clientsApi.get).not.toHaveBeenCalledWith('other');
+    });
+
+    it('issue-032: saving again for the same client PATCHes the wizard project instead of POSTing a new one', async () => {
+      localStorage.setItem(
+        WIZARD_STORAGE_KEY,
+        JSON.stringify({ projectId: 'p1', clientId: 'c1', activeStep: 'profile', maxReachedStep: 'profile', isCreatingNewClient: false }),
+      );
+      const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+      render(<Wizard />, { wrapper });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue to Research' }));
+      await waitFor(() => expect(projectsApi.update).toHaveBeenCalledWith('p1', expect.any(Object)));
+      expect(projectsApi.create).not.toHaveBeenCalled();
+    });
+
+    it('issue-062: the research step explains the 5-keyword rule up front, before Skip Research is clicked', async () => {
+      jest.mocked(clientsApi.get).mockResolvedValue({ id: 'c1', name: 'Client c1', keywords: ['a', 'b'] } as never);
+      localStorage.setItem(
+        WIZARD_STORAGE_KEY,
+        JSON.stringify({ projectId: 'p1', clientId: 'c1', activeStep: 'research', maxReachedStep: 'research', isCreatingNewClient: false }),
+      );
+      const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+      render(<Wizard />, { wrapper });
+
+      const note = await screen.findByTestId('keyword-requirement');
+      expect(note).toHaveTextContent(/at least 5 keywords/i);
+      expect(note).toHaveTextContent(/skip/i);
+      expect(note).toHaveTextContent(/2 keywords/i);
+    });
+
+    it('issue-062: no keyword banner once the client has 5 keywords', async () => {
+      jest.mocked(clientsApi.get).mockResolvedValue({ id: 'c1', name: 'Client c1', keywords: ['a', 'b', 'c', 'd', 'e'] } as never);
+      localStorage.setItem(
+        WIZARD_STORAGE_KEY,
+        JSON.stringify({ projectId: 'p1', clientId: 'c1', activeStep: 'research', maxReachedStep: 'research', isCreatingNewClient: false }),
+      );
+      const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+      render(<Wizard />, { wrapper });
+
+      await screen.findByText(/Demo Project/);
+      await waitFor(() => expect(clientsApi.get).toHaveBeenCalled());
+      expect(screen.queryByTestId('keyword-requirement')).not.toBeInTheDocument();
+    });
+
+    it('issue-032: a different client gets its own new project', async () => {
+      jest.mocked(projectsApi.create).mockResolvedValue({ id: 'p2', clientId: 'c2', name: 'x' } as never);
+      localStorage.setItem(
+        WIZARD_STORAGE_KEY,
+        JSON.stringify({ projectId: 'p1', clientId: 'c2', activeStep: 'profile', maxReachedStep: 'profile', isCreatingNewClient: false }),
+      );
+      const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+      render(<Wizard />, { wrapper });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue to Research' }));
+      await waitFor(() => expect(projectsApi.create).toHaveBeenCalled());
+      expect(projectsApi.update).not.toHaveBeenCalled();
+    });
   });
 });

@@ -534,7 +534,7 @@ export default function ClientDetail() {
               )}
             </button>
             <button
-              onClick={() => navigate(ROUTES.WIZARD, { state: { clientId: client.id, clientName: client.name } })}
+              onClick={() => navigate(`${ROUTES.WIZARD}?clientId=${encodeURIComponent(client.id)}`)}
               className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600"
             >
               <Plus className="h-4 w-4" />
@@ -733,7 +733,7 @@ export default function ClientDetail() {
                       <td colSpan={6} className="px-6 py-12 text-center">
                         <p className="text-sm text-neutral-600 dark:text-neutral-400">{projectsQuery.isError ? "Couldn't load projects" : 'No projects yet'}</p>
                         <button
-                          onClick={() => navigate(ROUTES.WIZARD, { state: { clientId: client.id, clientName: client.name } })}
+                          onClick={() => navigate(`${ROUTES.WIZARD}?clientId=${encodeURIComponent(client.id)}`)}
                           className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600"
                         >
                           <Plus className="h-4 w-4" />
