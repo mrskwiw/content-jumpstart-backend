@@ -465,6 +465,13 @@ class ProjectResponse(BaseModel):
         populate_by_name=True,  # Allow both snake_case and camelCase
     )
 
+    @field_serializer("name")
+    def serialize_name(self, value: str, _info) -> str:
+        """Never expose the internal name of the hidden research-library project."""
+        if value.startswith(RESERVED_PROJECT_NAME_PREFIX):
+            return "Research Library"
+        return value
+
     @field_serializer("created_at", "updated_at")
     def serialize_datetime(self, value, _info):
         """Serialize datetime with UTC timezone."""

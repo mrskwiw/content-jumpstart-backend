@@ -35,8 +35,12 @@ export function buildRecentActivity({
   deliverables,
   limit = 10,
 }: ActivitySources): ActivityItem[] {
-  const projectName = (projectId: string): string =>
-    projects.find((p) => p.id === projectId)?.name ?? projectId;
+  // A project missing from the list is hidden or archived; never print its internal id.
+  // The hidden research-library project is the only one whose deliverables can be listed
+  // without it, so a deliverable falls back to that name.
+  const projectName = (projectId: string, fallback = 'a project'): string =>
+    projects.find((p) => p.id === projectId)?.name ?? fallback;
+  const deliverableTarget = (projectId: string): string => projectName(projectId, 'Research Library');
 
   const items: ActivityItem[] = [];
 
@@ -85,21 +89,21 @@ export function buildRecentActivity({
     items.push({
       type: 'deliverable',
       id: d.id,
-      name: projectName(d.projectId),
+      name: deliverableTarget(d.projectId),
       action: `created a ${d.format.toUpperCase()} deliverable`,
       timestamp: new Date(d.createdAt),
       user: 'Operator',
-      target: projectName(d.projectId),
+      target: deliverableTarget(d.projectId),
     });
     if (d.deliveredAt) {
       items.push({
         type: 'deliverable',
         id: d.id,
-        name: projectName(d.projectId),
+        name: deliverableTarget(d.projectId),
         action: 'marked delivered',
         timestamp: new Date(d.deliveredAt),
         user: 'Operator',
-        target: projectName(d.projectId),
+        target: deliverableTarget(d.projectId),
       });
     }
   }

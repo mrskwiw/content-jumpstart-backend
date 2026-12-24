@@ -65,7 +65,7 @@ describe('buildRecentActivity', () => {
     });
 
     expect(items.map((i) => i.action)).toEqual(['started generating content', 'generation failed']);
-    expect(items[0].target).toBe('proj-1'); // falls back to the id when the project isn't loaded
+    expect(items[0].target).toBe('a project'); // never the internal id when the project isn't loaded
   });
 
   it('keeps status changes and deliveries, newest first, capped at the limit', () => {
@@ -86,5 +86,22 @@ describe('buildRecentActivity', () => {
       deliverables: [],
     });
     expect(items).toEqual([]);
+  });
+});
+
+describe('internal ids never reach the feed (QA-1223 #342)', () => {
+  it('a deliverable whose project is not in the list (the hidden research library) reads as Research Library', () => {
+    const items = buildRecentActivity({
+      projects: [],
+      runs: [],
+      deliverables: [deliverable({ projectId: 'proj-df4a05d4172d', deliveredAt: '2026-12-01T13:00:00+00:00' })],
+    });
+    expect(items.map((i) => i.target)).toEqual(['Research Library', 'Research Library']);
+    expect(JSON.stringify(items)).not.toContain('proj-df4a05d4172d');
+  });
+
+  it('a run whose project is not in the list reads as "a project", not its id', () => {
+    const items = buildRecentActivity({ projects: [], runs: [run({ projectId: 'proj-zzz' })], deliverables: [] });
+    expect(items[0].target).toBe('a project');
   });
 });
