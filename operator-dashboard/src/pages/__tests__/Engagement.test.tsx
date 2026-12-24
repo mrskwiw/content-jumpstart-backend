@@ -71,3 +71,23 @@ describe('Engagement page: failed loads (final review F2)', () => {
     expect(screen.queryByText(/no data yet/i)).not.toBeInTheDocument();
   });
 });
+
+describe('Engagement page: demo data is labelled (QA-1223 issue-016)', () => {
+  it('shows the demo banner and drops the word "real" when the API flags demo data', async () => {
+    api.overview.mockResolvedValue({ posts: 4, impressions: 10, engagement: 1, engagement_rate: 0.1, is_demo: true } as never);
+    api.topPosts.mockResolvedValue([]);
+    renderWithProviders(<Engagement />);
+    expect(
+      await screen.findByText('Demo data. Connect a platform to see real engagement'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Real social engagement/i)).not.toBeInTheDocument();
+  });
+
+  it('shows no banner and the real-engagement subtitle for live data', async () => {
+    api.overview.mockResolvedValue({ posts: 4, impressions: 10, engagement: 1, engagement_rate: 0.1, is_demo: false } as never);
+    api.topPosts.mockResolvedValue([]);
+    renderWithProviders(<Engagement />);
+    expect(await screen.findByText(/real social engagement across your connected accounts/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^Demo data/)).not.toBeInTheDocument();
+  });
+});

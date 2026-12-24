@@ -85,7 +85,14 @@ def _totals(metrics: List[PostMetric]) -> Dict:
 
 
 def overview(db: Session, user_id: str) -> Dict:
-    return _totals(_latest_metrics(db, user_id))
+    """Totals plus ``is_demo``: True while metrics are synthetic (collector dry-run
+    is on, or any snapshot comes from the ``stub`` platform)."""
+    from backend.services.analytics.collectors import dry_run_enabled
+
+    metrics = _latest_metrics(db, user_id)
+    out = _totals(metrics)
+    out["is_demo"] = dry_run_enabled() or any(m.platform == "stub" for m in metrics)
+    return out
 
 
 def by_platform(db: Session, user_id: str) -> List[Dict]:

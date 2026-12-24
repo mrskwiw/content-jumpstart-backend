@@ -9,6 +9,8 @@ export interface EngagementTotals {
   reach: number;
   engagement: number;
   engagement_rate: number;
+  /** Overview only: true while the numbers are synthetic (collector dry-run / stub platform). */
+  is_demo?: boolean;
 }
 
 export interface PlatformRow extends EngagementTotals {
