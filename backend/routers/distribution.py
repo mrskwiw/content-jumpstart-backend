@@ -67,7 +67,9 @@ class ScheduleCreate(BaseModel):
     project_id: Optional[str] = None
     client_id: Optional[str] = None
     post_id: Optional[str] = None
-    media_url: Optional[str] = None
+    # Bounded: an overlong link is a clean 422 (QA #341), never a hang. Keep in step with
+    # MAX_MEDIA_URL_CHARS in operator-dashboard/src/pages/Distribution/queueInput.ts.
+    media_url: Optional[str] = Field(None, max_length=1500)
     # COMPLIANCE-01: the schedule-time "AI-generated" checkbox for FREE-TEXT posts.
     # Omitted/None is treated as AI-generated. Ignored when post_id is set — those are
     # decided by comparing the text to the post's AI draft.

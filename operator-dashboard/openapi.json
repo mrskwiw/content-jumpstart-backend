@@ -20217,7 +20217,8 @@
           "media_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 1500
               },
               {
                 "type": "null"

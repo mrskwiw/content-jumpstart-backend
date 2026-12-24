@@ -780,3 +780,20 @@ def test_connect_bluesky_outage_gets_friendly_message(client, db_session, monkey
     assert r.status_code == 502, r.text
     assert "<html>" not in r.json()["detail"]
     assert "try again" in r.json()["detail"].lower()
+
+
+def test_schedule_rejects_an_overlong_media_url(client, db_session):
+    """QA #341: a very long media URL is a clean 422, not a hang."""
+    u = _make_user(db_session, "dist-longurl@example.com", "user-distlongurl")
+    r = client.post(
+        "/api/distribution/schedule",
+        json={
+            "platform": "stub",
+            "content": "Hello",
+            "scheduled_for": "2099-01-01T00:00:00Z",
+            "media_url": "https://cdn.example.com/" + "a" * 2000,
+        },
+        headers=_hdr(u),
+    )
+    assert r.status_code == 422, r.text
+    assert "media_url" in r.text
