@@ -24,6 +24,7 @@ const mockedProjects = projectsApi.list as jest.Mock;
 const mockedClients = clientsApi.list as jest.Mock;
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/'); // the page keeps its filters in the URL; do not leak them between tests
   mockedPosts.mockResolvedValue({ items: [], metadata: {} });
   mockedProjects.mockResolvedValue({ items: [] });
   mockedClients.mockResolvedValue([]);

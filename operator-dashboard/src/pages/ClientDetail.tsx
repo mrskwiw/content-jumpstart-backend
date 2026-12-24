@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { ROUTES } from '@/config/routes';
 import {
@@ -55,6 +55,8 @@ import { failureMessage } from '@/utils/mutationError';
 
 type TabType = 'overview' | 'projects' | 'research' | 'stories' | 'content' | 'deliverables' | 'billing' | 'communication';
 
+const TAB_TYPES: readonly TabType[] = ['overview', 'projects', 'research', 'stories', 'content', 'deliverables', 'billing', 'communication'];
+
 /**
  * The user-facing message for a failed Save Notes (#337). Never echoes server text.
  *
@@ -74,7 +76,20 @@ function notesSaveErrorMessage(error: unknown): string {
 export default function ClientDetail() {
   const { clientId } = useParams<{ clientId: string }>();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<TabType>('overview');
+  // The tab lives in the URL (?tab=) so reload, Back and shared links keep it; Overview is the default.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: TabType = TAB_TYPES.find((t) => t === tabParam) ?? 'overview';
+  const setActiveTab = (tab: TabType) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (tab === 'overview') next.delete('tab');
+        else next.set('tab', tab);
+        return next;
+      },
+    );
+  };
   const [notes, setNotes] = useState('');
 
   // Research tool state
@@ -650,6 +665,7 @@ export default function ClientDetail() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as TabType)}
+                aria-current={activeTab === tab.id ? 'true' : undefined}
                 className={`flex items-center gap-2 border-b-2 px-1 py-4 text-sm font-medium ${
                   activeTab === tab.id
                     ? 'border-primary-600 dark:border-primary-500 text-primary-600 dark:text-primary-400'

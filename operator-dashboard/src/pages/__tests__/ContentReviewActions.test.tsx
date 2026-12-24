@@ -86,6 +86,7 @@ const RUN = {
 };
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/'); // the page keeps its filters in the URL; do not leak them between tests
   jest.clearAllMocks();
   setPosts([
     wire('p1', 'proj1', 'pending', 'PENDING POST ONE'),

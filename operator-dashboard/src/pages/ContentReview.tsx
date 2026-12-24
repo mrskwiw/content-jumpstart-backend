@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
@@ -44,15 +45,60 @@ import type { PaginatedResponse } from '@/types/pagination';
 
 type ViewMode = 'grid' | 'list' | 'full';
 
+const VIEW_MODES: readonly ViewMode[] = ['grid', 'list', 'full'];
+const STATUS_FILTERS: readonly StatusFilter[] = ['all', 'pending', 'approved', 'flagged', 'archived'];
+
+/** What the grid/list/full views show when no post matches. */
+function EmptyPosts({ hasActiveFilters, tight }: { hasActiveFilters: boolean; tight?: boolean }) {
+  return (
+    <div className={tight ? 'p-12 text-center' : 'col-span-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-12 text-center'}>
+      <Search className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-600" />
+      {hasActiveFilters ? (
+        <>
+          <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">No posts found</p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Try adjusting your filters</p>
+        </>
+      ) : (
+        <>
+          <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">Nothing is awaiting review</p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Posts appear here once a project reaches quality review.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function ContentReview() {
   const queryClient = useQueryClient();
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  // View mode, status filter and the Pending-review toggle live in the URL so a reload, Back
+  // or a shared link keeps the reviewer's place. Defaults are left out of the URL.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewMode: ViewMode = VIEW_MODES.find((v) => v === searchParams.get('view')) ?? 'grid';
+  const statusFilter: StatusFilter = STATUS_FILTERS.find((v) => v === searchParams.get('status')) ?? 'all';
+  const reviewFilter: 'all' | 'pending' = searchParams.get('review') === 'pending' ? 'pending' : 'all';
+  const setUrlParam = useCallback(
+    (key: string, value: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value === null) next.delete(key);
+          else next.set(key, value);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  const setViewMode = (mode: ViewMode) => setUrlParam('view', mode === 'grid' ? null : mode);
+  const setStatusFilter = (status: StatusFilter) => setUrlParam('status', status === 'all' ? null : status);
+  const setReviewFilter = (review: 'all' | 'pending') => setUrlParam('review', review === 'pending' ? 'pending' : null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [clientFilter, setClientFilter] = useState('all');
   const [projectFilter, setProjectFilter] = useState('all');
   const [platformFilter, setPlatformFilter] = useState('all');
-  const [reviewFilter, setReviewFilter] = useState<'all' | 'pending'>('all');
   const [selectedPosts, setSelectedPosts] = useState<string[]>([]);
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
@@ -247,6 +293,15 @@ export default function ContentReview() {
       ).length,
     [postsWithContext, projects],
   );
+
+  // False when nothing is filtered out, so an empty list means nothing is awaiting review.
+  const hasActiveFilters =
+    searchQuery !== '' ||
+    statusFilter !== 'all' ||
+    clientFilter !== 'all' ||
+    projectFilter !== 'all' ||
+    platformFilter !== 'all' ||
+    reviewFilter !== 'all';
 
   // Get unique values for filters
   const uniqueClients = useMemo(() =>
@@ -660,13 +715,7 @@ export default function ContentReview() {
             </div>
           ))}
 
-          {filteredPosts.length === 0 && (
-            <div className="col-span-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-12 text-center">
-              <Search className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-600" />
-              <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">No posts found</p>
-              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Try adjusting your filters</p>
-            </div>
-          )}
+          {filteredPosts.length === 0 && <EmptyPosts hasActiveFilters={hasActiveFilters} />}
         </div>
       )}
 
@@ -781,12 +830,7 @@ export default function ContentReview() {
             </table>
           </div>
 
-          {filteredPosts.length === 0 && (
-            <div className="p-12 text-center">
-              <Search className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-600" />
-              <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">No posts found</p>
-            </div>
-          )}
+          {filteredPosts.length === 0 && <EmptyPosts hasActiveFilters={hasActiveFilters} tight />}
         </div>
       )}
 
@@ -937,13 +981,7 @@ export default function ContentReview() {
             </div>
           ))}
 
-          {filteredPosts.length === 0 && (
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-12 text-center">
-              <Search className="mx-auto h-12 w-12 text-neutral-400 dark:text-neutral-600" />
-              <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">No posts found</p>
-              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Try adjusting your filters</p>
-            </div>
-          )}
+          {filteredPosts.length === 0 && <EmptyPosts hasActiveFilters={hasActiveFilters} />}
         </div>
       )}
 
