@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 
-export type ProjectStatus = 'draft' | 'generating' | 'qa' | 'ready' | 'exported' | 'delivered' | 'error';
+export type ProjectStatus = 'draft' | 'generating' | 'qa' | 'ready' | 'exported' | 'delivered' | 'error' | 'archived';
 
 interface StatusProgressBarProps {
   status: ProjectStatus;
@@ -18,6 +18,7 @@ const STATUS_LABELS: Record<ProjectStatus, string> = {
   exported: 'Exported',
   delivered: 'Delivered',
   error: 'Error',
+  archived: 'Archived',
 };
 
 export function StatusProgressBar({ status, size = 'md', showLabels = false }: StatusProgressBarProps) {

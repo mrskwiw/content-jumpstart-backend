@@ -11,6 +11,7 @@ export const ProjectStatusSchema = z.enum([
   'exported',
   'delivered',
   'error',
+  'archived',
 ]);
 export type ProjectStatus = z.infer<typeof ProjectStatusSchema>;
 

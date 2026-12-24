@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { ROUTES } from '@/config/routes';
 import {
   ArrowLeft,
@@ -31,6 +32,10 @@ import { StatusProgressBar } from '@/components/ui/StatusProgressBar';
 import { ProjectCostSummary, RunCostBreakdown } from '@/components/costs';
 import type { PostDraft, Project, Run, ProjectStatus } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
+import { EditProjectDialog } from '@/components/projects/EditProjectDialog';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
+import { Button } from '@/components/ui/Button';
+import { cloneName, projectActionError } from '@/utils/projectActions';
 import { PostViewDialog } from '@/components/projects/PostViewDialog';
 import { RegeneratePostDialog } from '@/components/projects/RegeneratePostDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
@@ -58,6 +63,8 @@ export default function ProjectDetail() {
   const [templateFilter, setTemplateFilter] = useState<string>('all');
   const [viewingPostId, setViewingPostId] = useState<string | null>(null);
   const [regeneratingPost, setRegeneratingPost] = useState<PostWithMeta | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const queryClient = useQueryClient();
 
   // Fetch project data
@@ -101,6 +108,44 @@ export default function ProjectDetail() {
     queryKey: ['runs', projectId],
     queryFn: () => runsApi.listByProject(projectId!),
     enabled: !!projectId,
+  });
+
+  const cloneMutation = useMutation({
+    mutationFn: (source: Project) =>
+      projectsApi.create({
+        clientId: source.clientId,
+        name: cloneName(source.name),
+        templates: source.templates ?? [],
+        templateQuantities: source.templateQuantities
+          ? Object.fromEntries(Object.entries(source.templateQuantities).map(([k, v]) => [Number(k), v]))
+          : undefined,
+        numPosts: source.numPosts ?? undefined,
+        platforms: source.platforms ?? [],
+        targetPlatform: source.targetPlatform ?? undefined,
+        tone: source.tone ?? undefined,
+      }),
+    onSuccess: (created) => {
+      toast.success('Project cloned');
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      navigate(ROUTES.PROJECT_DETAIL(created.id));
+    },
+    onError: (error: unknown) => {
+      toast.error(projectActionError(error, 'Could not clone the project. Please try again.'));
+    },
+  });
+
+  // Archive = status 'archived' (NOT DELETE, which hard-deletes the project and its data).
+  const archiveMutation = useMutation({
+    mutationFn: (id: string) => projectsApi.update(id, { status: 'archived' }),
+    onSuccess: () => {
+      toast.success('Project archived');
+      setArchiveOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      navigate(ROUTES.PROJECTS);
+    },
+    onError: (error: unknown) => {
+      toast.error(projectActionError(error, 'Could not archive the project. Please try again.'));
+    },
   });
 
   // Derived data — memoized BEFORE any early return so the hook order stays stable
@@ -234,6 +279,35 @@ export default function ProjectDetail() {
         </div>
       )}
 
+      {editOpen && <EditProjectDialog project={project} open onOpenChange={setEditOpen} />}
+      {archiveOpen && (
+        <AccessibleOverlay
+          open
+          onClose={() => setArchiveOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-neutral-900">
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              Archive this project?
+            </OverlayTitle>
+            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+              &quot;{project.name}&quot; will be hidden from the default Projects list. Its posts and
+              deliverables are kept, and you can still find it by filtering Projects by status
+              &quot;archived&quot;. There is no one-click restore yet, so ask support if you need it
+              reactivated.
+            </p>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setArchiveOpen(false)} disabled={archiveMutation.isPending}>
+                Cancel
+              </Button>
+              <Button variant="danger" loading={archiveMutation.isPending} onClick={() => archiveMutation.mutate(project.id)}>
+                Archive project
+              </Button>
+            </div>
+          </div>
+        </AccessibleOverlay>
+      )}
+
       {/* Project Header Card */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-sm">
         <div className="flex items-start justify-between">
@@ -265,19 +339,28 @@ export default function ProjectDetail() {
 
           {/* Quick Actions */}
           <div className="flex items-center gap-2">
-            <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+            <button
+              type="button"
+              onClick={() => setEditOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+            >
               <Edit className="h-4 w-4" />
               Edit
             </button>
-            <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+            <button
+              type="button"
+              onClick={() => cloneMutation.mutate(project)}
+              disabled={cloneMutation.isPending}
+              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
+            >
               <Copy className="h-4 w-4" />
               Clone
             </button>
-            <button className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
-              <Download className="h-4 w-4" />
-              Generate Report
-            </button>
-            <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+            >
               <Archive className="h-4 w-4" />
               Archive
             </button>

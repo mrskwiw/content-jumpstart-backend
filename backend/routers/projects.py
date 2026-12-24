@@ -92,6 +92,10 @@ async def list_projects(
     # Apply filters
     if status:
         query = query.filter(Project.status == status)
+    else:
+        # #328: archived projects are hidden from the default view; request them explicitly
+        # with status=archived.
+        query = query.filter(Project.status != "archived")
     if client_id:
         query = query.filter(Project.client_id == client_id)
     term = (search or "").strip()

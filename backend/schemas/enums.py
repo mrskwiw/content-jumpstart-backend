@@ -41,6 +41,7 @@ class ProjectStatus(str, Enum):
     EXPORTED = "exported"
     DELIVERED = "delivered"
     ERROR = "error"
+    ARCHIVED = "archived"
 
 
 class DeliverableStatus(str, Enum):

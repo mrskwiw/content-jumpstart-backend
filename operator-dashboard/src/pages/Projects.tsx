@@ -215,7 +215,7 @@ export default function Projects() {
                   onChange={(e) => setStatus(e.target.value as ProjectStatus | '')}
                 >
                   <option value="">All statuses</option>
-                  {['draft', 'ready', 'generating', 'qa', 'exported', 'delivered', 'error'].map((s) => (
+                  {['draft', 'ready', 'generating', 'qa', 'exported', 'delivered', 'error', 'archived'].map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>

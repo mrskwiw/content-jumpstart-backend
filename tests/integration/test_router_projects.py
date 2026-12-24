@@ -203,6 +203,32 @@ class TestListProjects:
         assert ids(search="zebra", client_id=client_for_user_a.id) == set()
         assert ids(search="  ") >= {alpha.id, beta.id}  # blank search = no filter
 
+    def test_archived_projects_hidden_from_default_list(
+        self, client, db_session, auth_headers_user_a, test_user_a, client_for_user_a
+    ):
+        """#328: PATCH status=archived is accepted; archived projects leave the default list
+        but are still reachable with an explicit status filter."""
+        proj = Project(
+            **create_test_project(
+                name="Old Campaign", client_id=client_for_user_a.id, user_id=test_user_a.id
+            )
+        )
+        db_session.add(proj)
+        db_session.commit()
+
+        resp = client.patch(
+            f"/api/projects/{proj.id}", json={"status": "archived"}, headers=auth_headers_user_a
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "archived"
+
+        default = client.get("/api/projects/", headers=auth_headers_user_a).json()["items"]
+        assert proj.id not in {p["id"] for p in default}
+        filtered = client.get(
+            "/api/projects/", params={"status": "archived"}, headers=auth_headers_user_a
+        ).json()["items"]
+        assert proj.id in {p["id"] for p in filtered}
+
     def test_list_projects_search_too_long(self, client, auth_headers_user_a):
         resp = client.get(
             "/api/projects/", params={"search": "x" * 201}, headers=auth_headers_user_a
