@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
   Search,
   Filter,
@@ -7,9 +8,7 @@ import {
   List,
   Maximize2,
   CheckCircle2,
-  AlertCircle,
   RefreshCw,
-  Download,
   Edit2,
   Save,
   X,
@@ -18,40 +17,33 @@ import {
 import { postsApi } from '@/api/posts';
 import { projectsApi } from '@/api/projects';
 import { clientsApi } from '@/api/clients';
+import { generatorApi } from '@/api/generator';
+import { getHttpStatus } from '@/api/errors';
 import PostReviewPanel from '@/components/review/PostReviewPanel';
+import { PostFullViewDialog } from '@/components/review/PostFullViewDialog';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
+import { Button } from '@/components/ui/Button';
 import { PostVisualButton } from '@/components/media/PostVisualButton';
 import { ImagePostBadge } from '@/components/media/ImagePostBadge';
-import { displayContent } from '@/utils/postFormat';
-import { approvalBadge } from '@/pages/contentReviewHelpers';
-import type { PostDraft, Project, Client } from '@/types/domain';
+import { displayContent, isImagePost } from '@/utils/postFormat';
+import {
+  approvalBadge,
+  approvalSummary,
+  approvePosts,
+  groupByProject,
+  regenerationCost,
+  resultsCountLabel,
+  reviewActionError,
+  type PostWithContext,
+  type StatusFilter,
+} from '@/pages/contentReviewHelpers';
+import type { PostDraft, Project, Client, Run } from '@/types/domain';
 import type { PaginatedResponse } from '@/types/pagination';
 
 type ViewMode = 'grid' | 'list' | 'full';
-type StatusFilter = 'all' | 'pending' | 'approved' | 'flagged' | 'archived';
-
-interface PostWithContext {
-  id: string;
-  content: string;
-  projectId: string;
-  projectName?: string;
-  clientName?: string;
-  platform?: string;
-  templateId?: string | null;
-  wordCount?: number;
-  status?: string;
-  // Team review/approval state (COLLAB-01): 'pending' | 'approved' | 'rejected', or null when
-  // the post was never submitted for review. Comes from the batched posts-list payload.
-  approvalStatus?: string | null;
-  // MEDIA-WIZARD-02: 'image' for an image post.
-  postFormat?: string | null;
-  createdAt?: string;
-  isEditing?: boolean;
-  // MEDIA-WIZARD-01: the chosen visual (a media asset id), or null.
-  mediaAssetId?: string | null;
-  imageAltText?: string | null;
-}
 
 export default function ContentReview() {
+  const queryClient = useQueryClient();
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -62,6 +54,10 @@ export default function ContentReview() {
   const [selectedPosts, setSelectedPosts] = useState<string[]>([]);
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [fullViewPost, setFullViewPost] = useState<PostWithContext | null>(null);
+  // Posts awaiting the regenerate confirm (regeneration spends credits).
+  const [regenTargets, setRegenTargets] = useState<PostWithContext[] | null>(null);
 
   // Fetch data
   const { data: postsResponse, isError: postsError } = useQuery<PaginatedResponse<PostDraft>>({
@@ -84,17 +80,74 @@ export default function ContentReview() {
   const posts: PostDraft[] = postsResponse?.items ?? [];
   const projects: Project[] = projectsResponse?.items ?? [];
 
-  // Mock update mutation (replace with actual API call)
+  const refreshPosts = () => queryClient.invalidateQueries({ queryKey: ['posts'] });
+
   const updatePostMutation = useMutation({
-    mutationFn: async ({ postId, content }: { postId: string; content: string }) => {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 500));
-      return { id: postId, content };
-    },
+    mutationFn: ({ postId, content }: { postId: string; content: string }) =>
+      postsApi.update(postId, { content }),
+    onMutate: () => setSaveError(null),
     onSuccess: () => {
-      // No cache invalidation needed - posts are never cached
       setEditingPostId(null);
       setEditContent('');
+      toast.success('Post saved');
+      void refreshPosts();
+    },
+    onError: (error: unknown) => {
+      // Keep the editor open (and the unsaved text) so nothing is lost.
+      setSaveError(reviewActionError(error, 'Could not save the post. Try again.'));
+    },
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: (targets: PostWithContext[]) => approvePosts(targets),
+    onSuccess: (result) => {
+      if (result.ok === 0 && result.failed === 0) {
+        toast.info('Already approved');
+      } else if (result.failed > 0) {
+        toast.error(approvalSummary(result));
+      } else {
+        toast.success(approvalSummary(result));
+      }
+      setSelectedPosts([]);
+      void refreshPosts();
+    },
+  });
+
+  // One regenerate call per project (the endpoint takes a single project_id). A failed call
+  // doesn't hide the projects already regenerated (and charged); a 429 stops the rest.
+  const regenerateMutation = useMutation({
+    mutationFn: async (targets: PostWithContext[]): Promise<{ runs: Run[]; error: unknown; projects: number }> => {
+      const groups = groupByProject(targets);
+      const runs: Run[] = [];
+      let error: unknown = null;
+      for (const [projectId, group] of groups) {
+        try {
+          runs.push(await generatorApi.regenerate({ projectId, postIds: group.map(p => p.id) }));
+        } catch (err) {
+          error = error ?? err;
+          if (getHttpStatus(err) === 429) break;
+        }
+      }
+      return { runs, error, projects: groups.size };
+    },
+    onSuccess: ({ runs, error, projects }) => {
+      if (error !== null) {
+        const message = reviewActionError(error, 'Could not regenerate the posts. Try again.');
+        toast.error(runs.length > 0 ? `${message} (${runs.length} of ${projects} projects regenerated)` : message);
+      } else if (runs.some(run => run.status === 'failed' || run.status === 'partial')) {
+        toast.error('Some posts could not be regenerated. Any credits charged for them are refunded.');
+      } else if (runs.some(run => run.status === 'running' || run.status === 'pending')) {
+        toast.info(
+          'This regeneration is still being confirmed. Check the posts again in a few minutes before regenerating them.'
+        );
+      } else {
+        toast.success('Regeneration finished. Review the posts to see the new versions.');
+      }
+    },
+    onSettled: () => {
+      setRegenTargets(null);
+      setSelectedPosts([]);
+      void refreshPosts();
     },
   });
 
@@ -212,6 +265,7 @@ export default function ContentReview() {
   const handleStartEdit = (post: PostWithContext) => {
     setEditingPostId(post.id);
     setEditContent(post.content);
+    setSaveError(null);
   };
 
   const handleSaveEdit = () => {
@@ -223,6 +277,7 @@ export default function ContentReview() {
   const handleCancelEdit = () => {
     setEditingPostId(null);
     setEditContent('');
+    setSaveError(null);
   };
 
   // Handle selection
@@ -240,21 +295,28 @@ export default function ContentReview() {
     }
   };
 
-  // Bulk actions
+  // Bulk actions. Flag and Export were removed: there is no endpoint to flag a post or to
+  // export a selection of posts (deliverable export is per project, in the wizard).
+  const selectedPostObjects = postsWithContext.filter(post => selectedPosts.includes(post.id));
+
   const handleBulkApprove = () => {
-    setSelectedPosts([]);
+    approveMutation.mutate(selectedPostObjects);
   };
 
-  const handleBulkFlag = () => {
-    setSelectedPosts([]);
-  };
-
+  // Image posts can't be regenerated as text (the backend refuses them), so they are left out.
   const handleBulkRegenerate = () => {
-    setSelectedPosts([]);
+    const targets = selectedPostObjects.filter(post => !isImagePost(post));
+    if (targets.length === 0) {
+      toast.error("Image posts can't be regenerated. Edit the caption instead.");
+      return;
+    }
+    setRegenTargets(targets);
   };
 
-  const handleBulkExport = () => {
-  };
+  const skippedImagePosts = regenTargets
+    ? selectedPostObjects.filter(post => isImagePost(post)).length
+    : 0;
+  const regenCost = regenTargets ? regenerationCost(regenTargets) : 0;
 
   return (
     <div className="space-y-6">
@@ -319,6 +381,8 @@ export default function ContentReview() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setViewMode('grid')}
+              aria-label="Grid view"
+              aria-pressed={viewMode === 'grid'}
               className={`rounded-lg p-2 ${
                 viewMode === 'grid'
                   ? 'bg-primary-100 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
@@ -329,6 +393,8 @@ export default function ContentReview() {
             </button>
             <button
               onClick={() => setViewMode('list')}
+              aria-label="List view"
+              aria-pressed={viewMode === 'list'}
               className={`rounded-lg p-2 ${
                 viewMode === 'list'
                   ? 'bg-primary-100 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
@@ -339,6 +405,8 @@ export default function ContentReview() {
             </button>
             <button
               onClick={() => setViewMode('full')}
+              aria-label="Full view"
+              aria-pressed={viewMode === 'full'}
               className={`rounded-lg p-2 ${
                 viewMode === 'full'
                   ? 'bg-primary-100 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
@@ -409,31 +477,19 @@ export default function ContentReview() {
           <div className="flex items-center gap-2">
             <button
               onClick={handleBulkApprove}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 dark:bg-emerald-500 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 dark:hover:bg-emerald-600"
+              disabled={approveMutation.isPending}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 dark:bg-emerald-500 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 dark:hover:bg-emerald-600 disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />
               Approve
             </button>
             <button
-              onClick={handleBulkFlag}
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
-            >
-              <AlertCircle className="h-4 w-4" />
-              Flag
-            </button>
-            <button
               onClick={handleBulkRegenerate}
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+              disabled={regenerateMutation.isPending}
+              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50"
             >
               <RefreshCw className="h-4 w-4" />
               Regenerate
-            </button>
-            <button
-              onClick={handleBulkExport}
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
-            >
-              <Download className="h-4 w-4" />
-              Export
             </button>
           </div>
         </div>
@@ -442,7 +498,7 @@ export default function ContentReview() {
       {/* Results Count */}
       <div className="flex items-center justify-between text-sm text-neutral-600 dark:text-neutral-400">
         <span>
-          Showing {filteredPosts.length} post{filteredPosts.length !== 1 ? 's' : ''} needing review
+          {resultsCountLabel(filteredPosts.length, statusFilter)}
         </span>
         {viewMode === 'list' && (
           <button
@@ -460,6 +516,7 @@ export default function ContentReview() {
           {filteredPosts.map((post) => (
             <div
               key={post.id}
+              data-testid="review-card"
               className={`rounded-lg border bg-white dark:bg-neutral-900 p-4 transition-shadow hover:shadow-md ${
                 selectedPosts.includes(post.id) ? 'border-primary-500 dark:border-primary-400 ring-2 ring-primary-200 dark:ring-primary-800' : 'border-neutral-200 dark:border-neutral-700'
               }`}
@@ -502,6 +559,9 @@ export default function ContentReview() {
                     className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-2 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
                     rows={8}
                   />
+                  {saveError && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400">{saveError}</p>
+                  )}
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleSaveEdit}
@@ -548,7 +608,10 @@ export default function ContentReview() {
                       <Edit2 className="h-3 w-3" />
                       Edit
                     </button>
-                    <button className="inline-flex items-center gap-1 text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
+                    <button
+                      onClick={() => setFullViewPost(post)}
+                      className="inline-flex items-center gap-1 text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+                    >
                       <Eye className="h-3 w-3" />
                       View Full
                     </button>
@@ -557,13 +620,20 @@ export default function ContentReview() {
                     />
                   </div>
                   <div className="flex items-center gap-2">
-                    {post.status === 'pending' && (
-                      <button className="text-xs text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300">
+                    {post.status !== 'approved' && (
+                      <button
+                        onClick={() => approveMutation.mutate([post])}
+                        disabled={approveMutation.isPending}
+                        className="text-xs text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 disabled:opacity-50"
+                      >
                         Approve
                       </button>
                     )}
-                    {post.status === 'flagged' && (
-                      <button className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300">
+                    {post.status === 'flagged' && !isImagePost(post) && (
+                      <button
+                        onClick={() => setRegenTargets([post])}
+                        className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300"
+                      >
                         <RefreshCw className="h-3 w-3" />
                         Regen
                       </button>
@@ -679,7 +749,10 @@ export default function ContentReview() {
                         >
                           Edit
                         </button>
-                        <button className="text-sm text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">
+                        <button
+                          onClick={() => setFullViewPost(post)}
+                          className="text-sm text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+                        >
                           View
                         </button>
                       </div>
@@ -767,6 +840,9 @@ export default function ContentReview() {
                     className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 p-3 text-sm focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400"
                     rows={12}
                   />
+                  {saveError && (
+                    <p role="alert" className="text-sm text-red-600 dark:text-red-400">{saveError}</p>
+                  )}
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleSaveEdit}
@@ -814,8 +890,11 @@ export default function ContentReview() {
                     <PostVisualButton
                       post={{ id: post.id, content: post.content, targetPlatform: post.platform, mediaAssetId: post.mediaAssetId, imageAltText: post.imageAltText }}
                     />
-                    {post.status === 'flagged' && (
-                      <button className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800">
+                    {post.status === 'flagged' && !isImagePost(post) && (
+                      <button
+                        onClick={() => setRegenTargets([post])}
+                        className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                      >
                         <RefreshCw className="h-4 w-4" />
                         Regenerate
                       </button>
@@ -823,15 +902,13 @@ export default function ContentReview() {
                   </div>
                   <div className="flex items-center gap-2">
                     {post.status !== 'approved' && (
-                      <button className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 dark:bg-emerald-500 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 dark:hover:bg-emerald-600">
+                      <button
+                        onClick={() => approveMutation.mutate([post])}
+                        disabled={approveMutation.isPending}
+                        className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 dark:bg-emerald-500 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 dark:hover:bg-emerald-600 disabled:opacity-50"
+                      >
                         <CheckCircle2 className="h-4 w-4" />
                         Approve
-                      </button>
-                    )}
-                    {post.status !== 'flagged' && (
-                      <button className="inline-flex items-center gap-2 rounded-lg border border-red-300 dark:border-red-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">
-                        <AlertCircle className="h-4 w-4" />
-                        Flag
                       </button>
                     )}
                   </div>
@@ -848,6 +925,56 @@ export default function ContentReview() {
             </div>
           )}
         </div>
+      )}
+
+      <PostFullViewDialog
+        post={fullViewPost}
+        open={fullViewPost !== null}
+        onOpenChange={(open) => {
+          if (!open) setFullViewPost(null);
+        }}
+      />
+
+      {regenTargets && (
+        <AccessibleOverlay
+          open
+          onClose={() => {
+            if (!regenerateMutation.isPending) setRegenTargets(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-neutral-900">
+            <OverlayTitle className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {regenTargets.length === 1 ? 'Regenerate this post?' : `Regenerate ${regenTargets.length} posts?`}
+            </OverlayTitle>
+            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+              This replaces the current text with a new version and uses{' '}
+              <span className="font-medium">{regenCost} credits</span>.
+            </p>
+            {skippedImagePosts > 0 && (
+              <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+                {skippedImagePosts} image {skippedImagePosts === 1 ? 'post is' : 'posts are'} left out: edit
+                the caption instead.
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setRegenTargets(null)}
+                disabled={regenerateMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={regenerateMutation.isPending}
+                onClick={() => regenerateMutation.mutate(regenTargets)}
+              >
+                Regenerate ({regenCost} credits)
+              </Button>
+            </div>
+          </div>
+        </AccessibleOverlay>
       )}
     </div>
   );
