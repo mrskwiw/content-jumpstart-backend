@@ -53,6 +53,20 @@ from src.utils.response_cache import ResponseCache
 import hashlib
 import json
 
+
+def _friendly_failure_detail(label: str, credit_cost: int) -> str:
+    """Build the user-facing message for a failed research run (never exposes exception text).
+
+    Args:
+        label: Display name of the tool (or its id as a fallback).
+        credit_cost: Credits that were refunded for the run.
+
+    Returns:
+        A short sentence telling the user the run failed and credits were refunded.
+    """
+    return f"{label} failed. Your {credit_cost} credits were refunded. Please try again."
+
+
 router = APIRouter()
 
 # PERFORMANCE: Research result caching (Phase 3 optimization)
@@ -982,7 +996,7 @@ async def run_research(
             # Otherwise it's a server error (500)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Research tool execution failed: {error_msg}",
+                detail=_friendly_failure_detail(tool.label, get_research_tool_cost(input.tool)),
             )
 
         # Auto-save competitors to client profile if determine_competitors tool was run
@@ -1058,7 +1072,10 @@ async def run_research(
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Research execution failed: {str(e)}",
+            detail=_friendly_failure_detail(
+                tool.label if tool is not None else input.tool,
+                get_research_tool_cost(input.tool),
+            ),
         )
 
 

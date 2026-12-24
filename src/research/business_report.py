@@ -21,6 +21,24 @@ from .base import ResearchTool
 from .validation_mixin import CommonValidationMixin
 
 
+def _star_count(rating: Any) -> int:
+    """Convert a review rating of any type into a star count.
+
+    Google Maps ratings arrive as floats (4.5), strings, or missing.
+
+    Args:
+        rating: Raw rating value from the review payload.
+
+    Returns:
+        ``int(round(float(rating)))`` clamped to 0..5; 0 for None or unparsable values.
+    """
+    try:
+        value = int(round(float(rating)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(0, min(5, value))
+
+
 class BusinessReportTool(ResearchTool, CommonValidationMixin):
     """Business report generator for company analysis
 
@@ -440,7 +458,7 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
 
         formatted = []
         for i, review in enumerate(reviews, 1):
-            rating_stars = "⭐" * review.get("rating", 0)
+            rating_stars = "⭐" * _star_count(review.get("rating"))
             formatted.append(
                 f"{i}. {rating_stars} ({review.get('rating', 'N/A')}/5) - {review.get('author', 'Anonymous')}\n"
                 f"   \"{review.get('text', 'No review text')}\""
