@@ -179,4 +179,59 @@ describe('Clients Page', () => {
     expect(await screen.findByText('No archived clients')).toBeInTheDocument();
     expect(screen.queryByText(/add your first client/i)).not.toBeInTheDocument();
   });
+
+  describe('status filter and loading state (issue-024, issue-053)', () => {
+    const mockProjects = (items: Array<{ id: string; clientId: string; status: string }>) =>
+      jest.mocked(projectsApi.projectsApi.list).mockResolvedValue({
+        items: items.map((i) => ({ ...i, name: 'P', platforms: [], createdAt: new Date().toISOString() })),
+        total: items.length,
+        page: 1,
+        pageSize: 100,
+        totalPages: 1,
+      } as never);
+
+    it('Active shows clients with ongoing work, Inactive shows the rest', async () => {
+      // Acme has a generating project (active); StartupXYZ has none (inactive).
+      renderWithProviders(<Clients />);
+      await screen.findByText('Acme Corp');
+      const select = screen.getByRole('combobox', { name: /filter by status/i });
+
+      fireEvent.change(select, { target: { value: 'active' } });
+      await waitFor(() => expect(screen.queryByText('StartupXYZ')).not.toBeInTheDocument());
+      expect(screen.getByText('Acme Corp')).toBeInTheDocument();
+
+      fireEvent.change(select, { target: { value: 'inactive' } });
+      await waitFor(() => expect(screen.queryByText('Acme Corp')).not.toBeInTheDocument());
+      expect(screen.getByText('StartupXYZ')).toBeInTheDocument();
+      expect(screen.queryByText(/no clients found/i)).not.toBeInTheDocument();
+    });
+
+    it('the Status column renders a text label per row', async () => {
+      renderWithProviders(<Clients />);
+      await screen.findByText('Acme Corp');
+      const rows = screen.getAllByRole('row');
+      expect(rows.find((r) => r.textContent?.includes('Acme Corp'))).toHaveTextContent(/active/i);
+      expect(rows.find((r) => r.textContent?.includes('StartupXYZ'))).toHaveTextContent(/inactive/i);
+    });
+
+    it('does not label clients active/inactive when project metrics failed to load', async () => {
+      jest.mocked(projectsApi.projectsApi.list).mockRejectedValue(new Error('boom'));
+      renderWithProviders(<Clients />);
+      await screen.findByText('Acme Corp');
+      const rows = screen.getAllByRole('row');
+      expect(rows.find((r) => r.textContent?.includes('Acme Corp'))).not.toHaveTextContent(/inactive/i);
+    });
+
+    it('shows a loading state, not the empty state, while the list loads', async () => {
+      let resolve!: (v: never[]) => void;
+      jest.mocked(clientsApi.clientsApi.list).mockReturnValue(new Promise((r) => { resolve = r as never; }));
+      mockProjects([]);
+      renderWithProviders(<Clients />);
+      expect(await screen.findByText(/loading clients/i)).toBeInTheDocument();
+      expect(screen.queryByText(/no clients found/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/add your first client/i)).not.toBeInTheDocument();
+      resolve([]);
+      expect(await screen.findByText(/no clients found/i)).toBeInTheDocument();
+    });
+  });
 });

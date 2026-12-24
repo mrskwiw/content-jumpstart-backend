@@ -30,7 +30,8 @@ interface ClientWithMetrics {
   id: string;
   name: string;
   email?: string;
-  status?: string;
+  /** Derived: 'active' when the client has ongoing projects; undefined when metrics are unavailable. */
+  status?: 'active' | 'inactive';
   tags?: string[];
   totalProjects: number;
   activeProjects: number;
@@ -122,14 +123,17 @@ export default function Clients() {
         id: client.id,
         name: client.name,
         email: client.email || undefined,
-                        totalProjects: clientProjects.length,
+        // The API has no client status; "active" matches the Active Clients stat
+        // (ongoing work). Unknown while the project metrics are unavailable.
+        status: metricsFailed ? undefined : activeProjects > 0 ? 'active' : 'inactive',
+        totalProjects: clientProjects.length,
         activeProjects,
         completedProjects,
         totalRevenue,
         lastActivity: lastProjectActivity(clientProjects),
       };
     });
-  }, [clients, projects]);
+  }, [clients, projects, metricsFailed]);
 
   // Apply filters and search
   const filteredClients = useMemo(() => {
@@ -185,6 +189,7 @@ export default function Clients() {
 
   // Calculate summary stats
   // Totals come from the full list, not the search/status-filtered view (Bug #307).
+  const clientsLoading = clientsQuery.isLoading;
   const totalClients = clientsWithMetrics.length;
   const activeClients = clientsWithMetrics.filter(c => c.activeProjects > 0).length;
   const avgProjectsPerClient = totalClients > 0
@@ -247,7 +252,7 @@ export default function Clients() {
               </div>
               <div>
                 <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Total Clients</div>
-                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{totalClients}</div>
+                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{clientsLoading ? UNAVAILABLE : totalClients}</div>
               </div>
             </div>
           </CardContent>
@@ -261,7 +266,7 @@ export default function Clients() {
               </div>
               <div>
                 <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Active Clients</div>
-                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{metric(activeClients)}</div>
+                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{clientsLoading ? UNAVAILABLE : metric(activeClients)}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">with ongoing work</div>
               </div>
             </div>
@@ -276,7 +281,7 @@ export default function Clients() {
               </div>
               <div>
                 <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">Avg Projects</div>
-                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{metric(avgProjectsPerClient)}</div>
+                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{clientsLoading ? UNAVAILABLE : metric(avgProjectsPerClient)}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">per client</div>
               </div>
             </div>
@@ -349,7 +354,15 @@ export default function Clients() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredClients.length === 0 ? (
+              {clientsLoading ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-12">
+                    <p role="status" className="text-sm text-neutral-500 dark:text-neutral-400">
+                      Loading clients…
+                    </p>
+                  </TableCell>
+                </TableRow>
+              ) : filteredClients.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-12">
                     <div className="flex flex-col items-center">
@@ -403,7 +416,7 @@ export default function Clients() {
                         ${client.status === 'active' ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-500 dark:text-neutral-400'}
                       `}>
                         <span className={`h-2 w-2 rounded-full ${client.status === 'active' ? 'bg-emerald-500' : 'bg-neutral-400'}`}></span>
-                        {client.status}
+                        {client.status === 'active' ? 'Active' : client.status === 'inactive' ? 'Inactive' : UNAVAILABLE}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -499,7 +512,7 @@ export default function Clients() {
       </Card>
 
       {/* Results Count */}
-      {filteredClients.length > 0 && (
+      {!clientsLoading && filteredClients.length > 0 && (
         <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center">
           Showing {filteredClients.length} of {clientsWithMetrics.length} client{clientsWithMetrics.length !== 1 ? 's' : ''}
         </div>
