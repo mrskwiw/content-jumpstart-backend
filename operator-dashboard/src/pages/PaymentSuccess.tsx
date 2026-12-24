@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { stripeApi } from '@/api/stripe';
 
@@ -46,7 +46,29 @@ export default function PaymentSuccess() {
   if (!sessionId) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <p className="text-neutral-600 dark:text-neutral-400">Invalid payment link.</p>
+        <div className="text-center">
+          <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            No payment to show
+          </h1>
+          <p className="text-neutral-600 dark:text-neutral-400 mb-4">
+            This page needs a payment link from checkout. If you just paid, your credits will
+            appear in your balance shortly.
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <Link
+              to="/dashboard"
+              className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              Go to Dashboard
+            </Link>
+            <Link
+              to="/dashboard/settings?tab=credits"
+              className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              View Credits
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
