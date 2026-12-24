@@ -11548,6 +11548,33 @@
         ]
       }
     },
+    "/api/stripe/config": {
+      "get": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Get Stripe Config",
+        "description": "Whether payments are available on this instance (no secrets are exposed).",
+        "operationId": "get_stripe_config_api_stripe_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StripeConfigResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
     "/api/stripe/checkout": {
       "post": {
         "tags": [
@@ -21056,6 +21083,20 @@
         ],
         "title": "StoryUsageResponse",
         "description": "Schema for story usage response"
+      },
+      "StripeConfigResponse": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "StripeConfigResponse",
+        "description": "Public payments availability flag; never carries keys."
       },
       "TeamMemberResponse": {
         "properties": {

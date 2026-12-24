@@ -15,7 +15,7 @@ jest.mock('@/api/credits', () => ({
   creditsApi: { getBalance: jest.fn(), getPackages: jest.fn(), getTransactions: jest.fn() },
 }));
 jest.mock('@/api/stripe', () => ({
-  stripeApi: { getPayments: jest.fn(), createCheckoutSession: jest.fn(), getBillingPortalUrl: jest.fn() },
+  stripeApi: { getPayments: jest.fn(), createCheckoutSession: jest.fn(), getBillingPortalUrl: jest.fn(), getConfig: jest.fn() },
 }));
 jest.mock('@/api/admin', () => ({
   adminApi: { listUsers: jest.fn(), grantCredits: jest.fn() },
@@ -39,6 +39,7 @@ describe('CreditsTab', () => {
     ]);
     credits.getTransactions.mockResolvedValue([]);
     stripe.getPayments.mockResolvedValue([]);
+    stripe.getConfig.mockResolvedValue({ enabled: true });
     admin.listUsers.mockResolvedValue([]);
   });
 
@@ -141,5 +142,35 @@ describe('CreditsTab', () => {
     // getApiErrorMessage reads the 429 body (with retry_after), not a missing `detail`.
     expect(await screen.findByText(/too many requests/i)).toBeInTheDocument();
     expect(screen.queryByText(/failed to grant credits/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    credits.getBalance.mockResolvedValue({ balance: 5, total_purchased: 5, total_used: 1, is_enterprise: false, custom_credit_rate: null });
+    credits.getPackages.mockResolvedValue([
+      { id: 'p1', name: 'Starter', credits: 100, price_usd: 10, package_type: 'package', is_active: true, rate_per_credit: 0.1, description: null },
+    ]);
+    credits.getTransactions.mockResolvedValue([]);
+    stripe.getPayments.mockResolvedValue([]);
+  });
+
+  it('disables Purchase and says why when the server reports payments disabled', async () => {
+    stripe.getConfig.mockResolvedValue({ enabled: false });
+    const user = userEvent.setup();
+    render(<CreditsTab isSuperAdmin={false} />);
+    expect(await screen.findByText('Payments are not configured on this server')).toBeInTheDocument();
+    await user.click(await screen.findByRole('checkbox'));
+    expect(screen.getByRole('button', { name: /purchase/i })).toBeDisabled();
+  });
+
+  it('leaves Purchase available when payments are enabled', async () => {
+    stripe.getConfig.mockResolvedValue({ enabled: true });
+    const user = userEvent.setup();
+    render(<CreditsTab isSuperAdmin={false} />);
+    await user.click(await screen.findByRole('checkbox'));
+    expect(screen.getByRole('button', { name: /purchase/i })).toBeEnabled();
+    expect(screen.queryByText('Payments are not configured on this server')).not.toBeInTheDocument();
   });
 });

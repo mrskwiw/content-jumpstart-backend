@@ -20,6 +20,11 @@ from backend.services import credit_service
 logger = logging.getLogger(__name__)
 
 
+def is_configured() -> bool:
+    """True when a Stripe secret key is set, i.e. payments can actually be taken."""
+    return bool((settings.STRIPE_SECRET_KEY or "").strip())
+
+
 def _get_stripe():
     """Get configured Stripe client. Logs mode on first call."""
     stripe.api_key = settings.STRIPE_SECRET_KEY

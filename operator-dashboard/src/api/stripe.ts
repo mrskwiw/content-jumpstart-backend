@@ -31,7 +31,16 @@ export interface PaymentHistoryItem {
   created_at: string;
 }
 
+export interface StripeConfig {
+  enabled: boolean;
+}
+
 export const stripeApi = {
+  async getConfig(): Promise<StripeConfig> {
+    const { data } = await apiClient.get('/api/stripe/config');
+    return data;
+  },
+
   async createCheckoutSession(req: CheckoutSessionRequest): Promise<CheckoutSessionResponse> {
     const { data } = await apiClient.post('/api/stripe/checkout', req);
     return data;

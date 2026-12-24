@@ -7,6 +7,7 @@ import type { User as AdminUser } from '@/api/admin';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { createCreditCheckout, createBillingPortalUrl } from '@/utils/checkout';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
+import { usePaymentsEnabled, PAYMENTS_OFF_MESSAGE } from '@/hooks/usePaymentsEnabled';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
   Coins, CreditCard, CheckCircle, AlertCircle, RefreshCw,
@@ -110,6 +111,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   // Refund-policy acknowledgement gates checkout (enforceability of "no refunds
   // once generation begins" — see /refund).
   const [refundAck, setRefundAck] = useState(false);
+  const { paymentsEnabled } = usePaymentsEnabled();
 
   // Each read shows its own failure (final review F2): a failed load must not read as
   // "Loading…" forever or as an empty list.
@@ -200,6 +202,9 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         {/* Credit Packages */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h2>
+          {!paymentsEnabled && (
+            <div role="status" className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-3 text-sm text-neutral-700 dark:text-neutral-300">{PAYMENTS_OFF_MESSAGE}</div>
+          )}
           {billingError && (
             <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-300">{billingError}</div>
           )}
@@ -238,7 +243,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                   <p className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">{pkg.credits.toLocaleString()} credits</p>
                   <p className="text-sm text-neutral-600 dark:text-neutral-400">${pkg.price_usd.toFixed(2)} (${pkg.rate_per_credit.toFixed(3)}/credit)</p>
                 </div>
-                <button disabled={!refundAck} title={!refundAck ? 'Please acknowledge the Refund Policy above to continue' : undefined} onClick={async () => { if (!refundAck) return; setBillingError(null); try { window.location.href = await createCreditCheckout(pkg.id, '/dashboard/settings?tab=credits'); } catch (err) { setBillingError(getApiErrorMessage(err, 'Failed to start checkout. Please try again.')); } }} className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed">
+                <button disabled={!refundAck || !paymentsEnabled} title={!paymentsEnabled ? PAYMENTS_OFF_MESSAGE : !refundAck ? 'Please acknowledge the Refund Policy above to continue' : undefined} onClick={async () => { if (!refundAck) return; setBillingError(null); try { window.location.href = await createCreditCheckout(pkg.id, '/dashboard/settings?tab=credits'); } catch (err) { setBillingError(getApiErrorMessage(err, 'Failed to start checkout. Please try again.')); } }} className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed">
                   <CreditCard className="h-4 w-4" />Purchase
                 </button>
               </div>

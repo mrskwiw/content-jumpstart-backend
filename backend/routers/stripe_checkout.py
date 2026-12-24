@@ -26,12 +26,19 @@ from backend.schemas.stripe_schemas import (
     CheckoutSessionResponse,
     PaymentHistoryItem,
     PaymentStatusResponse,
+    StripeConfigResponse,
 )
 from backend.services import stripe_service
 from backend.utils.http_rate_limiter import standard_limiter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.get("/config", response_model=StripeConfigResponse)
+async def get_stripe_config(current_user: User = Depends(get_current_user)):
+    """Whether payments are available on this instance (no secrets are exposed)."""
+    return StripeConfigResponse(enabled=stripe_service.is_configured())
 
 
 @router.post("/checkout", response_model=CheckoutSessionResponse)
@@ -53,6 +60,10 @@ async def create_checkout_session(
             status_code=400,
             detail="You must accept the Terms of Service and Refund Policy to purchase.",
         )
+
+    # Payments off (no STRIPE_SECRET_KEY): say so plainly instead of a misleading 502.
+    if not stripe_service.is_configured():
+        raise HTTPException(status_code=503, detail="Payments are not configured on this server")
 
     package = (
         db.query(CreditPackage)

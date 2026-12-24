@@ -5428,6 +5428,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stripe/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stripe Config
+         * @description Whether payments are available on this instance (no secrets are exposed).
+         */
+        get: operations["get_stripe_config_api_stripe_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stripe/checkout": {
         parameters: {
             query?: never;
@@ -8968,6 +8988,14 @@ export interface components {
              * Format: date-time
              */
             used_at: string;
+        };
+        /**
+         * StripeConfigResponse
+         * @description Public payments availability flag; never carries keys.
+         */
+        StripeConfigResponse: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** TeamMemberResponse */
         TeamMemberResponse: {
@@ -16627,6 +16655,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_stripe_config_api_stripe_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StripeConfigResponse"];
                 };
             };
         };

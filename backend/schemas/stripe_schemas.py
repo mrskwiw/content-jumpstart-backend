@@ -48,3 +48,9 @@ class BillingPortalRequest(BaseModel):
 
 class BillingPortalResponse(BaseModel):
     portal_url: str
+
+
+class StripeConfigResponse(BaseModel):
+    """Public payments availability flag; never carries keys."""
+
+    enabled: bool

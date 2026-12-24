@@ -7,6 +7,7 @@ import ThemeToggle from '@/components/ui/ThemeToggle';
 import PendingInvitesBadge from '@/components/layout/PendingInvitesBadge';
 import AIAssistantSidebar from '@/components/ui/AIAssistantSidebar';
 import { creditsApi } from '@/api/credits';
+import { usePaymentsEnabled, PAYMENTS_OFF_MESSAGE } from '@/hooks/usePaymentsEnabled';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { usePreferences, useAutoRefreshInterval } from '@/hooks/usePreferences';
@@ -56,6 +57,7 @@ export default function AppLayout() {
   const pollMs = useAutoRefreshInterval(30000);
 
   // Fetch credit balance — only when authenticated; never retried on a 4xx
+  const { paymentsEnabled } = usePaymentsEnabled();
   const { data: creditBalance } = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
@@ -116,6 +118,8 @@ export default function AppLayout() {
               variant="outline"
               size="sm"
               onClick={handleBuyCredits}
+              disabled={!paymentsEnabled}
+              title={paymentsEnabled ? undefined : PAYMENTS_OFF_MESSAGE}
               className="text-xs"
             >
               Buy Credits
