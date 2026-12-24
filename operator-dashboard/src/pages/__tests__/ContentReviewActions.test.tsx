@@ -333,13 +333,14 @@ describe('Dead actions are gone', () => {
 });
 
 describe('Regenerate outcomes', () => {
-  it('a failed run says the credits are refunded', async () => {
+  it('a failed run never claims a refund it cannot confirm', async () => {
     const user = userEvent.setup();
     api.post.mockResolvedValueOnce({ data: { ...RUN, status: 'failed' } });
     renderWithProviders(<ContentReview />);
     await user.click(within(await card('FLAGGED POST TWO')).getByRole('button', { name: /regen/i }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /regenerate \(/i }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/refunded/)));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/check your balance/i)));
+    expect(jest.mocked(toast.error).mock.calls[0][0]).not.toMatch(/(were|are) refunded/i);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -423,17 +424,38 @@ describe('Content Review helpers', () => {
 });
 
 describe('Failure copy and double-submit (#341)', () => {
-  it('a 500 on Regenerate says the regeneration failed and credits were refunded', async () => {
+  /** Clicks Regenerate on the flagged post with `api.post` rejecting, and returns the toast text. */
+  const regenerateRejecting = async (rejection: unknown): Promise<string> => {
     const user = userEvent.setup();
-    api.post.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'Regeneration failed: KeyError' } } });
+    api.post.mockRejectedValueOnce(rejection);
     renderWithProviders(<ContentReview />);
     await user.click(within(await card('FLAGGED POST TWO')).getByRole('button', { name: /regen/i }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /regenerate \(5 credits\)/i }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
-    const message = jest.mocked(toast.error).mock.calls[0][0] as string;
+    return jest.mocked(toast.error).mock.calls[0][0] as string;
+  };
+
+  it('a 500 on Regenerate does not claim a refund the server did not confirm', async () => {
+    const message = await regenerateRejecting({
+      response: { status: 500, data: { detail: 'Regeneration failed: KeyError' } },
+    });
     expect(message).toMatch(/regeneration failed/i);
-    expect(message).toMatch(/refunded/i);
+    expect(message).toMatch(/if credits were charged, check your balance/i);
+    expect(message).not.toMatch(/(were|are) refunded/i);
     expect(message).not.toMatch(/KeyError/);
+  });
+
+  it.each([502, 504])('a %i on Regenerate says the outcome is unconfirmed', async status => {
+    const message = await regenerateRejecting({ response: { status, data: {} } });
+    expect(message).toMatch(/couldn.t confirm whether regeneration finished/i);
+    expect(message).toMatch(/check the post and your credit balance before retrying/i);
+    expect(message).not.toMatch(/refunded/i);
+  });
+
+  it('a network error on Regenerate says the outcome is unconfirmed', async () => {
+    const message = await regenerateRejecting(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+    expect(message).toMatch(/couldn.t confirm whether regeneration finished/i);
+    expect(message).not.toMatch(/refunded/i);
   });
 
   it('a 402 on Regenerate says no credits were charged', async () => {

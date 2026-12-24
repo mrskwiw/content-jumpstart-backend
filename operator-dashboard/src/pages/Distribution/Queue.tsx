@@ -5,7 +5,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
-import { distributionApi } from '@/api/distribution';
+import { distributionApi, type ScheduledPost } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { failureMessage } from '@/utils/mutationError';
@@ -23,6 +23,26 @@ import {
   MAX_MEDIA_URL_CHARS,
   localInputToIso,
 } from './queueInput';
+
+/** True for a server error string that is plain, short, and free of stack-trace noise. */
+function isSafeReason(text: string | null | undefined): text is string {
+  return !!text && text.length <= 200 && !/[\r\n]|traceback|exception|File "/i.test(text);
+}
+
+/**
+ * Toasts what a publish-now call actually did, from the returned post.
+ *
+ * @param post - The scheduled post the publish endpoint returned.
+ */
+function publishOutcomeToast(post: ScheduledPost): void {
+  if (post.status === 'posted') {
+    toast.success('Published. The post shows as posted below.');
+  } else if (post.status === 'failed') {
+    toast.error(isSafeReason(post.error_message) ? post.error_message : `Publishing failed on ${post.platform}.`);
+  } else {
+    toast.info('Publishing has not finished yet. Check the queue for the final status before retrying.');
+  }
+}
 
 export default function Queue() {
   const qc = useQueryClient();
@@ -117,8 +137,10 @@ export default function Queue() {
 
   const publishNow = useMutation({
     mutationFn: (id: string) => distributionApi.publishNow(id),
-    onSuccess: () => {
-      toast.success('Published. The post shows as posted below.');
+    // The endpoint answers 200 even when the platform send failed (status "failed"), so the
+    // toast follows the returned post's status, not the HTTP code.
+    onSuccess: (post) => {
+      publishOutcomeToast(post);
       return qc.invalidateQueries({ queryKey: ['queue'] });
     },
     // A 409 PublishConflict ("Already publishing", "Outcome unknown - check <platform>")

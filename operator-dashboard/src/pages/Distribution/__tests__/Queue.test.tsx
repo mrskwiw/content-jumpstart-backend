@@ -17,7 +17,7 @@ jest.mock('@/api/distribution', () => ({
   },
 }));
 jest.mock('@/api/clients', () => ({ clientsApi: { list: jest.fn() } }));
-jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn(), info: jest.fn() } }));
 
 const dist = distributionApi as jest.Mocked<typeof distributionApi>;
 const clients = clientsApi as jest.Mocked<typeof clientsApi>;
@@ -367,6 +367,53 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     fireEvent.click(publish);
     fireEvent.click(publish);
     await waitFor(() => expect(dist.publishNow).toHaveBeenCalledTimes(1));
+  });
+
+  describe('Publish now reports the real outcome (200 with a non-posted status)', () => {
+    const publishWith = async (post: Record<string, unknown>) => {
+      dist.queue.mockResolvedValue([pendingPost()] as never);
+      dist.publishNow.mockResolvedValue(pendingPost(post) as never);
+      renderWithProviders(<Queue />);
+      fireEvent.click(await screen.findByRole('button', { name: /publish now/i }));
+      await waitFor(() => expect(dist.publishNow).toHaveBeenCalledTimes(1));
+      const { toast } = jest.requireMock('sonner') as { toast: Record<string, jest.Mock> };
+      return toast;
+    };
+
+    beforeEach(() => {
+      const { toast } = jest.requireMock('sonner') as { toast: Record<string, jest.Mock> };
+      toast.success.mockClear();
+      toast.error.mockClear();
+      toast.info.mockClear();
+    });
+
+    it('posted: success toast, queue refreshed', async () => {
+      const toast = await publishWith({ status: 'posted' });
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^Published/)));
+      expect(toast.error).not.toHaveBeenCalled();
+      await waitFor(() => expect(dist.queue.mock.calls.length).toBeGreaterThan(1));
+    });
+
+    it('failed: error toast with the safe reason, never a success toast, queue refreshed', async () => {
+      const toast = await publishWith({ status: 'failed', error_message: 'Twitter rejected the post: duplicate content' });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/duplicate content/)));
+      expect(toast.success).not.toHaveBeenCalled();
+      await waitFor(() => expect(dist.queue.mock.calls.length).toBeGreaterThan(1));
+    });
+
+    it('failed without a safe reason: names the platform', async () => {
+      const toast = await publishWith({ status: 'failed', platform: 'twitter', error_message: 'Traceback (most recent call last): boom' });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Publishing failed on twitter.'));
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it.each(['pending', 'posting'])('%s: neutral message, not a success or failure', async status => {
+      const toast = await publishWith({ status });
+      await waitFor(() => expect(toast.info).toHaveBeenCalledWith(expect.stringMatching(/has not finished/i)));
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      await waitFor(() => expect(dist.queue.mock.calls.length).toBeGreaterThan(1));
+    });
   });
 
   it('disables Publish now while its request is in flight', async () => {

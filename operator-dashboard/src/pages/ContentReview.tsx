@@ -137,7 +137,7 @@ export default function ContentReview() {
         const message = regenerateFailureMessage(error, runs.length > 0);
         toast.error(runs.length > 0 ? `${message} (${runs.length} of ${projects} projects regenerated)` : message);
       } else if (runs.some(run => run.status === 'failed' || run.status === 'partial')) {
-        toast.error('Some posts could not be regenerated. Any credits charged for them are refunded.');
+        toast.error('Some posts could not be regenerated. If credits were charged, check your balance — failed runs are normally refunded.');
       } else if (runs.some(run => run.status === 'running' || run.status === 'pending')) {
         toast.info(
           'This regeneration is still being confirmed. Check the posts again in a few minutes before regenerating them.'

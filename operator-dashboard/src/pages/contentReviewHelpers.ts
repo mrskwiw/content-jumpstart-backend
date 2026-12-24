@@ -132,11 +132,12 @@ export function reviewActionError(error: unknown, fallback: string): string {
 }
 
 /**
- * The toast for a failed regenerate request: what failed AND what happened to the credits.
+ * The toast for a failed regenerate request: what failed AND what is known about the credits.
  *
- * The server charges only after it accepts the request and refunds the charge itself when
- * generation fails, so a 4xx (rejected up front, e.g. 402/429) charged nothing and a 5xx was
- * refunded.
+ * A 4xx is rejected up front (e.g. 402/429), so nothing was charged. Past that the server
+ * refunds a failed run itself, but the refund can be uncertain and its error body carries no
+ * machine-readable refund outcome, so a refund is never asserted. A 502/504 or a network
+ * error may even leave the handler still running with the charge standing.
  *
  * @param error - What the regenerate request rejected with.
  * @param earlierChargesStand - True when another project in the same batch was already regenerated.
@@ -150,7 +151,10 @@ export function regenerateFailureMessage(error: unknown, earlierChargesStand = f
     // when nothing was charged at all.
     return earlierChargesStand ? reason : `${reason.replace(/[.!]?$/, '.')} No credits were charged.`;
   }
-  return 'Regeneration failed. Any credits charged for it were refunded. Try again.';
+  if (status === undefined || status === 502 || status === 504) {
+    return "We couldn't confirm whether regeneration finished. Check the post and your credit balance before retrying.";
+  }
+  return 'Regeneration failed. If credits were charged, check your balance — failed runs are normally refunded.';
 }
 
 /**
