@@ -4350,6 +4350,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/client-research/clients/{client_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Client Research Result
+         * @description Save an already-paid research brief (from POST /brief) against a client created after the
+         *     research ran, so it appears in Research Results. No credits charged; saving the same brief
+         *     again returns the existing row.
+         */
+        post: operations["save_client_research_result_api_client_research_clients__client_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/client-research/brief/download": {
         parameters: {
             query?: never;
@@ -6159,6 +6181,22 @@ export interface components {
             /** Completed Tools */
             completed_tools: string[];
         };
+        /**
+         * ClientResearchAttachRequest
+         * @description A paid client-research result to save against a client created after the research.
+         */
+        ClientResearchAttachRequest: {
+            /** Brief */
+            brief: Record<string, never>;
+            /** Confidence */
+            confidence?: {
+                [key: string]: number;
+            };
+            /** Sources */
+            sources?: string[];
+            /** Duration Seconds */
+            duration_seconds?: number | null;
+        };
         /** ClientResearchRequest */
         ClientResearchRequest: {
             /**
@@ -6176,6 +6214,11 @@ export interface components {
              * @description Optional — adds a site-specific search
              */
             website?: string | null;
+            /**
+             * Client Id
+             * @description Optional — an existing client of yours; the result is then saved to its Research Results
+             */
+            client_id?: string | null;
         };
         /** ClientResearchResponse */
         ClientResearchResponse: {
@@ -6201,6 +6244,14 @@ export interface components {
              * @default 200
              */
             credit_cost: number;
+        };
+        /**
+         * ClientResearchSavedResponse
+         * @description The research result row that holds the saved client research.
+         */
+        ClientResearchSavedResponse: {
+            /** Id */
+            id: string;
         };
         /**
          * ClientResponse
@@ -15352,6 +15403,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClientResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_client_research_result_api_client_research_clients__client_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientResearchAttachRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientResearchSavedResponse"];
                 };
             };
             /** @description Validation Error */

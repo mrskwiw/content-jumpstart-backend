@@ -9551,6 +9551,64 @@
         }
       }
     },
+    "/api/client-research/clients/{client_id}/result": {
+      "post": {
+        "tags": [
+          "Client Research"
+        ],
+        "summary": "Save Client Research Result",
+        "description": "Save an already-paid research brief (from POST /brief) against a client created after the\nresearch ran, so it appears in Research Results. No credits charged; saving the same brief\nagain returns the existing row.",
+        "operationId": "save_client_research_result_api_client_research_clients__client_id__result_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Client Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientResearchAttachRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientResearchSavedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/client-research/brief/download": {
       "post": {
         "tags": [
@@ -13469,6 +13527,45 @@
         "title": "ClientPrerequisiteResponse",
         "description": "Response from client prerequisite check"
       },
+      "ClientResearchAttachRequest": {
+        "properties": {
+          "brief": {
+            "type": "object",
+            "title": "Brief"
+          },
+          "confidence": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Confidence"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "brief"
+        ],
+        "title": "ClientResearchAttachRequest",
+        "description": "A paid client-research result to save against a client created after the research."
+      },
       "ClientResearchRequest": {
         "properties": {
           "name": {
@@ -13497,6 +13594,19 @@
             ],
             "title": "Website",
             "description": "Optional \u2014 adds a site-specific search"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id",
+            "description": "Optional \u2014 an existing client of yours; the result is then saved to its Research Results"
           }
         },
         "type": "object",
@@ -13560,6 +13670,20 @@
           "duration_seconds"
         ],
         "title": "ClientResearchResponse"
+      },
+      "ClientResearchSavedResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ClientResearchSavedResponse",
+        "description": "The research result row that holds the saved client research."
       },
       "ClientResponse": {
         "properties": {

@@ -1,7 +1,11 @@
 """Client Research API — discovers business info via web search + Claude synthesis."""
 
 import asyncio
-from typing import Any, Dict, Literal, Optional
+import hashlib
+import json
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
@@ -11,11 +15,13 @@ from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.middleware.auth_dependency import get_current_user
 from backend.middleware.authorization import verify_client_ownership
-from backend.models import User, Client
+from backend.models import User, Client, ResearchResult
 from backend.schemas.client import ClientUpdate, ClientResponse
 from backend.schemas.client_research_schemas import (
+    ClientResearchAttachRequest,
     ClientResearchRequest,
     ClientResearchResponse,
+    ClientResearchSavedResponse,
 )
 from backend.services import crud, credit_service
 from backend.services.credit_service import InsufficientCreditsError
@@ -94,6 +100,71 @@ def _failure_detail(what: str, refunded: bool) -> str:
     )
 
 
+CLIENT_RESEARCH_TOOL = "client_research"
+
+
+def _save_research_result(
+    db: Session,
+    *,
+    user_id: str,
+    client_id: str,
+    brief: Dict[str, Any],
+    confidence: Dict[str, float],
+    sources: List[str],
+    duration_seconds: Optional[float],
+) -> ResearchResult:
+    """Save a paid client-research result as a research result row for the client.
+
+    Never double-records: the same brief for the same client returns the existing row.
+    The credit charge is already in the ledger (reference_type client_research); this row
+    only keeps the output so Research Results can list it (QA-1223).
+    """
+    fingerprint = hashlib.sha256(
+        json.dumps(brief, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+    existing = (
+        db.query(ResearchResult)
+        .filter(
+            ResearchResult.client_id == client_id,
+            ResearchResult.tool_name == CLIENT_RESEARCH_TOOL,
+            ResearchResult.cache_key == fingerprint,
+            ResearchResult.is_deleted.is_(False),
+        )
+        .first()
+    )
+    if existing:
+        return existing
+    row = ResearchResult(
+        id=f"res-{uuid.uuid4().hex[:12]}",
+        user_id=user_id,
+        client_id=client_id,
+        project_id=None,
+        tool_name=CLIENT_RESEARCH_TOOL,
+        tool_label="Client Research",
+        tool_price=None,
+        params={},
+        outputs={},
+        data={"brief": brief, "confidence": confidence, "sources": sources},
+        status="completed",
+        duration_seconds=duration_seconds,
+        cache_key=fingerprint,
+        created_at=datetime.utcnow(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _save_best_effort(db: Session, **kwargs: Any) -> None:
+    """Saving the output must never fail a run the user already paid for."""
+    try:
+        _save_research_result(db, **kwargs)
+    except Exception as save_err:
+        db.rollback()
+        logger.error(f"Saving client research result failed: {save_err}", exc_info=True)
+
+
 _NOTHING_FOUND = "No business details were found for this name and location."
 _RESEARCH_CRASHED = "Client research failed."
 
@@ -112,6 +183,9 @@ async def research_client_brief(
     Costs 200 credits.
     """
     user_id = str(current_user.id)
+    if body.client_id:
+        # Refuse before charging when the client is not the caller's.
+        await verify_client_ownership(request, body.client_id, db, current_user)
     try:
         credit_service.deduct_credits(
             db=db,
@@ -158,8 +232,20 @@ async def research_client_brief(
             ),
         )
 
+    brief_dict = result.brief.model_dump(mode="json")
+    if body.client_id:
+        _save_best_effort(
+            db,
+            user_id=user_id,
+            client_id=body.client_id,
+            brief=brief_dict,
+            confidence=result.confidence,
+            sources=result.sources,
+            duration_seconds=result.duration_seconds,
+        )
+
     return ClientResearchResponse(
-        brief=result.brief.model_dump(mode="json"),
+        brief=brief_dict,
         confidence=result.confidence,
         sources=result.sources,
         duration_seconds=result.duration_seconds,
@@ -268,7 +354,44 @@ async def research_and_apply(
     if not updated:
         raise HTTPException(status_code=404, detail="Client not found")
 
+    _save_best_effort(
+        db,
+        user_id=user_id,
+        client_id=client_id,
+        brief=brief.model_dump(mode="json"),
+        confidence=result.confidence,
+        sources=result.sources,
+        duration_seconds=result.duration_seconds,
+    )
+
     return ClientResponse.model_validate(updated)
+
+
+@router.post("/clients/{client_id}/result", response_model=ClientResearchSavedResponse)
+@standard_limiter.limit("20/hour")
+async def save_client_research_result(
+    request: Request,
+    client_id: str,
+    body: ClientResearchAttachRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    client: Client = Depends(verify_client_ownership),
+) -> ClientResearchSavedResponse:
+    """
+    Save an already-paid research brief (from POST /brief) against a client created after the
+    research ran, so it appears in Research Results. No credits charged; saving the same brief
+    again returns the existing row.
+    """
+    row = _save_research_result(
+        db,
+        user_id=str(current_user.id),
+        client_id=client_id,
+        brief=body.brief,
+        confidence=body.confidence,
+        sources=body.sources,
+        duration_seconds=body.duration_seconds,
+    )
+    return ClientResearchSavedResponse(id=str(row.id))
 
 
 # ── Download endpoint ─────────────────────────────────────────────────────

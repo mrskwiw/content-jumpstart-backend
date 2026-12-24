@@ -137,6 +137,9 @@ export default function ClientResearch() {
         platforms: (brief.platforms ?? []) as Platform[],
         mainCta: brief.mainCta,
       });
+      // Keep the paid output: list it in Research Results for the new client. The client is
+      // already created, so a failed save must not block the redirect.
+      await clientResearchApi.saveResult(client.id, result).catch(() => undefined);
       navigate(`/dashboard/clients/${client.id}`);
     } catch {
       setError('Failed to create client. Please try again.');

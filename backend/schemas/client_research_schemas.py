@@ -11,6 +11,11 @@ class ClientResearchRequest(BaseModel):
     website: Optional[str] = Field(
         None, max_length=500, description="Optional — adds a site-specific search"
     )
+    client_id: Optional[str] = Field(
+        None,
+        max_length=100,
+        description="Optional — an existing client of yours; the result is then saved to its Research Results",
+    )
 
 
 class ClientResearchResponse(BaseModel):
@@ -21,3 +26,18 @@ class ClientResearchResponse(BaseModel):
     stub_mode: bool = False
     warning: Optional[str] = None
     credit_cost: int = 200
+
+
+class ClientResearchAttachRequest(BaseModel):
+    """A paid client-research result to save against a client created after the research."""
+
+    brief: Dict[str, Any]
+    confidence: Dict[str, float] = Field(default_factory=dict)
+    sources: List[str] = Field(default_factory=list)
+    duration_seconds: Optional[float] = None
+
+
+class ClientResearchSavedResponse(BaseModel):
+    """The research result row that holds the saved client research."""
+
+    id: str

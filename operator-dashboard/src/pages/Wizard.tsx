@@ -678,6 +678,7 @@ export default function Wizard() {
           {(isCreatingNewClient || (!isCreatingNewClient && clientId)) && (
             <ClientProfilePanel
               projectId={projectId || undefined}
+              clientId={!isCreatingNewClient ? clientId ?? undefined : undefined}
               initialData={clientBrief || undefined}
               onSave={saveProfileOnce}
             />

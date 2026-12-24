@@ -7,6 +7,8 @@ import { clientResearchApi, type ClientResearchResult } from '@/api/clientResear
 import type { ClientBrief } from '@/types/domain';
 
 interface Props {
+  /** The client being edited, if it already exists: the result is then saved to its Research Results. */
+  clientId?: string;
   businessName: string;
   location: string;
   creditBalance?: number;
@@ -63,7 +65,7 @@ function FieldRow({
   );
 }
 
-export function ClientResearchSection({ businessName, location, creditBalance, onApply }: Props) {
+export function ClientResearchSection({ businessName, location, creditBalance, clientId, onApply }: Props) {
   const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -89,7 +91,7 @@ export function ClientResearchSection({ businessName, location, creditBalance, o
     setResult(null);
 
     try {
-      const data = await clientResearchApi.researchBrief({ name: businessName, location });
+      const data = await clientResearchApi.researchBrief({ name: businessName, location, clientId });
       setResult(data);
     } catch (err: unknown) {
       const msg =

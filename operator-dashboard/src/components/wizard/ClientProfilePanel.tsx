@@ -14,6 +14,8 @@ import { TONE_OPTIONS, toneLabel } from '@/config/tones';
 
 interface Props {
   projectId?: string;
+  /** The existing client being edited; client research is then saved to it. */
+  clientId?: string;
   initialData?: Partial<ClientBrief>;
   onSave?: (brief: ClientBrief) => void | Promise<void>;
   /** Called whenever the form starts or stops differing from its initial values. */
@@ -40,7 +42,7 @@ function unionIgnoringCase(...lists: string[][]): string[] {
 }
 
 // Memoized to prevent re-renders when parent updates (Performance optimization - December 25, 2025)
-export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave, onDirtyChange }: Props) {
+export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave, onDirtyChange, clientId }: Props) {
   const [formData, setFormData] = useState<Partial<ClientBrief>>({
     companyName: initialData?.companyName || '',
     founderName: initialData?.founderName || '',
@@ -437,6 +439,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
         businessName={(formData.companyName as string) ?? ''}
         location={(formData.location as string) ?? ''}
         creditBalance={creditData?.balance}
+        clientId={clientId}
         onApply={handleResearchApply}
       />
 

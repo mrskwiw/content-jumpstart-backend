@@ -5,6 +5,8 @@ export interface ClientResearchRequest {
   name: string;
   location: string;
   website?: string;
+  /** An existing client; the server then saves the result to that client's Research Results. */
+  clientId?: string;
 }
 
 /** snake_case → camelCase mapping for the brief dict returned by the backend */
@@ -49,7 +51,11 @@ export interface ClientResearchResult {
 }
 
 async function researchBrief(req: ClientResearchRequest): Promise<ClientResearchResult> {
-  const { data } = await apiClient.post('/api/client-research/brief', req);
+  const { clientId, ...rest } = req;
+  const { data } = await apiClient.post('/api/client-research/brief', {
+    ...rest,
+    ...(clientId ? { client_id: clientId } : {}),
+  });
   const rawBrief: Record<string, unknown> = data.brief ?? {};
   return {
     brief: mapBriefToCamel(rawBrief),
@@ -61,6 +67,22 @@ async function researchBrief(req: ClientResearchRequest): Promise<ClientResearch
     warning: data.warning ?? undefined,
     creditCost: data.credit_cost ?? 200,
   };
+}
+
+/**
+ * Saves an already-paid research result against a client created after the research ran, so it
+ * is listed in Research Results. Free; saving the same result twice keeps one row.
+ *
+ * @param clientId - The client the research belongs to.
+ * @param result - The result returned by {@link researchBrief}.
+ */
+async function saveResult(clientId: string, result: ClientResearchResult): Promise<void> {
+  await apiClient.post(`/api/client-research/clients/${clientId}/result`, {
+    brief: result.rawBrief,
+    confidence: result.confidence,
+    sources: result.sources,
+    duration_seconds: result.durationSeconds,
+  });
 }
 
 async function applyToClient(clientId: string): Promise<void> {
@@ -97,4 +119,4 @@ async function downloadBrief(
   URL.revokeObjectURL(url);
 }
 
-export const clientResearchApi = { researchBrief, applyToClient, downloadBrief };
+export const clientResearchApi = { researchBrief, applyToClient, saveResult, downloadBrief };
