@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { generatorApi } from '@/api/generator';
 import { researchApi } from '@/api/research';
 import { deliverablesApi } from '@/api/deliverables';
-import type { ExportInput, ExportTarget } from '@/types/domain';
+import { getHttpStatus } from '@/api/errors';
+import { getApiErrorMessage } from '@/utils/apiError';
+import { downloadHint } from '@/utils/deliverableDownload';
+import type { Deliverable, ExportInput, ExportTarget } from '@/types/domain';
 import { Download, Loader2, CheckCircle, FlaskConical, FileOutput, Info } from 'lucide-react';
 
 interface Props {
@@ -13,8 +16,34 @@ interface Props {
   onExported?: () => void;
 }
 
+/**
+ * Builds the user-facing export failure message. Server-side (5xx) and non-HTTP
+ * failures use fixed copy so a raw exception string never reaches the UI; 4xx
+ * responses carry authored, user-actionable text. Export costs no credits.
+ */
+function exportErrorMessage(error: unknown): string {
+  const status = getHttpStatus(error);
+  if (status !== undefined && status >= 400 && status < 500) {
+    return `Export failed: ${getApiErrorMessage(error, 'The request was rejected.')}`;
+  }
+  if (status === undefined && (error as { code?: string } | null)?.code === 'ERR_NETWORK') {
+    return 'Export failed: network error. Check your connection and try again.';
+  }
+  if (status === undefined) {
+    return 'Export failed: the response from the server could not be read. Please try again.';
+  }
+  return 'Export failed: the server hit an error building your file. Please try again.';
+}
+
+/** Last path segment of a deliverable's storage path, used as its display filename. */
+function deliverableFilename(d: Deliverable): string {
+  return (d.path || '').split(/[\\/]/).pop() || `deliverable.${d.format}`;
+}
+
 export function ExportPanel({ projectId, clientId, onExported }: Props) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [format, setFormat] = useState<'txt' | 'md' | 'docx'>('docx');
   // Auto-set export target based on format (no UI selection needed)
   const [includeAuditLog, setIncludeAuditLog] = useState(false);
@@ -42,8 +71,31 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
 
   const exportMut = useMutation({
     mutationFn: (input: ExportInput) => generatorApi.exportPackage(input),
-    onSuccess: () => onExported?.(),
+    onSuccess: () => {
+      setDownloadError(null);
+      // Same key `hasDeliverables` reads, so View Deliverables enables right away.
+      void queryClient.invalidateQueries({ queryKey: ['deliverables', 'list', clientId] });
+      onExported?.();
+    },
   });
+
+  /** Fetches the exported file and triggers a browser download. */
+  const handleDownload = async (d: Deliverable) => {
+    setDownloadError(null);
+    try {
+      const { blob, filename } = await deliverablesApi.download(d.id, downloadHint(d.format, d.path));
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setDownloadError('Download failed. Use View Deliverables to try again.');
+    }
+  };
 
   const handleExport = () => {
     // Auto-set export target based on format
@@ -176,15 +228,28 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
         </div>
       )}
 
-      {exportMut.isSuccess && (
-        <div className="mt-3 flex items-center gap-2 rounded-md bg-green-50 dark:bg-green-900/20 px-3 py-2 text-sm text-green-700 dark:text-green-300">
+      {exportMut.isSuccess && exportMut.data && (
+        <div role="status" className="mt-3 flex items-center gap-2 rounded-md bg-green-50 dark:bg-green-900/20 px-3 py-2 text-sm text-green-700 dark:text-green-300">
           <CheckCircle className="h-4 w-4" />
-          Export created successfully! Check the Deliverables page to download.
+          <span>Exported: {deliverableFilename(exportMut.data)}</span>
+          <button
+            type="button"
+            onClick={() => void handleDownload(exportMut.data)}
+            className="ml-2 inline-flex items-center gap-1 font-medium underline"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download
+          </button>
         </div>
       )}
-      {exportMut.error && (
-        <div className="mt-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
-          {(exportMut.error as Error).message || 'Export failed'}
+      {exportMut.isError && (
+        <div role="alert" className="mt-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
+          {exportErrorMessage(exportMut.error)}
+        </div>
+      )}
+      {downloadError && (
+        <div role="alert" className="mt-3 rounded-md bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
+          {downloadError}
         </div>
       )}
     </div>
