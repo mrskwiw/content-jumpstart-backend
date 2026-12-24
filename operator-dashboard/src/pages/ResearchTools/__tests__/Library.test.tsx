@@ -99,3 +99,17 @@ describe('Research Library success feedback (issue-047)', () => {
     expect(screen.queryByText('SEO Keywords')).not.toBeInTheDocument();
   });
 });
+
+describe('Research Library category chips (issue-046)', () => {
+  it('shows readable category names, not raw identifiers', async () => {
+    api.listTools.mockResolvedValue([
+      { name: 'competitive_analysis', label: 'Competitive Analysis', status: 'available', category: 'competitive_analysis', credits: 400 },
+      { name: 'seo_keyword_research', label: 'SEO Keyword Research', status: 'available', category: 'seo', credits: 400 },
+    ] as never);
+    renderLibrary();
+    expect(await screen.findByRole('button', { name: 'Competitive Analysis' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /competitive_analysis/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'SEO' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+  });
+});

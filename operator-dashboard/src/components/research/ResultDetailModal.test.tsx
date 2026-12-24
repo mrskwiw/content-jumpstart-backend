@@ -100,7 +100,9 @@ describe('ResultDetailModal', () => {
   it('downloads a JSON snapshot of the result payload', () => {
     render(<ResultDetailModal result={mockResult} onClose={jest.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /download all/i }));
+    // issue-046: named for what it does (one JSON file), not "Download All".
+    expect(screen.queryByText(/download all/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /download json/i }));
 
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(click).toHaveBeenCalledTimes(1);

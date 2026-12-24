@@ -1,3 +1,4 @@
+import { humanizeEnum } from '@/utils/researchFormat';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -457,7 +458,7 @@ export default function ResearchToolsLibrary() {
                       : 'bg-gray-100 dark:bg-neutral-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-neutral-700'
                   }`}
                 >
-                  {category.charAt(0).toUpperCase() + category.slice(1)}
+                  {humanizeEnum(category)}
                 </button>
               ))}
             </div>
