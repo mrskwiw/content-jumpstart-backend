@@ -123,6 +123,21 @@ class IntegrationStatusResponse(BaseModel):
 # ===== Endpoints =====
 
 
+def _own_key_flags(db: Session, user_id: int) -> dict:
+    """``*_api_key_configured`` flags from the caller's OWN saved keys only.
+
+    The deploy-time env keys are a research fallback, not something this user saved, so
+    they are not "Configured" here: the Delete Key button acts on the user's own row and
+    would 404 for a key that only exists in the environment (QA #341).
+    """
+    return {
+        f"{name}_api_key_configured": bool(
+            settings_service.get_setting(db, user_id, f"{name}_api_key", decrypt=False)
+        )
+        for name in ("brave", "tavily", "serpapi")
+    }
+
+
 @router.get("/web-search", response_model=WebSearchConfigResponse)
 async def get_web_search_config(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
@@ -136,9 +151,7 @@ async def get_web_search_config(
 
     return WebSearchConfigResponse(
         provider=config["provider"],
-        brave_api_key_configured=bool(config["brave_api_key"]),
-        tavily_api_key_configured=bool(config["tavily_api_key"]),
-        serpapi_api_key_configured=bool(config.get("serpapi_api_key")),
+        **_own_key_flags(db, current_user.id),
     )
 
 
@@ -183,9 +196,7 @@ async def update_web_search_config(
 
     return WebSearchConfigResponse(
         provider=config["provider"],
-        brave_api_key_configured=bool(config["brave_api_key"]),
-        tavily_api_key_configured=bool(config["tavily_api_key"]),
-        serpapi_api_key_configured=bool(config.get("serpapi_api_key")),
+        **_own_key_flags(db, current_user.id),
     )
 
 

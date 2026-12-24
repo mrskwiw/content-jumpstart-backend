@@ -263,3 +263,36 @@ def test_deploy_time_key_is_the_only_shared_fallback(db, monkeypatch):
     cfg_b = settings_service.get_web_search_config(db, user_b)
     assert cfg_b["tavily_api_key"] == "b-own-tavily"  # pragma: allowlist secret
     assert cfg_b["provider"] == "tavily"
+
+
+def test_configured_flag_matches_what_delete_acts_on(db, monkeypatch):
+    """QA #341: a key shown as Configured must be deletable (no 404).
+
+    A deploy-time env key is only a fallback for research; it is not the user's own key,
+    so GET /web-search must not report it as Configured (delete acts on the user's row).
+    """
+    monkeypatch.setenv("BRAVE_API_KEY", "deploy-time-brave")  # pragma: allowlist secret
+    uid = _user(db)
+    client = TestClient(app)
+
+    cfg = client.get("/api/settings/web-search", headers=_hdr(uid)).json()
+    assert cfg["brave_api_key_configured"] is False
+    assert (
+        client.delete("/api/settings/web-search/keys/brave", headers=_hdr(uid)).status_code == 404
+    )
+
+    r = client.post(
+        "/api/settings/web-search",
+        json={"provider": "brave", "brave_api_key": BRAVE_KEY},
+        headers=_hdr(uid),
+    )
+    assert r.status_code == 200 and r.json()["brave_api_key_configured"] is True
+    assert (
+        client.get("/api/settings/web-search", headers=_hdr(uid)).json()["brave_api_key_configured"]
+        is True
+    )
+    assert (
+        client.delete("/api/settings/web-search/keys/brave", headers=_hdr(uid)).status_code == 200
+    )
+    after = client.get("/api/settings/web-search", headers=_hdr(uid)).json()
+    assert after["brave_api_key_configured"] is False
