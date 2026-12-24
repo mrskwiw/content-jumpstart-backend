@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { ROUTES } from '@/config/routes';
 import {
   ArrowLeft,
@@ -49,6 +48,8 @@ import type { Project, PostDraft, Deliverable, ResearchResult } from '@/types/do
 import type { PaginatedResponse } from '@/types/pagination';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { getHttpStatus } from '@/api/errors';
+import { useRestoreClient } from '@/hooks/useRestoreClient';
 
 type TabType = 'overview' | 'projects' | 'research' | 'stories' | 'content' | 'deliverables' | 'billing' | 'communication';
 
@@ -107,7 +108,6 @@ export default function ClientDetail() {
   };
 
   // Fetch client data
-  const queryClient = useQueryClient();
   const { data: client, isLoading: clientLoading, isError: clientError, error: clientFetchError, refetch: refetchClient } = useQuery({
     queryKey: ['client', clientId],
     queryFn: () => clientsApi.get(clientId!),
@@ -117,7 +117,7 @@ export default function ClientDetail() {
   // GET /clients/{id} 404s for an archived client. On a 404, check the archived
   // list so we can offer Restore instead of a misleading "Client not found" (#327).
   const clientNotFound =
-    clientError && (clientFetchError as { response?: { status?: number } } | null)?.response?.status === 404;
+    clientError && getHttpStatus(clientFetchError) === 404;
   const archivedQuery = useQuery({
     queryKey: ['clients', true],
     queryFn: () => clientsApi.list(true),
@@ -125,28 +125,9 @@ export default function ClientDetail() {
   });
   const isArchived = !!archivedQuery.data?.some((c) => c.id === clientId);
 
-  const restoreClientMutation = useMutation({
-    mutationFn: () => clientsApi.unarchive(clientId!),
-    onSuccess: () => {
-      toast.success('Client restored');
-      queryClient.invalidateQueries({ queryKey: ['clients'] });
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['posts'] });
-      queryClient.invalidateQueries({ queryKey: ['deliverables'] });
-      queryClient.invalidateQueries({ queryKey: ['research-results'] });
-      void refetchClient();
-    },
-    onError: (error: unknown) => {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      toast.error(
-        status === 403
-          ? "You don't have permission to restore this client."
-          : status === 409
-            ? 'This client can no longer be restored: its recovery window has passed.'
-            : 'Failed to restore client',
-      );
-    },
-  });
+  const restoreClientMutation = useRestoreClient();
+  const handleRestore = () =>
+    restoreClientMutation.mutate(clientId!, { onSuccess: () => void refetchClient() });
 
   // BUGS #267: ask the server for THIS client's projects, posts and deliverables.
   // These used to fetch page 1 of everyone's data and filter it here, so a client
@@ -413,7 +394,7 @@ export default function ClientDetail() {
         <div className="mt-4 flex items-center gap-4">
           <button
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-            onClick={() => restoreClientMutation.mutate()}
+            onClick={handleRestore}
             disabled={restoreClientMutation.isPending}
           >
             Restore
@@ -1623,7 +1604,7 @@ export default function ClientDetail() {
           onOpenChange={setDeleteDialogOpen}
           clientId={client.id}
           clientName={client.name}
-          projectCount={projects.length}
+          projectCount={projectsQuery.isError ? undefined : projects.length}
           onConfirmDelete={() => archiveClientMutation.mutateAsync()}
           onConfirmPermanentDelete={() => permanentDeleteMutation.mutateAsync()}
           onExportData={handleExportProfile}

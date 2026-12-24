@@ -8,6 +8,8 @@ export interface QuickAction {
   variant?: 'default' | 'danger';
   dividerAfter?: boolean;
   hidden?: boolean; // Hide action until implemented
+  /** Greys the action out and ignores clicks (e.g. while its mutation is pending). */
+  disabled?: boolean;
 }
 
 interface QuickActionsDropdownProps {
@@ -89,11 +91,12 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
               return (
                 <div key={index}>
                   <button
+                    disabled={action.disabled}
                     onClick={(e) => {
                       e.stopPropagation();
                       handleAction(action);
                     }}
-                    className={`flex w-full items-center gap-3 px-4 py-2 text-sm transition-colors ${
+                    className={`flex w-full items-center gap-3 px-4 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       action.variant === 'danger'
                         ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20'
                         : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'

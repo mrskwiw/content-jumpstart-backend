@@ -17,10 +17,21 @@ describe('DeleteClientDialog', () => {
     expect(screen.getByText('Archive Acme?')).toBeInTheDocument();
     expect(screen.getByText(/2 project\(s\) will be hidden/)).toBeInTheDocument();
     expect(
-      screen.getByText(/You can restore them any time from Show Archived\./),
+      screen.getByText(
+        'Acme and its 2 project(s) will be hidden. You can restore them from Show Archived within 90 days.',
+      ),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archive client' })).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/permanently/i);
+  });
+
+  it('states no count when the project count is unknown', () => {
+    render(<DeleteClientDialog {...baseProps} projectCount={undefined} />);
+    expect(
+      screen.getByText(
+        'Acme and its projects will be hidden. You can restore them from Show Archived within 90 days.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('keeps permanent-erase copy only when the permanent path is offered', () => {

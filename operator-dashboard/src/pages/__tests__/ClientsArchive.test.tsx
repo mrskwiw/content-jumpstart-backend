@@ -96,4 +96,64 @@ describe('Clients archive UI', () => {
     await user.click(screen.getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(clientsApi.unarchive).toHaveBeenCalledWith('client-9'));
   });
+
+  it('disables Restore while pending so a double click sends one POST', async () => {
+    let resolve!: () => void;
+    (clientsApi.unarchive as jest.Mock).mockReturnValue(new Promise<void>((r) => { resolve = r; }));
+    const user = userEvent.setup();
+    renderWithProviders(<Clients />);
+    await user.click(await screen.findByRole('button', { name: /show archived/i }));
+    await screen.findByText('Old Co');
+    await user.click(screen.getByTitle('More actions'));
+    await user.click(screen.getByText('Restore'));
+    await waitFor(() => expect(clientsApi.unarchive).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByTitle('More actions'));
+    await user.click(screen.getByText('Restore'));
+    expect(clientsApi.unarchive).toHaveBeenCalledTimes(1);
+    resolve();
+  });
+
+  it('detail Restore button is disabled while pending (one POST)', async () => {
+    (clientsApi.get as jest.Mock).mockRejectedValue({ response: { status: 404 } });
+    let resolve!: () => void;
+    (clientsApi.unarchive as jest.Mock).mockReturnValue(new Promise<void>((r) => { resolve = r; }));
+    const user = userEvent.setup();
+    renderWithRouter(
+      <Routes>
+        <Route path="/dashboard/clients/:clientId" element={<ClientDetail />} />
+      </Routes>,
+      { initialEntries: ['/dashboard/clients/client-9'] },
+    );
+    const btn = await screen.findByRole('button', { name: 'Restore' });
+    await user.click(btn);
+    await waitFor(() => expect(btn).toBeDisabled());
+    await user.click(btn);
+    expect(clientsApi.unarchive).toHaveBeenCalledTimes(1);
+    resolve();
+  });
+
+  it('a non-archived 404 still shows "Client not found"', async () => {
+    (clientsApi.get as jest.Mock).mockRejectedValue({ response: { status: 404 } });
+    (clientsApi.list as jest.Mock).mockResolvedValue([]);
+    renderWithRouter(
+      <Routes>
+        <Route path="/dashboard/clients/:clientId" element={<ClientDetail />} />
+      </Routes>,
+      { initialEntries: ['/dashboard/clients/client-9'] },
+    );
+    expect(await screen.findByText(/client not found/i)).toBeInTheDocument();
+    expect(screen.queryByText('This client is archived')).not.toBeInTheDocument();
+  });
+
+  it('shows "Client not found" (no crash) when the archived lookup fails', async () => {
+    (clientsApi.get as jest.Mock).mockRejectedValue({ response: { status: 404 } });
+    (clientsApi.list as jest.Mock).mockRejectedValue(new Error('network'));
+    renderWithRouter(
+      <Routes>
+        <Route path="/dashboard/clients/:clientId" element={<ClientDetail />} />
+      </Routes>,
+      { initialEntries: ['/dashboard/clients/client-9'] },
+    );
+    expect(await screen.findByText(/client not found/i)).toBeInTheDocument();
+  });
 });

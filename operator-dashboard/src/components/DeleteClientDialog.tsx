@@ -16,8 +16,8 @@ interface DeleteClientDialogProps {
   onOpenChange: (open: boolean) => void;
   clientId: string;
   clientName: string;
-  /** Number of the client's projects that the archive will hide. */
-  projectCount: number;
+  /** Number of the client's projects that the archive will hide; undefined when unknown (no count is shown). */
+  projectCount: number | undefined;
   /** Soft delete — archives the client, recoverable within 90 days */
   onConfirmDelete: () => Promise<void>;
   /** Hard delete — permanently erases all client data (GDPR right-to-erasure) */
@@ -80,8 +80,10 @@ export function DeleteClientDialog({
             </span>
           </DialogTitle>
           <DialogDescription>
-            {clientName} and its {projectCount} project(s) will be hidden. You can restore them
-            any time from Show Archived.
+            {projectCount === undefined
+              ? `${clientName} and its projects will be hidden.`
+              : `${clientName} and its ${projectCount} project(s) will be hidden.`}{' '}
+            You can restore them from Show Archived within 90 days.
           </DialogDescription>
         </DialogHeader>
 

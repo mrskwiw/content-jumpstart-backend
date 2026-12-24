@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
 import { clientsApi } from '@/api/clients';
+import { useRestoreClient } from '@/hooks/useRestoreClient';
 import { projectsApi } from '@/api/projects';
 import {
   Users,
@@ -60,27 +61,7 @@ export default function Clients() {
     onError: () => toast.error('Failed to archive client'),
   });
 
-  const restoreMutation = useMutation({
-    mutationFn: (clientId: string) => clientsApi.unarchive(clientId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['clients'] });
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['posts'] });
-      queryClient.invalidateQueries({ queryKey: ['deliverables'] });
-      queryClient.invalidateQueries({ queryKey: ['research-results'] });
-      toast.success('Client restored');
-    },
-    onError: (error: unknown) => {
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      toast.error(
-        status === 403
-          ? "You don't have permission to restore this client."
-          : status === 409
-            ? 'This client can no longer be restored: its recovery window has passed.'
-            : 'Failed to restore client',
-      );
-    },
-  });
+  const restoreMutation = useRestoreClient();
 
   const handleExportClientData = async () => {
     if (!selectedClient) return;
@@ -495,6 +476,7 @@ export default function Clients() {
                                 label: 'Restore',
                                 icon: 'archive',
                                 onClick: () => restoreMutation.mutate(client.id),
+                                disabled: restoreMutation.isPending,
                               }
                             : {
                                 label: 'Archive Client',
@@ -532,7 +514,7 @@ export default function Clients() {
           onOpenChange={setDeleteDialogOpen}
           clientId={selectedClient.id}
           clientName={selectedClient.name}
-          projectCount={selectedClient.totalProjects}
+          projectCount={metricsFailed ? undefined : selectedClient.totalProjects}
           onConfirmDelete={async () => { await archiveMutation.mutateAsync(selectedClient.id); }}
           onExportData={handleExportClientData}
         />
