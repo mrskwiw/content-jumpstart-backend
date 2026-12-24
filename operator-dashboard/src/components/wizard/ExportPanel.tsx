@@ -47,7 +47,9 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
   const [format, setFormat] = useState<'txt' | 'md' | 'docx'>('docx');
   // Auto-set export target based on format (no UI selection needed)
   const [includeAuditLog, setIncludeAuditLog] = useState(false);
-  const [includeResearch, setIncludeResearch] = useState(true);
+  // null = the user hasn't touched the checkbox: it then follows whether any research
+  // exists (issue-061), so it is never pre-checked for a project with none.
+  const [researchChoice, setResearchChoice] = useState<boolean | null>(null);
 
   // Fetch research results for preview
   // IMPORTANT: Query by projectId to match what will be included in export
@@ -67,6 +69,7 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
   const hasDeliverables = clientDeliverables.length > 0;
 
   const completedResearch = researchResults?.results?.filter(r => r.status === 'completed') || [];
+  const includeResearch = researchChoice ?? completedResearch.length > 0;
   // REMOVED: totalInvestment calculation (credit-only system)
 
   const exportMut = useMutation({
@@ -158,7 +161,7 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
             <input
               type="checkbox"
               checked={includeResearch}
-              onChange={(e) => setIncludeResearch(e.target.checked)}
+              onChange={(e) => setResearchChoice(e.target.checked)}
               className="h-4 w-4 rounded border-amber-400 dark:border-amber-700 text-amber-600 focus:ring-amber-500 dark:focus:ring-amber-400"
             />
             <FlaskConical className="h-4 w-4" />
@@ -215,7 +218,7 @@ export function ExportPanel({ projectId, clientId, onExported }: Props) {
         </div>
       )}
 
-      {includeResearch && completedResearch.length === 0 && (
+      {researchResults && completedResearch.length === 0 && (
         <div className="mt-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4">
           <div className="flex items-start gap-3">
             <Info className="h-5 w-5 text-neutral-500 dark:text-neutral-400 flex-shrink-0 mt-0.5" />

@@ -4,6 +4,7 @@ import { ExportPanel } from "@/components/wizard/ExportPanel";
 import { generatorApi } from "@/api/generator";
 import type { Deliverable } from "@/types/domain";
 import { deliverablesApi } from "@/api/deliverables";
+import { researchApi } from "@/api/research";
 import { describe, it, expect, beforeEach } from "@jest/globals";
 
 jest.mock("@/api/generator", () => ({
@@ -19,10 +20,25 @@ jest.mock("@/api/deliverables", () => ({
   },
 }));
 
+jest.mock("@/api/research", () => ({
+  researchApi: {
+    getProjectResearchResults: jest.fn(),
+  },
+}));
+
+const noResearch = { results: [], total: 0 } as unknown as Awaited<
+  ReturnType<typeof researchApi.getProjectResearchResults>
+>;
+const oneResearch = {
+  results: [{ id: "r1", status: "completed", toolLabel: "Audience Research" }],
+  total: 1,
+} as unknown as Awaited<ReturnType<typeof researchApi.getProjectResearchResults>>;
+
 describe("ExportPanel - Research Results Checkbox", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(deliverablesApi.list).mockResolvedValue([]);
+    jest.mocked(researchApi.getProjectResearchResults).mockResolvedValue(noResearch);
   });
 
   const renderComponent = (props = {}) => {
@@ -39,27 +55,44 @@ describe("ExportPanel - Research Results Checkbox", () => {
     expect(screen.getByLabelText(/include research results/i)).toBeInTheDocument();
   });
 
-  it("should have research checkbox checked by default", () => {
+  it("issue-061: research checkbox is unchecked when the project has no research results", async () => {
+    renderComponent();
+    await screen.findByText(/no research results available/i);
+    expect(screen.getByLabelText(/include research results/i)).not.toBeChecked();
+  });
+
+  it("issue-061: research checkbox is checked by default once results exist", async () => {
+    jest.mocked(researchApi.getProjectResearchResults).mockResolvedValue(oneResearch);
+    renderComponent();
+    await waitFor(() => expect(screen.getByLabelText(/include research results/i)).toBeChecked());
+  });
+
+  it("issue-061: a choice made before the results arrive is not overridden", async () => {
+    jest.mocked(researchApi.getProjectResearchResults).mockResolvedValue(oneResearch);
     renderComponent();
     const checkbox = screen.getByLabelText(/include research results/i);
+    fireEvent.click(checkbox); // user checks it while loading
+    await screen.findByText("Audience Research");
     expect(checkbox).toBeChecked();
   });
 
-  it("should toggle research results checkbox", () => {
+  it("should toggle research results checkbox", async () => {
     renderComponent();
     const checkbox = screen.getByLabelText(/include research results/i);
+    await screen.findByText(/no research results available/i);
 
-    // Checked by default -> first click unchecks
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
     fireEvent.click(checkbox);
     expect(checkbox).not.toBeChecked();
-
-    fireEvent.click(checkbox);
-    expect(checkbox).toBeChecked();
   });
 
-  it("should call exportPackage with includeResearch=true by default", async () => {
+  it("should call exportPackage with includeResearch=true by default when results exist", async () => {
+    jest.mocked(researchApi.getProjectResearchResults).mockResolvedValue(oneResearch);
     jest.mocked(generatorApi.exportPackage).mockResolvedValueOnce({ id: "del-123" } as unknown as Deliverable);
     renderComponent();
+    await waitFor(() => expect(screen.getByLabelText(/include research results/i)).toBeChecked());
 
     fireEvent.click(screen.getByRole("button", { name: /export/i }));
 
@@ -76,11 +109,13 @@ describe("ExportPanel - Research Results Checkbox", () => {
   });
 
   it("should call exportPackage with includeResearch=false when unchecked", async () => {
+    jest.mocked(researchApi.getProjectResearchResults).mockResolvedValue(oneResearch);
     jest.mocked(generatorApi.exportPackage).mockResolvedValueOnce({ id: "del-123" } as unknown as Deliverable);
     renderComponent();
 
     const checkbox = screen.getByLabelText(/include research results/i);
-    fireEvent.click(checkbox); // uncheck (checked by default)
+    await waitFor(() => expect(checkbox).toBeChecked());
+    fireEvent.click(checkbox); // uncheck
     fireEvent.click(screen.getByRole("button", { name: /export/i }));
 
     await waitFor(() => {
@@ -99,7 +134,7 @@ describe("ExportPanel - Research Results Checkbox", () => {
     jest.mocked(generatorApi.exportPackage).mockResolvedValueOnce({ id: "del-123" } as unknown as Deliverable);
     renderComponent();
 
-    // Research is checked by default; only need to check the audit log.
+    // Research is unchecked when none exists; only need to check the audit log.
     fireEvent.click(screen.getByLabelText(/include audit log/i));
     fireEvent.click(screen.getByRole("button", { name: /export/i }));
 
@@ -110,7 +145,7 @@ describe("ExportPanel - Research Results Checkbox", () => {
         format: "docx",
         target: "docx",
         includeAuditLog: true,
-        includeResearch: true,
+        includeResearch: false,
       });
     });
   });
@@ -130,13 +165,14 @@ describe("ExportPanel - Research Results Checkbox", () => {
         format: "md",
         target: "markdown",
         includeAuditLog: false,
-        includeResearch: true,
+        includeResearch: false,
       });
     });
   });
 });
 
 describe("ExportPanel - result feedback (#332)", () => {
+
   const deliverable = {
     id: "del-1",
     projectId: "proj-123",
@@ -150,6 +186,7 @@ describe("ExportPanel - result feedback (#332)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(deliverablesApi.list).mockResolvedValue([]);
+    jest.mocked(researchApi.getProjectResearchResults).mockResolvedValue(noResearch);
   });
 
   const renderPanel = () =>
