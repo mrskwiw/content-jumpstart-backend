@@ -90,7 +90,8 @@ export function QueueRow({
   const save = useMutation({
     mutationFn: (body: ScheduleUpdate) => distributionApi.updateScheduled(post.id, body),
     onSuccess: (updated) => {
-      toast.success(updated.status === 'pending' ? 'Post queued' : 'Changes saved');
+      // A draft moving into the queue is "queued"; saving edits to an existing post is "updated".
+      toast.success(post.status === 'draft' && updated.status === 'pending' ? 'Post queued' : 'Post updated');
       setMode('view');
       setAskPast(false);
       void refresh();
@@ -156,7 +157,9 @@ export function QueueRow({
             )}
             {post.will_disclose && <Badge variant="default">AI-labelled</Badge>}
           </div>
-          <p className="mt-1 truncate text-sm text-slate-700 dark:text-slate-300">{post.content}</p>
+          <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm text-slate-700 dark:text-slate-300">
+            {post.content}
+          </p>
           {post.error_message && (
             <p className="mt-1 text-xs text-red-600 dark:text-red-400">{post.error_message}</p>
           )}
