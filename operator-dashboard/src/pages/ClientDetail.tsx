@@ -206,9 +206,7 @@ export default function ClientDetail() {
       refetchClient();
       setEditDialogOpen(false);
     },
-    onError: (error) => {
-      alert(`Failed to update client: ${getApiErrorMessage(error)}`);
-    },
+    // No alert(): the Edit dialog shows the error (field-level for a 422) next to the form.
   });
 
   // Delete client mutation (kept for backward compat — dialog now uses archive for soft delete)
@@ -1570,9 +1568,13 @@ export default function ClientDetail() {
         <EditClientDialog
           client={client}
           open={editDialogOpen}
-          onClose={() => setEditDialogOpen(false)}
+          onClose={() => {
+            updateClientMutation.reset();
+            setEditDialogOpen(false);
+          }}
           onSubmit={(updates) => updateClientMutation.mutate(updates)}
           isSubmitting={updateClientMutation.isPending}
+          error={updateClientMutation.error}
         />
       )}
 

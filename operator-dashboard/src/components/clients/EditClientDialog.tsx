@@ -4,6 +4,11 @@ import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverl
 import type { Client } from '@/types/domain';
 import type { UpdateClientInput } from '@/api/clients';
 import { TONE_OPTIONS, toneLabel } from '@/config/tones';
+import { getFieldErrors } from '@/api/errors';
+import { getApiErrorMessage } from '@/utils/apiError';
+
+/** Longest company name the server accepts (clients.name is VARCHAR(255)). */
+const COMPANY_NAME_MAX_LENGTH = 255;
 
 interface EditClientDialogProps {
   client: Client;
@@ -11,6 +16,8 @@ interface EditClientDialogProps {
   onClose: () => void;
   onSubmit: (updates: UpdateClientInput) => void;
   isSubmitting?: boolean;
+  /** The last save error (e.g. a 422), shown against its field; cleared per field on edit. */
+  error?: unknown;
 }
 
 export function EditClientDialog({
@@ -19,7 +26,35 @@ export function EditClientDialog({
   onClose,
   onSubmit,
   isSubmitting = false,
+  error,
 }: EditClientDialogProps) {
+  // Fields edited since the last submit no longer show their (stale) server error.
+  const [editedSince, setEditedSince] = useState<ReadonlySet<string>>(new Set());
+  const serverErrors = getFieldErrors(error);
+  const hasFieldErrors = Object.keys(serverErrors).length > 0;
+  const fieldError = (field: string): string | undefined =>
+    editedSince.has(field) ? undefined : serverErrors[field];
+  const markEdited = (field: string) => setEditedSince((prev) => new Set(prev).add(field));
+  /** aria wiring for a field that can carry a server error. */
+  const a11y = (field: string, id: string) => ({
+    'aria-invalid': fieldError(field) ? (true as const) : undefined,
+    'aria-describedby': fieldError(field) ? `${id}-error` : undefined,
+  });
+  const errorMessage = (field: string, id: string) =>
+    fieldError(field) ? (
+      <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+        {fieldError(field)}
+      </p>
+    ) : null;
+  // Server errors on fields without an inline slot (and non-422 failures) go in one banner.
+  const bannerMessages: string[] = hasFieldErrors
+    ? Object.entries(serverErrors)
+        .filter(([field]) => field !== 'name' && field !== 'email' && !editedSince.has(field))
+        .map(([field, message]) => `${field}: ${message}`)
+    : error
+      ? [getApiErrorMessage(error, 'Could not save changes.')]
+      : [];
+
   const [name, setName] = useState(client.name);
   const [email, setEmail] = useState(client.email ?? '');
   const [industry, setIndustry] = useState(client.industry ?? '');
@@ -55,6 +90,7 @@ export function EditClientDialog({
   }, [client]);
 
   const handleSubmit = () => {
+    setEditedSince(new Set());
     const updates: UpdateClientInput = {};
     if (name !== client.name) updates.name = name;
     if (email !== (client.email ?? '')) updates.email = email || undefined;
@@ -133,11 +169,13 @@ export function EditClientDialog({
                 <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wide">Basic Information</h3>
                 <div>
                   <label htmlFor="edit-client-field-1" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Company Name <span className="text-red-500">*</span></label>
-                  <input id="edit-client-field-1" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Company name" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <input id="edit-client-field-1" type="text" maxLength={COMPANY_NAME_MAX_LENGTH} {...a11y('name', 'edit-client-field-1')} value={name} onChange={(e) => { setName(e.target.value); markEdited('name'); }} placeholder="Company name" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  {errorMessage('name', 'edit-client-field-1')}
                 </div>
                 <div>
                   <label htmlFor="edit-client-field-2" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Email</label>
-                  <input id="edit-client-field-2" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="contact@company.com" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  <input id="edit-client-field-2" type="email" {...a11y('email', 'edit-client-field-2')} value={email} onChange={(e) => { setEmail(e.target.value); markEdited('email'); }} placeholder="contact@company.com" className="w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-2 text-sm placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-primary-500 dark:focus:border-primary-400 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:focus:ring-primary-400" />
+                  {errorMessage('email', 'edit-client-field-2')}
                 </div>
                 <div>
                   <label htmlFor="edit-client-field-3" className="block text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-2">Industry</label>
@@ -200,6 +238,14 @@ export function EditClientDialog({
               </div>
             </div>
             <div className="border-t border-neutral-200 dark:border-neutral-700 px-6 py-4 bg-neutral-50 dark:bg-neutral-800">
+              {bannerMessages.length > 0 && (
+                <div role="alert" className="mb-3 rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-200">
+                  <p className="font-medium">The changes weren't saved.</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {bannerMessages.map((m) => <li key={m}>{m}</li>)}
+                  </ul>
+                </div>
+              )}
               <div className="flex justify-end gap-3">
                 <button onClick={handleCancel} disabled={isSubmitting} className="rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed">Cancel</button>
                 <button onClick={handleSubmit} disabled={isSubmitting || !name.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed">
