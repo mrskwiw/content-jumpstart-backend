@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { researchApi, ToolStats } from '@/api';
-import { DollarSign, TrendingDown, Target, Percent, Database } from 'lucide-react';
+import { Coins, TrendingDown, Target, Database } from 'lucide-react';
 
 export default function ResearchAnalytics() {
   const [dateRange, setDateRange] = useState(90);
@@ -56,16 +56,16 @@ export default function ResearchAnalytics() {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard
-          title="Total Revenue"
-          value={`$${(analytics?.totalRevenue ?? 0).toFixed(2)}`}
+          title="Credits Spent"
+          value={`${analytics?.totalCreditsSpent ?? 0} credits`}
           trend={`${analytics?.totalExecutions ?? 0} executions`}
-          icon={<DollarSign className="h-5 w-5" />}
+          icon={<Coins className="h-5 w-5" />}
           color="blue"
         />
         <KPICard
           title="API Costs"
           value={`$${(analytics?.totalApiCost ?? 0).toFixed(2)}`}
-          trend={`${(analytics?.profitMargin ?? 0).toFixed(1)}% margin`}
+          trend="Our cost to run your research"
           icon={<TrendingDown className="h-5 w-5" />}
           color="emerald"
         />
@@ -83,39 +83,6 @@ export default function ResearchAnalytics() {
           icon={<Target className="h-5 w-5" />}
           color="orange"
         />
-      </div>
-
-      {/* Profit Margin Visualization */}
-      <div className="bg-white dark:bg-neutral-900 rounded-lg border border-gray-200 dark:border-neutral-700 p-6">
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
-          Profit Margin
-        </h2>
-        <div className="flex items-center gap-6">
-          <div className="flex-1">
-            <div className="relative h-8 bg-gray-200 dark:bg-neutral-700 rounded-full overflow-hidden">
-              <div
-                className="absolute h-full bg-gradient-to-r from-emerald-500 to-emerald-600 rounded-full transition-all"
-                style={{ width: `${analytics?.profitMargin ?? 0}%` }}
-              />
-            </div>
-            <div className="flex justify-between mt-2 text-sm text-gray-600 dark:text-gray-400">
-              <span>0%</span>
-              <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                {(analytics?.profitMargin ?? 0).toFixed(2)}%
-              </span>
-              <span>100%</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 px-4 py-2 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg">
-            <Percent className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-            <div>
-              <div className="text-sm text-gray-600 dark:text-gray-400">Profit</div>
-              <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                ${((analytics?.totalRevenue ?? 0) - (analytics?.totalApiCost ?? 0)).toFixed(2)}
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Top Tools */}
@@ -145,7 +112,7 @@ export default function ResearchAnalytics() {
                 </div>
                 <div className="text-right">
                   <div className="font-semibold text-gray-900 dark:text-gray-100">
-                    ${(tool?.totalRevenue ?? 0).toFixed(2)}
+                    {tool?.creditsSpent ?? 0} credits
                   </div>
                   <div className="text-sm text-gray-600 dark:text-gray-400">
                     ${(tool?.totalApiCost ?? 0).toFixed(4)} cost

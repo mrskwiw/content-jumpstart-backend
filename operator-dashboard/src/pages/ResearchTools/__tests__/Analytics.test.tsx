@@ -75,4 +75,30 @@ describe('ResearchTools/Analytics — Bug #187 regression', () => {
 
     expect(await screen.findByText('SEO Keyword Research')).toBeInTheDocument();
   });
+
+  it('shows credits spent instead of a $0.00 revenue figure (issue-045)', async () => {
+    mockGetAnalytics.mockResolvedValue({
+      ...baseAnalytics,
+      totalRevenue: 0,
+      profitMargin: 0,
+      totalCreditsSpent: 800,
+      topTools: [
+        {
+          toolName: 'seo_keyword_research',
+          toolLabel: 'SEO Keyword Research',
+          executionCount: 2,
+          totalRevenue: 0,
+          totalApiCost: 4,
+          creditsSpent: 800,
+        },
+      ],
+    } as ResearchAnalytics);
+
+    renderWithProviders(<ResearchAnalyticsPage />);
+
+    expect(await screen.findByText('Credits Spent')).toBeInTheDocument();
+    expect(screen.getAllByText('800 credits').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Total Revenue')).not.toBeInTheDocument();
+    expect(screen.queryByText('Profit Margin')).not.toBeInTheDocument();
+  });
 });

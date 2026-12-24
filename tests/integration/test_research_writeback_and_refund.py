@@ -120,3 +120,42 @@ def test_seo_keywords_written_to_client(
         assert k.lower() in lowered
     assert "secondary 3" not in lowered  # 11th found keyword is not written
     assert len(kws) == 2 + 9  # 10 found, 1 duplicate of an existing keyword
+
+
+def test_analytics_reports_credits_spent_and_one_label_per_tool(
+    api: TestClient, setup: Dict[str, Any], db_session
+) -> None:
+    """issue-045: analytics counts credits for charged runs only, and labels each tool."""
+    from datetime import datetime
+
+    from backend.models import ResearchResult
+    from backend.pricing.credit_pricing import get_research_tool_cost
+
+    def row(rid: str, tool: str, status: str = "completed", cached: bool = False):
+        return ResearchResult(
+            id=rid,
+            user_id=setup["user"].id,
+            client_id=setup["client"].id,
+            project_id=setup["project"].id,
+            tool_name=tool,
+            status=status,
+            is_cached_result=cached,
+            created_at=datetime.utcnow(),
+        )
+
+    db_session.add_all(
+        [
+            row("res-a1", "seo_keyword_research"),
+            row("res-a2", "seo_keyword_research"),
+            row("res-a3", "seo_keyword_research", cached=True),  # cache hit: not charged
+            row("res-a4", "icp_workshop", status="failed"),  # refunded: not spent
+        ]
+    )
+    db_session.commit()
+    body = api.get("/api/research/analytics?days=90", headers=setup["headers"]).json()
+    seo_cost = get_research_tool_cost("seo_keyword_research")
+    assert body["total_credits_spent"] == 2 * seo_cost
+    tools = {t["tool_name"]: t for t in body["top_tools"]}
+    assert tools["seo_keyword_research"]["credits_spent"] == 2 * seo_cost
+    assert tools["seo_keyword_research"]["tool_label"] == "SEO Keyword Research"
+    assert tools["icp_workshop"]["credits_spent"] == 0

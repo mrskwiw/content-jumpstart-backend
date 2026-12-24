@@ -9399,7 +9399,7 @@
           "Research"
         ],
         "summary": "Get Research Analytics",
-        "description": "Aggregate analytics across all research tools.\n\nReturns:\n- Total revenue (sum of tool_price)\n- Total API costs (sum of actual_cost_usd)\n- Profit margin percentage\n- Total executions\n- Cache hit rate\n- Top tools by execution count\n- Cost efficiency metrics\n\nTR-021: Only returns data for current user's research results",
+        "description": "Aggregate analytics across all research tools.\n\nReturns:\n- Credits spent (charged runs only: completed and not served from cache)\n- Total revenue (sum of tool_price)\n- Total API costs (sum of actual_cost_usd)\n- Profit margin percentage\n- Total executions\n- Cache hit rate\n- Top tools by execution count\n- Cost efficiency metrics\n\nTR-021: Only returns data for current user's research results",
         "operationId": "get_research_analytics_api_research_analytics_get",
         "security": [
           {
@@ -19067,6 +19067,11 @@
             "type": "integer",
             "title": "Date Range",
             "default": 90
+          },
+          "total_credits_spent": {
+            "type": "integer",
+            "title": "Total Credits Spent",
+            "default": 0
           }
         },
         "type": "object",

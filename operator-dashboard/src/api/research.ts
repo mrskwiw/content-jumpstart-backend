@@ -131,6 +131,8 @@ export interface ToolStats {
   executionCount: number;
   totalRevenue: number;
   totalApiCost: number;
+  /** Credits charged for this tool's runs (completed, not served from cache). */
+  creditsSpent: number;
 }
 
 export interface ResearchAnalytics {
@@ -143,6 +145,8 @@ export interface ResearchAnalytics {
   avgCostPerTool: number;
   topTools: ToolStats[];
   dateRange: number;
+  /** Credits spent on charged research runs in the period. */
+  totalCreditsSpent: number;
 }
 
 
@@ -153,6 +157,7 @@ interface ToolStatsWire {
   execution_count?: number;
   total_revenue?: number;
   total_api_cost?: number;
+  credits_spent?: number;
 }
 
 /** Wire (snake_case) shape of GET /api/research/analytics. */
@@ -166,6 +171,7 @@ interface ResearchAnalyticsWire {
   avg_cost_per_tool?: number;
   top_tools?: ToolStatsWire[];
   date_range?: number;
+  total_credits_spent?: number;
 }
 
 /** Turns `competitive_analysis` into `Competitive Analysis` (backend sends no label). */
@@ -205,9 +211,11 @@ export function mapResearchAnalytics(
         executionCount: t.execution_count ?? 0,
         totalRevenue: t.total_revenue ?? 0,
         totalApiCost: t.total_api_cost ?? 0,
+        creditsSpent: t.credits_spent ?? 0,
       };
     }),
     dateRange: w.date_range ?? fallbackDays,
+    totalCreditsSpent: w.total_credits_spent ?? 0,
   };
 }
 

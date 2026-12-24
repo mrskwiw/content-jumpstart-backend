@@ -1833,6 +1833,8 @@ class ResearchAnalyticsResponse(BaseModel):
     avg_cost_per_tool: float = 0.0
     top_tools: List[Dict[str, Any]] = []
     date_range: int = 90
+    # issue-045: credits are what users actually pay; tool_price is deprecated (always 0).
+    total_credits_spent: int = 0
 
 
 @router.get("/analytics", response_model=ResearchAnalyticsResponse)
@@ -1847,6 +1849,7 @@ async def get_research_analytics(
     Aggregate analytics across all research tools.
 
     Returns:
+    - Credits spent (charged runs only: completed and not served from cache)
     - Total revenue (sum of tool_price)
     - Total API costs (sum of actual_cost_usd)
     - Profit margin percentage
@@ -1902,16 +1905,21 @@ async def get_research_analytics(
     # Group by tool_name for top tools
     tool_stats: Dict[str, Any] = {}
     for r in results:
-        if r.tool_name not in tool_stats:
-            tool_stats[r.tool_name] = {
-                "tool_name": r.tool_name,
+        name = str(r.tool_name)
+        if name not in tool_stats:
+            tool_stats[name] = {
+                "tool_name": name,
                 "execution_count": 0,
                 "total_revenue": 0.0,
                 "total_api_cost": 0.0,
+                "tool_label": _TOOL_LABEL.get(name) or str(r.tool_label or name),
+                "credits_spent": 0,
             }
-        tool_stats[r.tool_name]["execution_count"] += 1
-        tool_stats[r.tool_name]["total_revenue"] += r.tool_price or 0.0
-        tool_stats[r.tool_name]["total_api_cost"] += r.actual_cost_usd or 0.0
+        if str(r.status) == "completed" and not getattr(r, "is_cached_result", False):
+            tool_stats[name]["credits_spent"] += get_research_tool_cost(name)
+        tool_stats[name]["execution_count"] += 1
+        tool_stats[name]["total_revenue"] += r.tool_price or 0.0
+        tool_stats[name]["total_api_cost"] += r.actual_cost_usd or 0.0
 
     # Sort by execution count
     top_tools = sorted(tool_stats.values(), key=lambda x: x["execution_count"], reverse=True)[:10]
@@ -1926,4 +1934,5 @@ async def get_research_analytics(
         avg_cost_per_tool=avg_cost_per_tool,
         top_tools=top_tools,
         date_range=days,
+        total_credits_spent=sum(t["credits_spent"] for t in tool_stats.values()),
     )

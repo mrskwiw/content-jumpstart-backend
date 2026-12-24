@@ -4284,6 +4284,7 @@ export interface paths {
          * @description Aggregate analytics across all research tools.
          *
          *     Returns:
+         *     - Credits spent (charged runs only: completed and not served from cache)
          *     - Total revenue (sum of tool_price)
          *     - Total API costs (sum of actual_cost_usd)
          *     - Profit margin percentage
@@ -8193,6 +8194,11 @@ export interface components {
              * @default 90
              */
             date_range: number;
+            /**
+             * Total Credits Spent
+             * @default 0
+             */
+            total_credits_spent: number;
         };
         /**
          * ResearchCostBreakdown

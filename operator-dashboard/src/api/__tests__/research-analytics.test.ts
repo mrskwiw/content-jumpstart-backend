@@ -57,6 +57,7 @@ describe('researchApi.getAnalytics (snake_case wire format)', () => {
         executionCount: 12,
         totalRevenue: 60,
         totalApiCost: 3.5,
+        creditsSpent: 0,
       },
     ]);
   });
