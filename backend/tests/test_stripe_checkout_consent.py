@@ -12,6 +12,26 @@ from fastapi import HTTPException
 from backend.routers.stripe_checkout import create_checkout_session
 from backend.schemas.stripe_schemas import CheckoutSessionRequest
 
+
+@pytest.fixture
+def stripe_configured(monkeypatch):
+    """Configure Stripe in-process only (never via a .env file): a test key on the settings."""
+    from backend.services import stripe_service
+
+    monkeypatch.setattr(
+        stripe_service.settings,
+        "STRIPE_SECRET_KEY",
+        "sk_test_consent_suite",  # pragma: allowlist secret
+    )
+
+
+@pytest.fixture
+def stripe_unconfigured(monkeypatch):
+    from backend.services import stripe_service
+
+    monkeypatch.setattr(stripe_service.settings, "STRIPE_SECRET_KEY", "")
+
+
 # Call the undecorated handler so the slowapi rate-limit wrapper (which requires a
 # real starlette Request + app state) doesn't interfere with unit testing the logic.
 _endpoint = getattr(create_checkout_session, "__wrapped__", create_checkout_session)
@@ -36,7 +56,7 @@ async def test_checkout_rejected_without_consent():
 
 
 @pytest.mark.asyncio
-async def test_checkout_records_consent_and_proceeds():
+async def test_checkout_records_consent_and_proceeds(stripe_configured):
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = MagicMock()  # package exists
     user = MagicMock(id="u1", email="u@x.com")
@@ -61,7 +81,7 @@ async def test_checkout_records_consent_and_proceeds():
 
 
 @pytest.mark.asyncio
-async def test_checkout_fails_closed_when_consent_cannot_be_recorded():
+async def test_checkout_fails_closed_when_consent_cannot_be_recorded(stripe_configured):
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = MagicMock()  # package exists
     user = MagicMock(id="u1", email="u@x.com")
@@ -83,7 +103,30 @@ async def test_checkout_fails_closed_when_consent_cannot_be_recorded():
             await _endpoint(MagicMock(), _body(True), db, user)
 
     assert ei.value.status_code == 503
+    assert ei.value.detail != "Payments are not configured on this server"
     assert stripe_calls["n"] == 0  # fail-closed: no Stripe session created without a consent record
+
+
+@pytest.mark.asyncio
+async def test_checkout_unconfigured_is_503_and_records_no_consent(stripe_unconfigured):
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = MagicMock()  # package exists
+    user = MagicMock(id="u1", email="u@x.com")
+
+    with (
+        patch("backend.services.audit_service.log_action") as log_action,
+        patch("backend.services.audit_service.get_client_ip", return_value="1.2.3.4"),
+        patch(
+            "backend.routers.stripe_checkout.stripe_service.create_checkout_session"
+        ) as create_session,
+    ):
+        with pytest.raises(HTTPException) as ei:
+            await _endpoint(MagicMock(), _body(True), db, user)
+
+    assert ei.value.status_code == 503
+    assert ei.value.detail == "Payments are not configured on this server"
+    log_action.assert_not_called()  # no consent row for a purchase that cannot happen
+    create_session.assert_not_called()
 
 
 def test_log_action_is_fire_and_forget_by_default():

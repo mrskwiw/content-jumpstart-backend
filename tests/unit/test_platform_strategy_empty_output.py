@@ -110,7 +110,10 @@ async def test_service_marks_empty_success_failed_with_reason():
     result, saved, crud = await _run_service(_EmptySuccessTool)
 
     assert result["success"] is False  # the router refunds on success=False
-    assert "empty" in result["error"].lower()
+    assert result["error"] == (
+        "This run failed: Platform Strategy finished without producing any output. "
+        "Please try again."
+    )
     assert saved.status == "failed"
     assert saved.error_message
     crud.update_client_recommended_platforms.assert_not_called()
