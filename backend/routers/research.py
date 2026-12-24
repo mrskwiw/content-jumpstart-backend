@@ -97,6 +97,40 @@ def _empty_result_detail(refund: str) -> str:
     )
 
 
+SEO_KEYWORDS_WRITEBACK_LIMIT = 10
+
+
+def _top_seo_keywords(data: Dict[str, Any], limit: int = SEO_KEYWORDS_WRITEBACK_LIMIT) -> list[str]:
+    """Top keyword strings from a seo_keyword_research result: primary, then secondary, then quick wins."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for group in ("primary_keywords", "secondary_keywords", "quick_win_keywords"):
+        for raw in data.get(group) or []:
+            text = raw.get("keyword") if isinstance(raw, dict) else raw
+            if not isinstance(text, str) or not text.strip():
+                continue
+            text = text.strip()
+            if text.lower() in seen:
+                continue
+            seen.add(text.lower())
+            found.append(text)
+            if len(found) >= limit:
+                return found
+    return found
+
+
+def _merge_keywords(existing: Any, found: list[str]) -> list[str]:
+    """Existing client keywords first, then new ones, deduplicated case-insensitively."""
+    merged: list[str] = []
+    seen: set[str] = set()
+    current = [k for k in (existing if isinstance(existing, list) else []) if isinstance(k, str)]
+    for text in [*current, *found]:
+        if text.strip() and text.strip().lower() not in seen:
+            seen.add(text.strip().lower())
+            merged.append(text)
+    return merged
+
+
 def _refund_failed_run(
     db: Session, user_id: str, tool_id: str, label: str, project_id: str, charged: bool
 ) -> str:
@@ -1090,6 +1124,24 @@ async def run_research(
             except Exception as e:
                 # Don't fail the request if auto-save fails
                 logger.error(f"Failed to auto-save competitors to client profile: {e}")
+
+        # issue-019: write the top SEO keywords back to the client profile (merged, never replaced)
+        if input.tool == "seo_keyword_research" and input.client_id:
+            try:
+                found = _top_seo_keywords(result.get("metadata", {}).get("data") or {})
+                client = crud.get_client(db, input.client_id) if found else None
+                if client:
+                    merged = _merge_keywords(client.keywords, found)
+                    if merged != (client.keywords or []):
+                        client.keywords = merged
+                        db.commit()
+                        logger.info(
+                            f"Auto-updated client.keywords ({len(merged)} total) "
+                            f"for client {input.client_id}"
+                        )
+            except Exception as e:
+                db.rollback()
+                logger.error(f"Failed to auto-save keywords to client profile: {e}")
 
         # Return result in expected format
         return ResearchRunResult(
