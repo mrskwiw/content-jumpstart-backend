@@ -149,7 +149,7 @@ def set_setting(
     if setting:
         # Update existing
         setting.value = stored_value
-        setting.is_encrypted = 1 if encrypt else 0
+        setting.is_encrypted = bool(encrypt)
     else:
         # Create new
         setting = Setting(
@@ -157,7 +157,7 @@ def set_setting(
             key=key,
             value=stored_value,
             category=category,
-            is_encrypted=1 if encrypt else 0,
+            is_encrypted=bool(encrypt),
         )
         db.add(setting)
 

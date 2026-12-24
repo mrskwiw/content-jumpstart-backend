@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey
+from sqlalchemy import Boolean, Column, Integer, String, DateTime, Text, ForeignKey
 from sqlalchemy.orm import relationship
 
 from ..database import Base
@@ -30,7 +30,9 @@ class Setting(Base):
 
     # Metadata
     category = Column(String(50), nullable=False, index=True)  # e.g., "integrations", "preferences"
-    is_encrypted = Column(Integer, default=0)  # 1 if value is encrypted, 0 if plain text
+    # BOOLEAN to match schema.sql (BUGS #338): Postgres rejects an integer bound to a
+    # boolean column, which made every web-search settings save a 500 in production.
+    is_encrypted = Column(Boolean, default=False)  # True if value is encrypted
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
