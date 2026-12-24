@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { MoreVertical, Archive, Copy, Download, ExternalLink, Trash2, Edit, Eye } from 'lucide-react';
 
 export interface QuickAction {
@@ -18,6 +19,10 @@ interface QuickActionsDropdownProps {
   size?: 'sm' | 'md';
 }
 
+/** Approximate height of one menu row; used only to decide whether to open upward. */
+const ROW_HEIGHT_PX = 40;
+const MENU_GAP_PX = 8;
+
 const ICON_MAP = {
   archive: Archive,
   copy: Copy,
@@ -30,22 +35,54 @@ const ICON_MAP = {
 
 export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: QuickActionsDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties>({});
+  const menuRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   // Close on click outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      // The menu lives in a portal, so it is no longer a DOM descendant of the wrapper.
+      if (!dropdownRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setIsOpen(false);
       }
     };
+    // A fixed-position menu would drift away from its trigger if the page moved.
+    const close = () => setIsOpen(false);
 
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+      window.addEventListener('scroll', close, true);
+      window.addEventListener('resize', close);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        window.removeEventListener('scroll', close, true);
+        window.removeEventListener('resize', close);
+      };
     }
   }, [isOpen]);
+
+  /** Pins the menu to the trigger in viewport coordinates, opening upward when there is no room below. */
+  const openMenu = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const visibleCount = actions.filter((a) => !a.hidden).length;
+      const needed = visibleCount * ROW_HEIGHT_PX + MENU_GAP_PX * 2;
+      const opensUp = window.innerHeight - rect.bottom < needed && rect.top > window.innerHeight - rect.bottom;
+      setMenuStyle({
+        position: 'fixed',
+        ...(opensUp
+          ? { bottom: window.innerHeight - rect.top + MENU_GAP_PX }
+          : { top: rect.bottom + MENU_GAP_PX }),
+        ...(align === 'right'
+          ? { right: window.innerWidth - rect.right }
+          : { left: rect.left }),
+      });
+    }
+    setIsOpen(true);
+  };
 
   const handleAction = (action: QuickAction) => {
     action.onClick();
@@ -82,7 +119,8 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
         aria-expanded={isOpen}
         onClick={(e) => {
           e.stopPropagation();
-          setIsOpen(!isOpen);
+          if (isOpen) setIsOpen(false);
+          else openMenu();
         }}
         className={`inline-flex items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors ${buttonSizeClasses[size]}`}
         title="More actions"
@@ -91,11 +129,13 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
       </button>
 
       {/* Dropdown menu */}
-      {isOpen && (
+      {isOpen && createPortal(
         <div
-          className={`absolute z-50 mt-2 min-w-[160px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 shadow-lg ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
+          ref={menuRef}
+          role="group"
+          aria-label="Actions"
+          style={menuStyle}
+          className="z-50 min-w-[160px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 shadow-lg"
         >
           <div className="py-1">
             {actions.filter(a => !a.hidden).map((action, index, filteredActions) => {
@@ -127,7 +167,8 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
               );
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
