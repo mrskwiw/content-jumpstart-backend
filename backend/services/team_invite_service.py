@@ -1,8 +1,9 @@
 """Pending team invites (BUGS #320; spec ``docs/spec-team-invites.md`` v1.1).
 
 A manager invites an email address; the row is stored whatever the address is
-(registered, unknown, already a member, already invited), so the inviting side never
-learns who has an account. The invitee sees invites addressed to their account email
+(registered, unknown, already invited), so the inviting side never learns who has an
+account. The one exception is an address already on the inviter's own team, which is
+refused with 409 ``Already a member`` (the manager already sees those members). The invitee sees invites addressed to their account email
 and consents by accepting, which moves them into the team.
 
 Accepting leaves the caller's current team. An owner whose team has other members must
@@ -30,6 +31,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, NamedTuple, Optional, cast
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -216,7 +218,8 @@ def issue(
 
     Raises:
         InvalidInviteRole: ``role`` is not admin/editor/viewer.
-        InviteConflict: the team already has ``MAX_PENDING_PER_TEAM`` live listed invites.
+        InviteConflict: ``email`` already belongs to a member of ``team_id`` (``Already a
+            member``), or the team already has ``MAX_PENDING_PER_TEAM`` live listed invites.
         InviteForbidden: ``inviter`` no longer manages ``team_id`` (re-read under the lock).
     """
     if not is_valid_role(role):
@@ -225,6 +228,16 @@ def issue(
     address = normalise_email(email)
     team_service.lock_team(db, team_id)
     _require_manager_locked(db, team_id, inviter)
+    # Only someone already on the inviter's OWN team is named: the manager can see them in
+    # the member list, so this reveals nothing about arbitrary addresses (BUGS #320).
+    already_member = (
+        db.query(TeamMember.user_id)
+        .join(User, User.id == TeamMember.user_id)
+        .filter(TeamMember.team_id == team_id, func.lower(User.email) == address)
+        .first()
+    )
+    if already_member is not None:
+        raise InviteConflict("Already a member")
     same_address = db.query(TeamInvite).filter(
         TeamInvite.team_id == team_id, TeamInvite.email == address
     )

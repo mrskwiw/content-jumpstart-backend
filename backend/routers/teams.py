@@ -307,8 +307,9 @@ def _create_invite(
 ) -> InviteCreatedResponse:
     """Shared body of ``POST /invites`` and its ``POST /members`` alias.
 
-    Never looks the address up: registered, unknown, already-member and
-    already-invited emails all get the same 202 and body (BUGS #317/#320).
+    Registered, unknown and already-invited emails all get the same 202 and body
+    (BUGS #317/#320). The one exception is an address already on the caller's own team:
+    409 ``Already a member`` (those members are visible to the caller anyway).
     """
     team_id = _require_manager(db, current_user)
     # Reject a bad role up front so the answer cannot depend on who the email belongs to.
@@ -367,8 +368,9 @@ def create_invite(
 ):
     """Invite an email into the caller's team (owner/admin only).
 
-    Always ``202 {"status": "invited", "invite": {...}}`` for a valid role, whoever the
-    address belongs to; the member list changes only when the invitee accepts. Invalid
+    ``202 {"status": "invited", "invite": {...}}`` for a valid role, whoever the
+    address belongs to, except that an address already on the caller's own team is
+    ``409 Already a member``; the member list changes only when the invitee accepts. Invalid
     role → 400; the team's pending-invite cap (50) → 409. Rate limit: INVITE_LIMIT
     (30/hour per user, shared with ``POST /members``). A re-invite re-sends the email
     only if none went out for that invite in the last 10 minutes.

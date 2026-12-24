@@ -91,8 +91,6 @@ def _audit(db, action):
 def test_invite_answers_identically_for_every_kind_of_email(client, db_session):
     owner, team = _owner_with_team(db_session)
     _user(db_session, "inv-free")  # registered, team-free
-    member = _user(db_session, "inv-member")
-    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
     _invite(client, owner.id, "inv-again@example.com")  # already invited
     before = _member_ids(client, owner.id)
 
@@ -101,7 +99,6 @@ def test_invite_answers_identically_for_every_kind_of_email(client, db_session):
         for email in (
             "inv-free@example.com",  # registered
             "nobody-here@example.com",  # unknown
-            "inv-member@example.com",  # already a member
             "inv-again@example.com",  # already invited
         )
     ]
@@ -116,6 +113,31 @@ def test_invite_answers_identically_for_every_kind_of_email(client, db_session):
     assert responses[0].json()["invite"]["email"] == "inv-free@example.com"
     # nobody joined: the member list is unchanged
     assert _member_ids(client, owner.id) == before
+
+
+def test_inviting_a_member_of_your_own_team_is_409_already_a_member(client, db_session):
+    """issue-049: only an address already on the inviter's own team is told so; no invite row."""
+    owner, team = _owner_with_team(db_session)
+    member = _user(db_session, "inv-member", email="Inv-Member@example.com")
+    team_service._add_member(db_session, team.id, member, ROLE_EDITOR)
+    r = _invite(client, owner.id, "  inv-member@EXAMPLE.com".strip())
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == "Already a member"
+    assert db_session.query(TeamInvite).filter_by(team_id=team.id).count() == 0
+    # the owner's own address too
+    assert _invite(client, owner.id, owner.email).status_code == 409
+
+
+def test_member_of_another_team_still_gets_the_neutral_202(client, db_session):
+    """#320: an address on someone else's team is indistinguishable from an unknown one."""
+    owner, _team = _owner_with_team(db_session)
+    other_owner, other_team = _owner_with_team(db_session, uid="inv-other", name="Other")
+    elsewhere = _user(db_session, "inv-elsewhere")
+    team_service._add_member(db_session, other_team.id, elsewhere, ROLE_EDITOR)
+    for email in (elsewhere.email, "nobody-at-all@example.com"):
+        r = _invite(client, owner.id, email)
+        assert r.status_code == 202, r.text
+        assert r.json()["status"] == "invited"
 
 
 def test_members_alias_has_the_new_behaviour(client, db_session):
@@ -482,8 +504,8 @@ def test_service_refuses_unverified_accept_when_gate_on(db_session, monkeypatch)
 def test_accept_when_already_on_that_team_is_409(client, db_session):
     owner, team = _owner_with_team(db_session)
     member = _user(db_session, "inv-already")
-    team_service._add_member(db_session, team.id, member, "viewer")
     inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
+    team_service._add_member(db_session, team.id, member, "viewer")
     r = client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(member.id))
     assert r.status_code == 409
     assert team_service.user_role(db_session, member.id) == "viewer"
@@ -693,8 +715,8 @@ def test_removing_a_member_revokes_their_pending_invites(client, db_session):
     """A stale invite must not let a removed member back in without a new decision."""
     owner, team = _owner_with_team(db_session)
     member = _user(db_session, "inv-rm")
-    team_service._add_member(db_session, team.id, member, "viewer")
     inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
+    team_service._add_member(db_session, team.id, member, "viewer")
     assert (
         client.delete(f"/api/teams/members/{member.id}", headers=_hdr(owner.id)).status_code == 200
     )
@@ -708,8 +730,8 @@ def test_removing_a_member_revokes_their_pending_invites(client, db_session):
 def test_leaving_a_team_revokes_your_pending_invites_to_it(client, db_session):
     owner, team = _owner_with_team(db_session)
     member = _user(db_session, "inv-leave")
-    team_service._add_member(db_session, team.id, member, "viewer")
     inv = _invite(client, owner.id, member.email, role="admin").json()["invite"]
+    team_service._add_member(db_session, team.id, member, "viewer")
     assert (
         client.delete(f"/api/teams/members/{member.id}", headers=_hdr(member.id)).status_code == 200
     )
@@ -758,8 +780,8 @@ def test_leaving_by_accepting_elsewhere_revokes_invites_from_the_old_team(client
     owner, team = _owner_with_team(db_session)
     old_owner, old_team = _owner_with_team(db_session, "inv-oldo", "Old")
     mover = _user(db_session, "inv-mv2")
-    team_service._add_member(db_session, old_team.id, mover, "viewer")
     stale = _invite(client, old_owner.id, mover.email, role="admin").json()["invite"]
+    team_service._add_member(db_session, old_team.id, mover, "viewer")
     inv = _invite(client, owner.id, mover.email).json()["invite"]
     assert (
         client.post(f"/api/teams/invites/{inv['id']}/accept", headers=_hdr(mover.id)).status_code
