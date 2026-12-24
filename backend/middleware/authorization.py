@@ -358,7 +358,41 @@ def filter_user_clients(db: Session, current_user: User):
     return _team_scope(db.query(Client), Client, db, current_user)
 
 
-def filter_user_deliverables(db: Session, current_user: User):
+def _scope_via_project(
+    db: Session, model, current_user: User, *, exclude_archived: bool, own_soft_delete: bool
+):
+    """Scope ``model`` rows to the caller through their parent project.
+
+    Args:
+        db: Session.
+        model: A model with a ``project_id`` foreign key (Post, Run, Deliverable).
+        current_user: The caller; superusers are not team-scoped.
+        exclude_archived: Drop rows whose parent project is soft-deleted (an archived
+            client's cascade) and, when ``own_soft_delete``, rows soft-deleted
+            themselves. Listing endpoints pass True so a row whose detail 404s is not
+            listed (BUGS #327/#329).
+        own_soft_delete: ``model`` has its own ``is_deleted`` column.
+
+    Returns:
+        The scoped query.
+    """
+    from backend.models import Project
+
+    query = db.query(model)
+    if current_user.is_superuser and not exclude_archived:
+        return query
+    query = query.join(Project, model.project_id == Project.id)
+    if exclude_archived:
+        query = query.filter(Project.is_deleted.is_(False))
+        if own_soft_delete:
+            query = query.filter(model.is_deleted.is_(False))
+    if current_user.is_superuser:
+        return query
+    # COLLAB-01: scope through the parent project's team.
+    return _team_scope(query, Project, db, current_user)
+
+
+def filter_user_deliverables(db: Session, current_user: User, *, exclude_archived: bool = False):
     """
     Filter query to show only user's deliverables (via project ownership).
 
@@ -366,20 +400,21 @@ def filter_user_deliverables(db: Session, current_user: User):
 
     Deliverables are owned indirectly through project ownership.
 
+    Args:
+        db: Session.
+        current_user: The caller (superusers see every team's rows).
+        exclude_archived: Also hide deliverables of an archived (soft-deleted) project.
+
     NOTE: Requires user_id field on Project model
     """
-    from backend.models import Deliverable, Project
+    from backend.models import Deliverable
 
-    # Superusers see all
-    if current_user.is_superuser:
-        return db.query(Deliverable)
-
-    # COLLAB-01: scope through the parent project's team.
-    query = db.query(Deliverable).join(Project, Deliverable.project_id == Project.id)
-    return _team_scope(query, Project, db, current_user)
+    return _scope_via_project(
+        db, Deliverable, current_user, exclude_archived=exclude_archived, own_soft_delete=False
+    )
 
 
-def filter_user_runs(db: Session, current_user: User):
+def filter_user_runs(db: Session, current_user: User, *, exclude_archived: bool = False):
     """
     Filter query to show only user's runs (via project ownership).
 
@@ -387,20 +422,21 @@ def filter_user_runs(db: Session, current_user: User):
 
     Runs are owned indirectly through project ownership.
 
+    Args:
+        db: Session.
+        current_user: The caller (superusers see every team's rows).
+        exclude_archived: Also hide runs of an archived (soft-deleted) project.
+
     NOTE: Requires user_id field on Project model
     """
-    from backend.models import Run, Project
+    from backend.models import Run
 
-    # Superusers see all
-    if current_user.is_superuser:
-        return db.query(Run)
-
-    # COLLAB-01: scope through the parent project's team.
-    query = db.query(Run).join(Project, Run.project_id == Project.id)
-    return _team_scope(query, Project, db, current_user)
+    return _scope_via_project(
+        db, Run, current_user, exclude_archived=exclude_archived, own_soft_delete=False
+    )
 
 
-def filter_user_posts(db: Session, current_user: User):
+def filter_user_posts(db: Session, current_user: User, *, exclude_archived: bool = False):
     """
     Filter query to show only user's posts (via project ownership).
 
@@ -408,17 +444,20 @@ def filter_user_posts(db: Session, current_user: User):
 
     Posts are owned indirectly through project ownership.
 
+    Args:
+        db: Session.
+        current_user: The caller (superusers see every team's rows).
+        exclude_archived: Also hide soft-deleted posts and posts of an archived
+            (soft-deleted) project. Off by default: the distribution orchestrator's
+            access checks use this filter and keep their current behaviour.
+
     NOTE: Requires user_id field on Project model
     """
-    from backend.models import Post, Project
+    from backend.models import Post
 
-    # Superusers see all
-    if current_user.is_superuser:
-        return db.query(Post)
-
-    # COLLAB-01: scope through the parent project's team.
-    query = db.query(Post).join(Project, Post.project_id == Project.id)
-    return _team_scope(query, Project, db, current_user)
+    return _scope_via_project(
+        db, Post, current_user, exclude_archived=exclude_archived, own_soft_delete=True
+    )
 
 
 # ==================== Brief Ownership (via Project) ====================

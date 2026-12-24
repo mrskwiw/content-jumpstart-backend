@@ -597,12 +597,21 @@ def restore_user_account(user_id: str, db: Session) -> Dict:
     return {"status": "success", "user_id": user_id, "restored": True}
 
 
+# How far a cascaded row's ``deleted_at`` may sit from its client's and still count as
+# part of that client's archive. Legacy per-row stamps differ by milliseconds; a project
+# archived on its own is normally minutes to days earlier.
+CASCADE_STAMP_WINDOW = timedelta(seconds=2)
+
+
 def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
     """Restore an archived client and the rows its archive cascaded to (BUGS #327).
 
-    Only projects, posts and research results whose ``deleted_at`` equals the
-    client's are restored: those are the rows the client's archive stamped. A
-    project archived on its own before the client stays archived.
+    Only projects, posts and research results whose ``deleted_at`` lies within
+    ``CASCADE_STAMP_WINDOW`` of the client's are restored: those are the rows the
+    client's archive stamped. Today's cascade gives them the client's exact stamp; a
+    privacy delete made before that stamped each row with its own ``utcnow()``,
+    microseconds to milliseconds apart, so an exact match would leave those children
+    archived. A project archived on its own before the client stays archived.
 
     Raises:
         ValueError: the client is not archived, or was archived over 90 days ago.
@@ -623,12 +632,13 @@ def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
         )
     client.restore()
     if stamp is not None:
+        lo, hi = stamp - CASCADE_STAMP_WINDOW, stamp + CASCADE_STAMP_WINDOW
         projects = (
             db.query(Project)
             .filter(
                 Project.client_id == client_id,
                 Project.is_deleted.is_(True),
-                Project.deleted_at == stamp,
+                Project.deleted_at.between(lo, hi),
             )
             .all()
         )
@@ -639,7 +649,7 @@ def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
                 .filter(
                     Post.project_id == p.id,
                     Post.is_deleted.is_(True),
-                    Post.deleted_at == stamp,
+                    Post.deleted_at.between(lo, hi),
                 )
                 .all()
             ):
@@ -649,7 +659,7 @@ def restore_soft_deleted_client(client_id: str, db: Session) -> Dict:
             .filter(
                 ResearchResult.client_id == client_id,
                 ResearchResult.is_deleted.is_(True),
-                ResearchResult.deleted_at == stamp,
+                ResearchResult.deleted_at.between(lo, hi),
             )
             .all()
         ):

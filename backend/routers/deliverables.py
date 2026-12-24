@@ -51,7 +51,8 @@ async def list_deliverables(
     from backend.models import Deliverable
     from sqlalchemy.orm import joinedload
 
-    query = filter_user_deliverables(db, current_user)
+    # BUGS #327/#329: deliverables of an archived project are not listed (detail 404s).
+    query = filter_user_deliverables(db, current_user, exclude_archived=True)
 
     # Eager load relationships to prevent N+1 queries
     query = query.options(joinedload(Deliverable.project), joinedload(Deliverable.client))

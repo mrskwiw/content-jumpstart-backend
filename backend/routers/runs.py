@@ -43,7 +43,8 @@ async def list_runs(
     # TR-021: Filter to user's runs only (via project ownership)
     from backend.models import Run
 
-    query = filter_user_runs(db, current_user)
+    # BUGS #327/#329: runs of an archived project are not listed (their detail 404s).
+    query = filter_user_runs(db, current_user, exclude_archived=True)
 
     # Apply additional filters
     if project_id:

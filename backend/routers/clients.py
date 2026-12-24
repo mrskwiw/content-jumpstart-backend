@@ -353,16 +353,22 @@ async def unarchive_client(
 ):
     """Restore an archived client and the projects its archive cascaded to (BUGS #327).
 
-    Authorized with the same team-aware write rule as ``verify_client_ownership``
-    (a teammate with a write role may restore); anyone else gets 404, so an archived
-    client's existence is not revealed. Restoring a client that is not archived is a
-    no-op that returns it.
+    Authorized with the same team-aware write rule as ``verify_client_ownership``:
+    a teammate with a write role may restore; a caller who can read the client but
+    not write it (a view-only teammate, who already sees it under ``?archived=true``)
+    gets 403; anyone else gets 404, so an archived client's existence is not
+    revealed to outsiders. Restoring a client that is not archived is a no-op that
+    returns it.
     """
     from backend.services import data_privacy_service
 
     client = db.query(Client).filter(Client.id == client_id).first()
-    if not client or not _check_ownership("Client", client, current_user, db, is_write=True):
-        raise HTTPException(status_code=404, detail="Client not found")
+    if not client or not _check_ownership("Client", client, current_user, db, is_write=False):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+    if not _check_ownership("Client", client, current_user, db, is_write=True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: You don't own this client"
+        )
     if client.is_deleted:
         try:
             data_privacy_service.restore_soft_deleted_client(client_id, db)

@@ -1632,10 +1632,12 @@ export interface paths {
          * Unarchive Client
          * @description Restore an archived client and the projects its archive cascaded to (BUGS #327).
          *
-         *     Authorized with the same team-aware write rule as ``verify_client_ownership``
-         *     (a teammate with a write role may restore); anyone else gets 404, so an archived
-         *     client's existence is not revealed. Restoring a client that is not archived is a
-         *     no-op that returns it.
+         *     Authorized with the same team-aware write rule as ``verify_client_ownership``:
+         *     a teammate with a write role may restore; a caller who can read the client but
+         *     not write it (a view-only teammate, who already sees it under ``?archived=true``)
+         *     gets 403; anyone else gets 404, so an archived client's existence is not
+         *     revealed to outsiders. Restoring a client that is not archived is a no-op that
+         *     returns it.
          */
         post: operations["unarchive_client_api_clients__client_id__unarchive_post"];
         delete?: never;

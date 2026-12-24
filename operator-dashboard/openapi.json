@@ -3149,7 +3149,7 @@
           "Clients"
         ],
         "summary": "Unarchive Client",
-        "description": "Restore an archived client and the projects its archive cascaded to (BUGS #327).\n\nAuthorized with the same team-aware write rule as ``verify_client_ownership``\n(a teammate with a write role may restore); anyone else gets 404, so an archived\nclient's existence is not revealed. Restoring a client that is not archived is a\nno-op that returns it.",
+        "description": "Restore an archived client and the projects its archive cascaded to (BUGS #327).\n\nAuthorized with the same team-aware write rule as ``verify_client_ownership``:\na teammate with a write role may restore; a caller who can read the client but\nnot write it (a view-only teammate, who already sees it under ``?archived=true``)\ngets 403; anyone else gets 404, so an archived client's existence is not\nrevealed to outsiders. Restoring a client that is not archived is a no-op that\nreturns it.",
         "operationId": "unarchive_client_api_clients__client_id__unarchive_post",
         "security": [
           {

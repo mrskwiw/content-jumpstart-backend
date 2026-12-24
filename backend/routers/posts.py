@@ -128,7 +128,9 @@ async def list_posts(
 
     # TR-021: Build base query filtered by user ownership
     # Users can only see posts from projects they own
-    query = filter_user_posts(db, current_user)
+    # BUGS #327/#329: never list a post whose detail 404s (archived project, or
+    # the post itself soft-deleted).
+    query = filter_user_posts(db, current_user, exclude_archived=True)
 
     # Additional filter by project_id if specified
     if project_id:
