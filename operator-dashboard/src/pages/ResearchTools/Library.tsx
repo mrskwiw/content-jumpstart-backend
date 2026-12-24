@@ -5,6 +5,7 @@ import { researchApi, ResearchTool, clientsApi } from "@/api";
 import type { Client } from '@/types/domain';
 import { deliverablesApi } from '@/api/deliverables';
 import { getDisabledToolIds } from '@/config/featureRegistry';
+import { toast } from 'sonner';
 import { ToolCard } from '../../components/research/ToolCard';
 import { Search, Filter, AlertCircle, Link2, Info, Loader2, FileOutput } from 'lucide-react';
 import { ToolRunStatusList, type ToolStatusItem } from '@/components/wizard/ToolRunStatusList';
@@ -75,6 +76,13 @@ export default function ResearchToolsLibrary() {
     queryKey: ['research-tools'],
     queryFn: () => researchApi.listTools()
   });
+
+  // One name per tool: the catalog's label wins; the static map only covers a catalog
+  // that hasn't loaded (and tools it doesn't list).
+  const toolLabels = useMemo<Record<string, string>>(
+    () => ({ ...TOOL_LABELS, ...Object.fromEntries(tools.map((t: ResearchTool) => [t.name, t.label])) }),
+    [tools]
+  );
 
   // Apply registry disabled status — overrides backend status so UI stays in sync with registry
   const disabledToolIds = useMemo(() => getDisabledToolIds(), []);
@@ -256,8 +264,12 @@ export default function ResearchToolsLibrary() {
         failed: outcome.failed,
       };
     },
-    onSuccess: ({ ranCount, failed }: { ranCount: number; failed: BatchToolFailure[] }) => {
+    onSuccess: ({ ranCount, failed, fileName }: { ranCount: number; failed: BatchToolFailure[]; fileName: string }) => {
       setError(null);
+      const done = ranCount - failed.length;
+      toast.success(
+        `${done} research tool${done !== 1 ? 's' : ''} finished. Your report (${fileName}) was downloaded; find it under Deliverables.`
+      );
       if (failed.length === 0) {
         setSelectedTools([]);
         setExecutionStatus({});
@@ -524,7 +536,7 @@ export default function ResearchToolsLibrary() {
           <ToolRunStatusList
             items={lastRunTools.map((tool): ToolStatusItem => ({
               name: tool,
-              label: TOOL_LABELS[tool] || tool,
+              label: toolLabels[tool] || tool,
               status: (executionStatus[tool] ?? 'pending') as ToolStatusItem['status'],
               error: executionErrors[tool],
             }))}
@@ -543,7 +555,7 @@ export default function ResearchToolsLibrary() {
             prerequisites={TOOL_PREREQUISITES[tool.name] || { required: [], recommended: [] }}
             completedTools={completedToolsForClient}
             executionStatus={toolExecutionStatus[tool.name]}
-            toolLabels={TOOL_LABELS}
+            toolLabels={toolLabels}
           />
         ))}
       </div>
