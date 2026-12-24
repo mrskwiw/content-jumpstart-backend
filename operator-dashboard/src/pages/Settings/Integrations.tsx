@@ -1,7 +1,9 @@
 /**
  * Integrations Settings Page
  *
- * Configure third-party integrations like web search APIs.
+ * Configure third-party integrations like web search APIs. Web-search keys and the
+ * active provider are per instance (shared by every user); only an admin changes them
+ * (#345, Task 23). Everyone else sees the status read-only.
  */
 
 import { useState, useEffect, useRef } from 'react';
@@ -11,7 +13,12 @@ import { getHttpStatus } from '@/api/errors';
 import { failureMessage } from '@/utils/mutationError';
 import { useQueryClient } from '@tanstack/react-query';
 import { Search, Check, X, AlertCircle, Loader2, ExternalLink, Trash2 } from 'lucide-react';
-import { settingsApi, WebSearchConfig, IntegrationStatus } from '../../api/settings';
+import {
+  settingsApi,
+  WebSearchConfig,
+  IntegrationStatus,
+} from '../../api/settings';
+import { webSearchKeyStatus, WEB_SEARCH_ADMIN_ONLY, KEY_SAVED_IN_APP } from '@/utils/webSearchStatus';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 export default function Integrations() {
@@ -199,7 +206,7 @@ export default function Integrations() {
     }
   };
 
-  /** Deletes the confirmed key. The status badge comes from the same per-user source the delete acts on. */
+  /** Deletes the instance's stored key; a deploy-environment key, if any, then applies again. */
   const performDelete = async () => {
     const deleteProvider = deleteTarget;
     if (!deleteProvider || deleteInFlight.current) return;
@@ -220,7 +227,7 @@ export default function Integrations() {
       setDeleteTarget(null);
       toast.error(
         getHttpStatus(error) === 404
-          ? "That key isn't saved on your account, so there is nothing to delete. Reload the page to see the current status."
+          ? "That key isn't saved in the app, so there is nothing to delete. Reload the page to see the current status."
           : failureMessage("Couldn't delete the API key", error),
       );
     } finally {
@@ -228,6 +235,14 @@ export default function Integrations() {
       setDeleting(false);
     }
   };
+
+  // Server-decided (require_admin): only an admin changes the instance's web search.
+  const canEdit = config?.can_edit === true;
+  const keyRows: Array<{ id: 'brave' | 'tavily' | 'serpapi'; label: string }> = [
+    { id: 'brave', label: 'Brave API Key' },
+    { id: 'tavily', label: 'Tavily API Key' },
+    { id: 'serpapi', label: 'SerpAPI Key' },
+  ];
 
   if (loading) {
     return (
@@ -296,37 +311,33 @@ export default function Integrations() {
                   )}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-gray-600 dark:text-gray-400">Brave API Key:</span>
-                {config?.brave_api_key_configured ? (
-                  <span className="flex items-center gap-1 text-green-600">
-                    <Check className="w-4 h-4" />
-                    Configured
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1 text-gray-500">
-                    <X className="w-4 h-4" />
-                    Not configured
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-gray-600 dark:text-gray-400">Tavily API Key:</span>
-                {config?.tavily_api_key_configured ? (
-                  <span className="flex items-center gap-1 text-green-600">
-                    <Check className="w-4 h-4" />
-                    Configured
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1 text-gray-500">
-                    <X className="w-4 h-4" />
-                    Not configured
-                  </span>
-                )}
-              </div>
+              {keyRows.map(({ id, label }) => {
+                const configured = config?.[`${id}_api_key_configured`] === true;
+                return (
+                  <div key={id} className="flex items-center gap-2">
+                    <span className="text-gray-600 dark:text-gray-400">{label}:</span>
+                    <span className={`flex items-center gap-1 ${configured ? 'text-green-600' : 'text-gray-500'}`}>
+                      {configured ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
+                      {webSearchKeyStatus(configured, config?.[`${id}_api_key_source`])}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
+          {!canEdit && (
+            <p
+              role="note"
+              className="flex items-center gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-200"
+            >
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              {WEB_SEARCH_ADMIN_ONLY}
+            </p>
+          )}
+
+          {canEdit && (
+          <>
           {/* Provider Selection */}
           <div>
             <label htmlFor="active-provider" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -351,7 +362,7 @@ export default function Integrations() {
               <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
                 Brave Search API
               </h3>
-              {config?.brave_api_key_configured && (
+              {config?.brave_api_key_source === KEY_SAVED_IN_APP && (
                 <button
                   onClick={() => setDeleteTarget('brave')}
                   className="text-sm text-red-600 hover:text-red-700 flex items-center gap-1"
@@ -410,7 +421,7 @@ export default function Integrations() {
               <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
                 Tavily API
               </h3>
-              {config?.tavily_api_key_configured && (
+              {config?.tavily_api_key_source === KEY_SAVED_IN_APP && (
                 <button
                   onClick={() => setDeleteTarget('tavily')}
                   className="text-sm text-red-600 hover:text-red-700 flex items-center gap-1"
@@ -469,7 +480,7 @@ export default function Integrations() {
               <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
                 SerpAPI (Google Maps & Search)
               </h3>
-              {config?.serpapi_api_key_configured && (
+              {config?.serpapi_api_key_source === KEY_SAVED_IN_APP && (
                 <button
                   onClick={() => setDeleteTarget('serpapi')}
                   className="text-sm text-red-600 hover:text-red-700 flex items-center gap-1"
@@ -583,6 +594,8 @@ export default function Integrations() {
               {saving ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
+          </>
+          )}
         </div>
       </div>
 
@@ -637,7 +650,7 @@ DATAFORSEO_PASSWORD=your_password`}
       <ConfirmDialog
         open={deleteTarget !== null}
         title={`Delete the ${deleteTarget ?? ''} API key?`}
-        description="Research tools will stop using this key until you save a new one."
+        description="Research tools for everyone on this instance stop using this key. If a key is set in the deploy environment, that one is used instead."
         confirmLabel="Delete key"
         destructive
         busy={deleting}

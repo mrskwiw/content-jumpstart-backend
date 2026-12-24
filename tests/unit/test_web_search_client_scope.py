@@ -38,3 +38,53 @@ def test_use_search_client_restores_the_previous_client():
         assert get_search_client() is user_client
     after = get_search_client()
     assert after is not user_client and after.api_key != USER_KEY
+
+
+# ── Task 23: the instance client injected for a run feeds every search reader ──
+
+INSTANCE_SERP = "instance-serpapi-key"  # pragma: allowlist secret
+
+
+def test_injected_instance_keys_reach_fallback_providers():
+    """A run client built from the stored instance keys carries every provider's key,
+    so fallback dispatch uses the instance keys, not only the deploy env."""
+    client = WebSearchClient(
+        provider="brave",
+        api_key=USER_KEY,
+        provider_keys={"tavily": "instance-tavily", "serpapi": INSTANCE_SERP},
+    )
+    assert client._provider_keys == {
+        "brave": USER_KEY,
+        "tavily": "instance-tavily",
+        "serpapi": INSTANCE_SERP,
+    }
+
+
+def test_generation_live_data_uses_the_injected_instance_keys():
+    from src.utils import web_search_context
+
+    assert web_search_context._get_available_clients() == []
+    run_client = WebSearchClient(
+        provider="tavily",
+        api_key="instance-tavily",  # pragma: allowlist secret
+        provider_keys={"serpapi": INSTANCE_SERP},  # pragma: allowlist secret
+    )
+    with web_search.use_search_client(run_client):
+        clients = web_search_context._get_available_clients()
+    assert [(c.provider, c.api_key) for c in clients] == [
+        ("tavily", "instance-tavily"),
+        ("serpapi", INSTANCE_SERP),
+    ]
+    assert web_search_context._get_available_clients() == []
+
+
+def test_maps_client_uses_the_injected_serpapi_key_without_caching_it(monkeypatch):
+    from src.utils import google_maps_search
+
+    monkeypatch.setattr(google_maps_search, "_default_client", None)
+    run_client = WebSearchClient(provider="serpapi", api_key=INSTANCE_SERP)
+    with web_search.use_search_client(run_client):
+        assert google_maps_search.get_google_maps_client().api_key == INSTANCE_SERP
+    # Nothing module-global kept the instance key: a later deletion takes effect.
+    assert google_maps_search._default_client is None
+    assert google_maps_search.get_google_maps_client().api_key != INSTANCE_SERP

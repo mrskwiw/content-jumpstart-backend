@@ -6,8 +6,9 @@ applied (the same switch as the other Postgres tests). Production is Postgres, w
 ``settings.is_encrypted`` is a BOOLEAN column; SQLite accepts anything there, so the
 500 only reproduces on Postgres.
 
-BUGS #345: the save is per-user only. It never writes ``os.environ``, ``backend/.env``
-or any instance-wide value, and one user's saved key is never another user's key.
+BUGS #345 / Task 23: web search is per instance and admin-set. The save writes the
+instance_config rows only, never ``os.environ`` or ``backend/.env``. The per-instance
+behaviour itself is covered in ``test_web_search_instance_settings.py``.
 """
 
 import os
@@ -22,7 +23,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.database import get_db
 from backend.main import app
 from backend.models import User
-from backend.models.setting import Setting
+from backend.models.instance_config import InstanceConfig
 from backend.services import settings_service
 from backend.utils.auth import create_access_token
 
@@ -64,6 +65,10 @@ def db(request, isolated_env):
     finally:
         app.dependency_overrides.pop(get_db, None)
         session.rollback()
+        session.execute(
+            text("DELETE FROM instance_config WHERE key IN (:a, :b, :c, :d)"),
+            dict(zip("abcd", settings_service.WEB_SEARCH_KEYS)),
+        )
         for uid in created:
             for table in ("settings", "audit_log"):
                 session.execute(text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": uid})
@@ -82,6 +87,7 @@ def _user(db) -> str:
             hashed_password="x",  # pragma: allowlist secret
             full_name=uid,
             is_active=True,
+            is_superuser=True,  # Task 23: only an admin changes web search
             email_verified=True,
         )
     )
@@ -127,11 +133,11 @@ def test_web_search_settings_save_200(db):
     assert BRAVE_KEY not in r.text
 
     db.expire_all()
-    row = db.query(Setting).filter_by(user_id=uid, key="brave_api_key").one()
+    row = db.query(InstanceConfig).filter_by(key="brave_api_key").one()
     assert row.value != BRAVE_KEY
     assert bool(row.is_encrypted) is True
     assert settings_service.decrypt_value(row.value) == BRAVE_KEY
-    provider_row = db.query(Setting).filter_by(user_id=uid, key="web_search_provider").one()
+    provider_row = db.query(InstanceConfig).filter_by(key="web_search_provider").one()
     assert provider_row.value == "brave"
     assert bool(provider_row.is_encrypted) is False
 
@@ -169,7 +175,7 @@ def _file_state(path: Path):
 
 
 def test_web_search_save_does_not_touch_env(db, monkeypatch, tmp_path):
-    """#345: saving and deleting a key changes only the user's own rows.
+    """#345: saving and deleting a key changes only the instance's DB rows.
 
     The pre-fix code mirrored each key into ``os.environ`` and, when it exists, into the
     settings module's env file. A real file stands in for it here (the conftest already
@@ -200,99 +206,3 @@ def test_web_search_save_does_not_touch_env(db, monkeypatch, tmp_path):
 
     assert dict(os.environ) == before_env
     assert [_file_state(f) for f in files] == before_files
-
-
-def test_user_b_does_not_use_user_a_key(db, monkeypatch):
-    """#345: user A's saved key and provider are never user B's, on any reader."""
-    from backend.services.web_search_factory import get_user_search_client
-    from backend.utils.web_search_validator import is_web_search_configured
-
-    user_a, user_b = _user(db), _user(db)
-    client = TestClient(app)
-    r = client.post(
-        "/api/settings/web-search",
-        json={"provider": "brave", "brave_api_key": BRAVE_KEY},
-        headers=_hdr(user_a),
-    )
-    assert r.status_code == 200, r.text
-
-    # A sees their own key everywhere.
-    assert settings_service.get_web_search_config(db, user_a)["brave_api_key"] == BRAVE_KEY
-    assert get_user_search_client(db, user_a).api_key == BRAVE_KEY
-
-    # B sees nothing of A's: not the key, not the provider choice.
-    cfg_b = settings_service.get_web_search_config(db, user_b)
-    assert cfg_b["brave_api_key"] == "" and cfg_b["provider"] == "stub"
-    search_b = get_user_search_client(db, user_b)
-    assert search_b.api_key != BRAVE_KEY and search_b.provider == "stub"
-    assert is_web_search_configured(db, user_b)[0] is False
-    got = client.get("/api/settings/web-search", headers=_hdr(user_b)).json()
-    assert got == {
-        "provider": "stub",
-        "brave_api_key_configured": False,
-        "tavily_api_key_configured": False,
-        "serpapi_api_key_configured": False,
-    }
-    status_b = client.get("/api/settings/integrations/status", headers=_hdr(user_b)).json()
-    assert status_b["brave"] is False and status_b["web_search"] is False
-
-
-def test_deploy_time_key_is_the_only_shared_fallback(db, monkeypatch):
-    """A key the instance was deployed with is every user's fallback; deleting your own
-    key affects only your own row and never blanks the deploy-time key."""
-    monkeypatch.setenv("TAVILY_API_KEY", "deploy-time-tavily")  # pragma: allowlist secret
-    user_a, user_b = _user(db), _user(db)
-    client = TestClient(app)
-    for body in (
-        {"provider": "tavily", "tavily_api_key": "a-own-tavily"},  # pragma: allowlist secret
-        {"provider": "stub", "tavily_api_key": ""},
-    ):
-        r = client.post("/api/settings/web-search", json=body, headers=_hdr(user_a))
-        assert r.status_code == 200, r.text
-    r = client.post(
-        "/api/settings/web-search",
-        json={"provider": "tavily", "tavily_api_key": "b-own-tavily"},  # pragma: allowlist secret
-        headers=_hdr(user_b),
-    )
-    assert r.status_code == 200, r.text
-
-    assert os.environ["TAVILY_API_KEY"] == "deploy-time-tavily"  # pragma: allowlist secret
-    cfg_a = settings_service.get_web_search_config(db, user_a)
-    # A's delete removed only A's row: A is back on the deploy-time key, not blanked.
-    assert cfg_a["tavily_api_key"] == "deploy-time-tavily"  # pragma: allowlist secret
-    cfg_b = settings_service.get_web_search_config(db, user_b)
-    assert cfg_b["tavily_api_key"] == "b-own-tavily"  # pragma: allowlist secret
-    assert cfg_b["provider"] == "tavily"
-
-
-def test_configured_flag_matches_what_delete_acts_on(db, monkeypatch):
-    """QA #341: a key shown as Configured must be deletable (no 404).
-
-    A deploy-time env key is only a fallback for research; it is not the user's own key,
-    so GET /web-search must not report it as Configured (delete acts on the user's row).
-    """
-    monkeypatch.setenv("BRAVE_API_KEY", "deploy-time-brave")  # pragma: allowlist secret
-    uid = _user(db)
-    client = TestClient(app)
-
-    cfg = client.get("/api/settings/web-search", headers=_hdr(uid)).json()
-    assert cfg["brave_api_key_configured"] is False
-    assert (
-        client.delete("/api/settings/web-search/keys/brave", headers=_hdr(uid)).status_code == 404
-    )
-
-    r = client.post(
-        "/api/settings/web-search",
-        json={"provider": "brave", "brave_api_key": BRAVE_KEY},
-        headers=_hdr(uid),
-    )
-    assert r.status_code == 200 and r.json()["brave_api_key_configured"] is True
-    assert (
-        client.get("/api/settings/web-search", headers=_hdr(uid)).json()["brave_api_key_configured"]
-        is True
-    )
-    assert (
-        client.delete("/api/settings/web-search/keys/brave", headers=_hdr(uid)).status_code == 200
-    )
-    after = client.get("/api/settings/web-search", headers=_hdr(uid)).json()
-    assert after["brave_api_key_configured"] is False

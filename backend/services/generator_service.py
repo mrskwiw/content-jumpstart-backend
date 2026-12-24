@@ -13,7 +13,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, ContextManager, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,26 @@ from backend.models import Post, Project, Run
 from backend.services import crud
 from backend.services.run_guard import lock_active_run, record_delivery
 from backend.utils.logger import logger
+
+
+def _instance_search_scope(db: Session) -> ContextManager[Any]:
+    """Inject the instance's web search client for one generation run (Task 23).
+
+    Generation's live-data context (``src/utils/web_search_context``) then searches with
+    the stored instance keys, else the deploy-time env. Built per run, so an admin's
+    save applies to the next run without a restart.
+
+    Args:
+        db: Database session
+
+    Returns:
+        Context manager scoping the client to the ``with`` block
+    """
+    from backend.services.web_search_factory import get_instance_search_client
+    from src.utils.web_search import use_search_client
+
+    return use_search_client(get_instance_search_client(db))
+
 
 # Patterns for Bug #143 (contradictory stats) and Bug #139 (duplicate book sources)
 _STAT_PATTERN = re.compile(r"(\d+(?:\.\d+)?)\s*%", re.IGNORECASE)
@@ -364,14 +384,16 @@ class GeneratorService:
 
             # Generate new posts
             generator = ContentGeneratorAgent(backend_session=db)
-            new_posts = await generator.generate_posts_async(
-                client_brief=brief,
-                template_quantities=template_quantities,
-                platform=platform_enum,
-                randomize=True,
-                max_concurrent=5,
-                use_client_memory=False,
-            )
+            # Live-data templates search with the instance's keys (Task 23).
+            with _instance_search_scope(db):
+                new_posts = await generator.generate_posts_async(
+                    client_brief=brief,
+                    template_quantities=template_quantities,
+                    platform=platform_enum,
+                    randomize=True,
+                    max_concurrent=5,
+                    use_client_memory=False,
+                )
 
             logger.info(f"Generated {len(new_posts)} new posts for regeneration")
 
@@ -592,15 +614,17 @@ class GeneratorService:
                 logger.info(f"Starting generation of {expected_posts} posts")
                 from src.config.constants import DEFAULT_MAX_CONCURRENT_CALLS
 
-                posts = await generator.generate_posts_async(
-                    client_brief=brief,
-                    template_quantities=template_quantities,
-                    num_posts=legacy_count,
-                    platform=platform_enum,
-                    randomize=True,
-                    max_concurrent=DEFAULT_MAX_CONCURRENT_CALLS,
-                    use_client_memory=False,
-                )
+                # Live-data templates search with the instance's keys (Task 23).
+                with _instance_search_scope(db):
+                    posts = await generator.generate_posts_async(
+                        client_brief=brief,
+                        template_quantities=template_quantities,
+                        num_posts=legacy_count,
+                        platform=platform_enum,
+                        randomize=True,
+                        max_concurrent=DEFAULT_MAX_CONCURRENT_CALLS,
+                        use_client_memory=False,
+                    )
                 # Posts whose template ID was not found in the library are silently
                 # excluded by the generator — they never become tasks at all.
                 # Compute the count here so it can surface in the dashboard run log.

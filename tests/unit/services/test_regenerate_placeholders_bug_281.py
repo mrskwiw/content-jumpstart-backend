@@ -8,6 +8,7 @@ router marked the run succeeded and never refunded.
 """
 
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -72,6 +73,8 @@ def _regen(originals, agent_cls):
         patch.object(gs.crud, "get_project", return_value=project),
         patch.object(gs.crud, "get_client", return_value=client),
         patch("src.agents.content_generator.ContentGeneratorAgent", agent_cls),
+        # The MagicMock db can't serve the instance web-search read (Task 23).
+        patch.object(gs, "_instance_search_scope", lambda _db: nullcontext()),
     ):
         try:
             outcome = asyncio.run(

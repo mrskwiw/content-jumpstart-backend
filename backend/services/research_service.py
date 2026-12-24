@@ -566,7 +566,6 @@ class ResearchService:
 
         # Access all needed attributes while session is active to prevent detachment errors
         project_platforms = project.platforms
-        project_user_id = project.user_id
         client_name = client.name
         client_business_description = client.business_description
         client_ideal_customer = client.ideal_customer
@@ -593,7 +592,7 @@ class ResearchService:
         # Check system prerequisites (infrastructure requirements)
         system_prereqs = get_system_prerequisites(tool_name)
         if SystemPrerequisiteType.WEB_SEARCH in system_prereqs:
-            is_configured, message = is_web_search_configured(db, project_user_id)
+            is_configured, message = is_web_search_configured(db)
             if not is_configured:
                 logger.warning(f"Web search not configured for {tool_name}: {message}")
                 return {
@@ -771,18 +770,18 @@ class ResearchService:
                 inputs["current_content_topics"] = current_topics
 
         try:
-            # Every tool runs with the project owner's search client (their saved keys,
-            # else the deploy-time env), so tools that call get_search_client() pick up
-            # the DB-stored key. The injection is scoped to this run (#345): other
-            # users' runs and background jobs never see this user's key.
-            from backend.services.web_search_factory import get_user_search_client
+            # Every tool runs with the instance's search client (the stored instance
+            # keys, else the deploy-time env; #345, Task 23), so tools that call
+            # get_search_client() pick up the stored key. Built per run and injected
+            # only for it, so an admin's save applies to the next run without a restart.
+            from backend.services.web_search_factory import get_instance_search_client
             from src.utils.web_search import use_search_client
 
             # tool.execute() is synchronous and blocks for ~60s (Claude API calls).
             # Run it in a thread pool so the event loop stays free to handle other
             # requests (e.g. login, health checks) while the tool is running.
             tool = ToolClass(project_id=project_id)
-            with use_search_client(get_user_search_client(db, project.user_id)):
+            with use_search_client(get_instance_search_client(db)):
                 result = await run_in_threadpool(tool.execute, inputs)
 
             # Get tool metadata for database storage

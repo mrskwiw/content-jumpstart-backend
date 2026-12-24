@@ -11113,7 +11113,7 @@
           "settings"
         ],
         "summary": "Get Web Search Config",
-        "description": "Get current web search configuration.\n\nReturns provider and whether API keys are configured (not the keys themselves).",
+        "description": "Get the instance's web search configuration (any signed-in user).\n\nReturns the provider, whether each key is configured and where it comes from (saved\nin the app or the deploy environment), and whether the caller may change it. Never\nreturns the keys themselves.",
         "operationId": "get_web_search_config_api_settings_web_search_get",
         "responses": {
           "200": {
@@ -11139,7 +11139,7 @@
           "settings"
         ],
         "summary": "Update Web Search Config",
-        "description": "Update web search configuration.\n\n- Set provider (brave, tavily, serpapi, or stub)\n- Update API keys (encrypted in database)\n- Empty string or null removes the key",
+        "description": "Update the instance's web search configuration (admins only).\n\n- Set provider (brave, tavily, serpapi, or stub)\n- Update API keys (encrypted in the database, shared by every user)\n- Empty string removes the stored key; null leaves it unchanged",
         "operationId": "update_web_search_config_api_settings_web_search_post",
         "requestBody": {
           "content": {
@@ -11161,6 +11161,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Admin privileges required"
           },
           "422": {
             "description": "Validation Error",
@@ -11187,7 +11190,7 @@
           "settings"
         ],
         "summary": "Test Web Search Connection",
-        "description": "Test web search API connection.\n\nMakes a test query to verify the API key works. The key is the one in the request\nor, when omitted, the one already saved for this account (Bug #317), so a saved key\ncan be tested without retyping it. Never saves anything - use the update endpoint.",
+        "description": "Test web search API connection (admins only).\n\nMakes a test query to verify the API key works. The key is the one in the request\nor, when omitted, the instance's current key (stored, else deploy env; Bug #317), so\na saved key can be tested without retyping it. Never saves anything.",
         "operationId": "test_web_search_connection_api_settings_web_search_test_post",
         "requestBody": {
           "content": {
@@ -11209,6 +11212,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Admin privileges required"
           },
           "422": {
             "description": "Validation Error",
@@ -11235,7 +11241,7 @@
           "settings"
         ],
         "summary": "Delete Web Search Key",
-        "description": "Delete API key for a specific provider.\n\nArgs:\n    provider: \"brave\" or \"tavily\"",
+        "description": "Delete the instance's stored API key for a provider (admins only).\n\nA deploy-time env key is not stored, so it is not deleted here; after the stored key\nis removed it applies again (shown as configured from the environment).\n\nArgs:\n    provider: \"brave\", \"tavily\" or \"serpapi\"",
         "operationId": "delete_web_search_key_api_settings_web_search_keys__provider__delete",
         "security": [
           {
@@ -11261,6 +11267,12 @@
                 "schema": {}
               }
             }
+          },
+          "403": {
+            "description": "Admin privileges required"
+          },
+          "404": {
+            "description": "No key is saved in the app for this provider"
           },
           "422": {
             "description": "Validation Error",
@@ -21379,7 +21391,7 @@
               }
             ],
             "title": "Api Key",
-            "description": "API key to test. Omit to test the key already saved for this account."
+            "description": "API key to test. Omit to test the instance's current key."
           }
         },
         "type": "object",
@@ -22117,6 +22129,60 @@
             "type": "boolean",
             "title": "Serpapi Api Key Configured",
             "description": "Whether SerpAPI key is set"
+          },
+          "brave_api_key_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "environment"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brave Api Key Source",
+            "description": "Where the Brave key comes from: 'app' (saved by an admin), 'environment' (deploy-time env var) or null (not configured)"
+          },
+          "tavily_api_key_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "environment"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tavily Api Key Source",
+            "description": "Where the Tavily key comes from: 'app', 'environment' or null"
+          },
+          "serpapi_api_key_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "environment"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serpapi Api Key Source",
+            "description": "Where the SerpAPI key comes from: 'app', 'environment' or null"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "description": "Whether the caller may change these settings (admins only)",
+            "default": false
           }
         },
         "type": "object",
@@ -22127,9 +22193,10 @@
           "serpapi_api_key_configured"
         ],
         "title": "WebSearchConfigResponse",
-        "description": "Web search configuration",
+        "description": "The instance's web search configuration (shared by every user; never the keys)",
         "example": {
           "brave_api_key_configured": true,
+          "can_edit": true,
           "provider": "brave",
           "serpapi_api_key_configured": false,
           "tavily_api_key_configured": false

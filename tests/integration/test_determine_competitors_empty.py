@@ -71,7 +71,7 @@ def setup(db_session, api) -> Dict[str, Any]:
 def _run_empty(api: TestClient, setup: Dict[str, Any], monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "backend.utils.web_search_validator.is_web_search_configured",
-        lambda db, user_id: (True, "brave"),
+        lambda db: (True, "brave"),
     )
 
     def empty(self: Any, inputs: Dict[str, Any]) -> DetermineCompetitorsReport:

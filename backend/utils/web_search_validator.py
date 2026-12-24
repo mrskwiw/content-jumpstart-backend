@@ -4,82 +4,57 @@ Validates that web search API keys are configured before allowing
 research tools that require real web data to execute.
 """
 
-import os
 from sqlalchemy.orm import Session
 from typing import Dict, Tuple
 
 from ..services import settings_service
 
 
-def is_web_search_configured(db: Session, user_id: int) -> Tuple[bool, str]:
+def is_web_search_configured(db: Session) -> Tuple[bool, str]:
     """
-    Check if user has web search configured (real API key, not stub).
+    Check if the instance has web search configured (real API key, not stub).
+
+    Keys are per instance (#345, Task 23): the stored instance setting, else the
+    deploy-time env, both resolved by ``settings_service.get_web_search_config``.
 
     Args:
         db: Database session
-        user_id: User ID to check configuration for
 
     Returns:
         Tuple of (is_configured, provider_name or error_message)
 
     Examples:
-        >>> is_configured, msg = is_web_search_configured(db, user_id)
+        >>> is_configured, msg = is_web_search_configured(db)
         >>> if is_configured:
         ...     print(f"Using {msg}")  # "brave" or "tavily"
         ... else:
         ...     print(f"Error: {msg}")  # Error message
     """
-    # Get user's web search configuration
-    config = settings_service.get_web_search_config(db, user_id)
-
+    config = settings_service.get_web_search_config(db)
     provider = config["provider"]
 
-    # Check if stub mode (not configured)
     if provider == "stub":
-        # Check if any API keys available in database or environment
-        has_brave = config.get("brave_api_key") or os.getenv("BRAVE_API_KEY")
-        has_tavily = config.get("tavily_api_key") or os.getenv("TAVILY_API_KEY")
-
-        if not (has_brave or has_tavily):
+        if not any(config.get(f"{p}_api_key") for p in ("brave", "tavily", "serpapi")):
             return (
                 False,
-                "No web search API key found. Please configure a provider (Brave, Tavily, or SerpAPI) "
-                "in Settings → API Keys. Note: a database restore may have cleared previously saved keys.",
+                "No web search API key found. Ask an admin to configure a provider "
+                "(Brave, Tavily, or SerpAPI) in Settings → Integrations.",
             )
-
-        # Has keys but provider set to stub - still not configured for real use
         return (
             False,
-            "Web search provider is set to 'stub'. Please select Brave, Tavily, or SerpAPI in Settings → API Keys.",
+            "Web search provider is set to 'stub'. Ask an admin to select Brave, Tavily, "
+            "or SerpAPI in Settings → Integrations.",
         )
 
-    # Check that the selected provider has an API key
-    if provider == "brave":
-        api_key = config.get("brave_api_key") or os.getenv("BRAVE_API_KEY")
-        if not api_key:
+    labels = {"brave": "Brave Search", "tavily": "Tavily Search", "serpapi": "SerpAPI"}
+    if provider in labels:
+        if not config.get(f"{provider}_api_key"):
             return (
                 False,
-                "Brave Search selected but no API key configured. Please add BRAVE_API_KEY in Settings.",
+                f"{labels[provider]} selected but no API key configured. Ask an admin to "
+                "add the key in Settings → Integrations.",
             )
-        return True, "brave"
-
-    elif provider == "tavily":
-        api_key = config.get("tavily_api_key") or os.getenv("TAVILY_API_KEY")
-        if not api_key:
-            return (
-                False,
-                "Tavily Search selected but no API key configured. Please add TAVILY_API_KEY in Settings.",
-            )
-        return True, "tavily"
-
-    elif provider == "serpapi":
-        api_key = config.get("serpapi_api_key") or os.getenv("SERPAPI_API_KEY")
-        if not api_key:
-            return (
-                False,
-                "SerpAPI selected but no API key configured. Please add your SerpAPI key in Settings.",
-            )
-        return True, "serpapi"
+        return True, provider
 
     # Unknown provider
     return False, f"Unknown web search provider: {provider}"

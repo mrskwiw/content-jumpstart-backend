@@ -186,6 +186,23 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # never let a diagnostic break startup
         print(f">> WARNING: schema drift check could not run: {exc}")
 
+    # Task 23 (#345): web-search keys are per instance. Move any per-user rows left by
+    # the earlier per-user design into the instance setting (idempotent: once moved,
+    # the per-user rows are gone and this is a no-op). Never decrypts a key.
+    from backend.database import SessionLocal as _MigrationSession
+    from backend.services.settings_service import migrate_user_web_search_settings
+
+    _mdb = _MigrationSession()
+    try:
+        adopted = migrate_user_web_search_settings(_mdb)
+        if adopted:
+            print(f">> Web search: adopted admin {adopted}'s keys as the instance setting")
+    except Exception as exc:  # a second worker racing the same move, or a DB blip
+        _mdb.rollback()
+        print(f">> WARNING: web-search settings migration did not run: {type(exc).__name__}")
+    finally:
+        _mdb.close()
+
     # Auto-seed admin users if database is empty or forced reset
     from backend.database import SessionLocal
     from backend.models.user import User

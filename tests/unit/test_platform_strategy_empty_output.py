@@ -95,6 +95,8 @@ async def _run_service(tool_cls):
             new=AsyncMock(side_effect=lambda f, *a: f(*a)),
         ),
         patch("backend.services.research_service.invalidate_cache"),
+        # The Mock db can't serve the instance web-search read (Task 23).
+        patch("backend.services.web_search_factory.get_instance_search_client"),
     ):
         crud.get_project.return_value = project
         crud.get_client.return_value = client

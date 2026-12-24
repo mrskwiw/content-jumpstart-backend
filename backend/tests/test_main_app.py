@@ -179,6 +179,10 @@ def test_lifespan_seeds_admin_users(monkeypatch):
         "backend.migrations.add_deletion_audit_log.run",
         lambda: calls.append("migrate_deletion_audit_log"),
     )
+    monkeypatch.setattr(  # Task 23: per-user web-search rows -> instance setting
+        "backend.services.settings_service.migrate_user_web_search_settings",
+        lambda db: calls.append("migrate_web_search"),
+    )
     monkeypatch.setattr("backend.database.SessionLocal", lambda: session)
     monkeypatch.setattr("backend.models.user.User", _FakeUser)
     monkeypatch.setattr(
@@ -194,7 +198,12 @@ def test_lifespan_seeds_admin_users(monkeypatch):
 
     asyncio.run(_run_lifespan())
 
-    assert calls == ["init_db", "migrate_qa_score", "migrate_deletion_audit_log"]
+    assert calls == [
+        "init_db",
+        "migrate_qa_score",
+        "migrate_deletion_audit_log",
+        "migrate_web_search",
+    ]
     assert session.committed is True
     assert session.closed is True
     assert len(session.added) == 2
@@ -238,6 +247,10 @@ def test_lifespan_updates_existing_admin_users(monkeypatch):
         "backend.migrations.add_deletion_audit_log.run",
         lambda: calls.append("migrate_deletion_audit_log"),
     )
+    monkeypatch.setattr(  # Task 23: per-user web-search rows -> instance setting
+        "backend.services.settings_service.migrate_user_web_search_settings",
+        lambda db: calls.append("migrate_web_search"),
+    )
     monkeypatch.setattr("backend.database.SessionLocal", lambda: session)
     monkeypatch.setattr("backend.models.user.User", _FakeUser)
     monkeypatch.setattr(main_mod.app_settings, "DEBUG_MODE", False)
@@ -248,7 +261,12 @@ def test_lifespan_updates_existing_admin_users(monkeypatch):
 
     asyncio.run(_run_lifespan())
 
-    assert calls == ["init_db", "migrate_qa_score", "migrate_deletion_audit_log"]
+    assert calls == [
+        "init_db",
+        "migrate_qa_score",
+        "migrate_deletion_audit_log",
+        "migrate_web_search",
+    ]
     assert session.committed is True
     assert session.closed is True
     assert session.added == []
@@ -277,6 +295,10 @@ def test_lifespan_skips_seed_when_users_exist(monkeypatch):
         "backend.migrations.add_deletion_audit_log.run",
         lambda: calls.append("migrate_deletion_audit_log"),
     )
+    monkeypatch.setattr(  # Task 23: per-user web-search rows -> instance setting
+        "backend.services.settings_service.migrate_user_web_search_settings",
+        lambda db: calls.append("migrate_web_search"),
+    )
     monkeypatch.setattr("backend.database.SessionLocal", lambda: session)
     monkeypatch.setattr("backend.models.user.User", _FakeUser)
 
@@ -286,7 +308,12 @@ def test_lifespan_skips_seed_when_users_exist(monkeypatch):
 
     asyncio.run(_run_lifespan())
 
-    assert calls == ["init_db", "migrate_qa_score", "migrate_deletion_audit_log"]
+    assert calls == [
+        "init_db",
+        "migrate_qa_score",
+        "migrate_deletion_audit_log",
+        "migrate_web_search",
+    ]
     assert session.committed is False
     assert session.closed is True
     assert session.added == []

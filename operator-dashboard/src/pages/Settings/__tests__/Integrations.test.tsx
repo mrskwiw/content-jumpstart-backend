@@ -22,6 +22,7 @@ beforeEach(() => {
     brave_api_key_configured: false,
     tavily_api_key_configured: false,
     serpapi_api_key_configured: false,
+    can_edit: true, // Task 23: an admin
   });
   (settingsApi.getIntegrationStatus as jest.Mock<() => Promise<unknown>>).mockResolvedValue({});
 });

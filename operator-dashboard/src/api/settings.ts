@@ -4,12 +4,22 @@
 
 import apiClient from './client';
 
+/** Where a web-search key comes from: saved by an admin in the app, or the deploy environment. */
+export type WebSearchKeySource = 'app' | 'environment';
+
+/** The instance's web-search configuration, shared by every user (#345, Task 23). Never the keys. */
 export interface WebSearchConfig {
   provider: 'brave' | 'tavily' | 'serpapi' | 'stub';
   brave_api_key_configured: boolean;
   tavily_api_key_configured: boolean;
   serpapi_api_key_configured: boolean;
+  brave_api_key_source?: WebSearchKeySource | null;
+  tavily_api_key_source?: WebSearchKeySource | null;
+  serpapi_api_key_source?: WebSearchKeySource | null;
+  /** Whether the caller may change these settings (admins only). */
+  can_edit?: boolean;
 }
+
 
 export interface WebSearchConfigUpdate {
   provider: 'brave' | 'tavily' | 'serpapi' | 'stub';
@@ -20,7 +30,7 @@ export interface WebSearchConfigUpdate {
 
 export interface TestConnectionRequest {
   provider: 'brave' | 'tavily' | 'serpapi';
-  /** Omit to test the key already saved for this account. */
+  /** Omit to test the instance's current key (admins only). */
   api_key?: string;
 }
 

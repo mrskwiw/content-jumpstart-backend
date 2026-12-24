@@ -458,11 +458,11 @@ class TestResearchApplyEndpoint:
         assert client_with_location.industry == "Existing industry"
 
 
-# ── #345: the search key is the requesting user's own ─────────────────────
+# ── #345 / Task 23: research searches with the instance's key ─────────────
 
 
-class TestResearchUsesRequestingUsersSearchKey:
-    def test_brief_searches_with_the_users_saved_key_only(
+class TestResearchUsesInstanceSearchKey:
+    def test_brief_searches_with_the_instance_key(
         self, client, db_session, auth_headers, user_with_credits, monkeypatch
     ):
         from backend.services import settings_service
@@ -470,9 +470,10 @@ class TestResearchUsesRequestingUsersSearchKey:
 
         for name in ("BRAVE_API_KEY", "TAVILY_API_KEY", "SERPAPI_API_KEY"):
             monkeypatch.delenv(name, raising=False)
-        own_key = "own-brave-key-345"  # pragma: allowlist secret
+        instance_key = "instance-brave-key-345"  # pragma: allowlist secret
+        # Saved by an admin; the requesting user (not an admin) still uses it.
         settings_service.set_web_search_config(
-            db_session, user_with_credits.id, provider="brave", brave_api_key=own_key
+            db_session, provider="brave", brave_api_key=instance_key
         )
         seen = {}
 
@@ -489,6 +490,6 @@ class TestResearchUsesRequestingUsersSearchKey:
             )
 
         assert resp.status_code == 200, resp.text
-        assert seen["client"].provider == "brave" and seen["client"].api_key == own_key
-        # The injection ended with the request: no-user-context callers get env only.
-        assert get_search_client().api_key != own_key
+        assert seen["client"].provider == "brave" and seen["client"].api_key == instance_key
+        # The injection ended with the request: no-context callers get env only.
+        assert get_search_client().api_key != instance_key

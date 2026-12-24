@@ -15,7 +15,7 @@ import { settingsApi } from '@/api/settings';
 
 const cfg = settingsApi.getWebSearchConfig as jest.Mock<() => Promise<unknown>>;
 const status = settingsApi.getIntegrationStatus as jest.Mock<() => Promise<unknown>>;
-const goodCfg = { provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false };
+const goodCfg = { provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false, brave_api_key_source: 'app', can_edit: true }; // pragma: allowlist secret
 
 function renderPage() {
   const { wrapper } = renderWithProviders();

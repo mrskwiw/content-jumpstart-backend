@@ -26,7 +26,15 @@ def _check(config):
     with patch.object(
         web_search_validator.settings_service, "get_web_search_config", return_value=config
     ):
-        return is_web_search_configured(db=None, user_id=1)
+        return is_web_search_configured(db=None)
+
+
+def _check_env_only():
+    """Unmocked config resolution with nothing stored on the instance (Task 23)."""
+    with patch.object(
+        web_search_validator.settings_service, "_stored_web_search_values", return_value={}
+    ):
+        return is_web_search_configured(db=None)
 
 
 class TestSelectedProviderWithKey:
@@ -43,7 +51,8 @@ class TestSelectedProviderWithKey:
     )
     def test_env_key_configures_provider(self, provider, env_var, monkeypatch):
         monkeypatch.setenv(env_var, "k")
-        assert _check({"provider": provider}) == (True, provider)
+        monkeypatch.setenv("WEB_SEARCH_PROVIDER", provider)
+        assert _check_env_only() == (True, provider)
 
 
 class TestSelectedProviderWithoutKey:
@@ -67,9 +76,8 @@ class TestStubProvider:
         assert ok is False
         assert "No web search API key found" in message
 
-    def test_stub_is_not_configured_even_with_a_key(self, monkeypatch):
-        monkeypatch.setenv("BRAVE_API_KEY", "k")
-        ok, message = _check({"provider": "stub"})
+    def test_stub_is_not_configured_even_with_a_key(self):
+        ok, message = _check({"provider": "stub", "brave_api_key": "k"})
         assert ok is False
         assert "set to 'stub'" in message
 

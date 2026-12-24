@@ -88,12 +88,12 @@ def test_admin_user_actions_are_audited_under_user_resource(client, db_session):
 
 
 def test_web_search_settings_change_is_audited_under_settings(client, db_session):
-    _user(db_session, "t16-set")
+    _user(db_session, "t16-set", superuser=True)  # Task 23: admin-only
     env_before = dict(os.environ)
     r = client.post("/api/settings/web-search", json={"provider": "stub"}, headers=_hdr("t16-set"))
     assert r.status_code == 200, r.text
     assert len(_rows(db_session, resource_type="settings")) == 1
-    # #345: the save is per-user only; it never touches the shared process env.
+    # #345: the save writes the instance setting only; never the process env.
     assert dict(os.environ) == env_before
 
 
@@ -232,14 +232,13 @@ def test_team_invite_does_not_reveal_registration(client, db_session):
 def test_stored_web_search_key_can_be_tested_without_retyping(client, db_session, monkeypatch):
     from backend.services import settings_service
 
-    _user(db_session, "t16-key")
+    _user(db_session, "t16-key", superuser=True)  # Task 23: the test is admin-only
     settings_service.set_web_search_config(
         db_session,
-        "t16-key",
         provider="brave",
         brave_api_key="stored-secret-key",  # pragma: allowlist secret
     )
-    assert "BRAVE_API_KEY" not in os.environ  # #345: stored per-user only
+    assert "BRAVE_API_KEY" not in os.environ  # #345: stored in the DB only
     seen = {}
 
     class FakeClient:
@@ -261,7 +260,7 @@ def test_stored_web_search_key_can_be_tested_without_retyping(client, db_session
 
 
 def test_stored_key_test_without_any_key_says_so(client, db_session, monkeypatch):
-    _user(db_session, "t16-nokey")
+    _user(db_session, "t16-nokey", superuser=True)
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     r = client.post(
         "/api/settings/web-search/test", json={"provider": "tavily"}, headers=_hdr("t16-nokey")
@@ -272,7 +271,7 @@ def test_stored_key_test_without_any_key_says_so(client, db_session, monkeypatch
 def test_web_search_test_endpoint_is_rate_limited(client, db_session, monkeypatch):
     """Final review M3: with no saved key the test falls back to the instance env key,
     so the endpoint carries the WRITE_LIMIT tier (120/minute per user)."""
-    _user(db_session, "t16-rl")
+    _user(db_session, "t16-rl", superuser=True)  # Task 23: admin-only
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     codes = [
         client.post(

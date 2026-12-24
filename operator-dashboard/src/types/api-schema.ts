@@ -5100,19 +5100,21 @@ export interface paths {
         };
         /**
          * Get Web Search Config
-         * @description Get current web search configuration.
+         * @description Get the instance's web search configuration (any signed-in user).
          *
-         *     Returns provider and whether API keys are configured (not the keys themselves).
+         *     Returns the provider, whether each key is configured and where it comes from (saved
+         *     in the app or the deploy environment), and whether the caller may change it. Never
+         *     returns the keys themselves.
          */
         get: operations["get_web_search_config_api_settings_web_search_get"];
         put?: never;
         /**
          * Update Web Search Config
-         * @description Update web search configuration.
+         * @description Update the instance's web search configuration (admins only).
          *
          *     - Set provider (brave, tavily, serpapi, or stub)
-         *     - Update API keys (encrypted in database)
-         *     - Empty string or null removes the key
+         *     - Update API keys (encrypted in the database, shared by every user)
+         *     - Empty string removes the stored key; null leaves it unchanged
          */
         post: operations["update_web_search_config_api_settings_web_search_post"];
         delete?: never;
@@ -5132,11 +5134,11 @@ export interface paths {
         put?: never;
         /**
          * Test Web Search Connection
-         * @description Test web search API connection.
+         * @description Test web search API connection (admins only).
          *
          *     Makes a test query to verify the API key works. The key is the one in the request
-         *     or, when omitted, the one already saved for this account (Bug #317), so a saved key
-         *     can be tested without retyping it. Never saves anything - use the update endpoint.
+         *     or, when omitted, the instance's current key (stored, else deploy env; Bug #317), so
+         *     a saved key can be tested without retyping it. Never saves anything.
          */
         post: operations["test_web_search_connection_api_settings_web_search_test_post"];
         delete?: never;
@@ -5157,10 +5159,13 @@ export interface paths {
         post?: never;
         /**
          * Delete Web Search Key
-         * @description Delete API key for a specific provider.
+         * @description Delete the instance's stored API key for a provider (admins only).
+         *
+         *     A deploy-time env key is not stored, so it is not deleted here; after the stored key
+         *     is removed it applies again (shown as configured from the environment).
          *
          *     Args:
-         *         provider: "brave" or "tavily"
+         *         provider: "brave", "tavily" or "serpapi"
          */
         delete: operations["delete_web_search_key_api_settings_web_search_keys__provider__delete"];
         options?: never;
@@ -9092,7 +9097,7 @@ export interface components {
             provider: string;
             /**
              * Api Key
-             * @description API key to test. Omit to test the key already saved for this account.
+             * @description API key to test. Omit to test the instance's current key.
              */
             api_key?: string | null;
         };
@@ -9403,9 +9408,10 @@ export interface components {
         };
         /**
          * WebSearchConfigResponse
-         * @description Web search configuration
+         * @description The instance's web search configuration (shared by every user; never the keys)
          * @example {
          *       "brave_api_key_configured": true,
+         *       "can_edit": true,
          *       "provider": "brave",
          *       "serpapi_api_key_configured": false,
          *       "tavily_api_key_configured": false
@@ -9432,6 +9438,27 @@ export interface components {
              * @description Whether SerpAPI key is set
              */
             serpapi_api_key_configured: boolean;
+            /**
+             * Brave Api Key Source
+             * @description Where the Brave key comes from: 'app' (saved by an admin), 'environment' (deploy-time env var) or null (not configured)
+             */
+            brave_api_key_source?: ("app" | "environment") | null;
+            /**
+             * Tavily Api Key Source
+             * @description Where the Tavily key comes from: 'app', 'environment' or null
+             */
+            tavily_api_key_source?: ("app" | "environment") | null;
+            /**
+             * Serpapi Api Key Source
+             * @description Where the SerpAPI key comes from: 'app', 'environment' or null
+             */
+            serpapi_api_key_source?: ("app" | "environment") | null;
+            /**
+             * Can Edit
+             * @description Whether the caller may change these settings (admins only)
+             * @default false
+             */
+            can_edit: boolean;
         };
         /**
          * WebSearchConfigUpdate
@@ -16409,6 +16436,13 @@ export interface operations {
                     "application/json": components["schemas"]["WebSearchConfigResponse"];
                 };
             };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -16442,6 +16476,13 @@ export interface operations {
                     "application/json": components["schemas"]["TestConnectionResponse"];
                 };
             };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -16472,6 +16513,20 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key is saved in the app for this provider */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

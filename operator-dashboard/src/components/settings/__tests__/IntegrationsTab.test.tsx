@@ -84,7 +84,7 @@ describe('IntegrationsTab (Bug #317)', () => {
 
   it('tests a saved web-search key without retyping it', async () => {
     (settingsApi.getWebSearchConfig as jest.Mock).mockResolvedValue({
-      provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false,
+      provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false, brave_api_key_source: 'app', can_edit: true, // pragma: allowlist secret (Task 23: an admin)
     });
     (settingsApi.testConnection as jest.Mock).mockResolvedValue({ success: true, message: 'Successfully connected', provider: 'brave', results_count: 3 });
     const user = userEvent.setup();
@@ -98,7 +98,7 @@ describe('IntegrationsTab (Bug #317)', () => {
 
   it('shows when to retry a rate-limited key test, not a generic failure (final review F3)', async () => {
     (settingsApi.getWebSearchConfig as jest.Mock).mockResolvedValue({
-      provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false,
+      provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false, brave_api_key_source: 'app', can_edit: true, // pragma: allowlist secret (Task 23: an admin)
     });
     (settingsApi.testConnection as jest.Mock).mockRejectedValue({ response: { status: 429, data: { error: { message: 'Rate limit exceeded', retry_after: 30 } } } });
     const user = userEvent.setup();

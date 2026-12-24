@@ -12,10 +12,9 @@ Templates enabled:
 
 from __future__ import annotations
 
-import os
 from typing import Dict, Optional
 
-from .web_search import SearchResponse, WebSearchClient
+from .web_search import SearchResponse, WebSearchClient, provider_key
 from .logger import logger
 
 
@@ -122,12 +121,17 @@ def build_web_search_context(
 
 
 def _get_available_clients() -> list[WebSearchClient]:
-    """Return all configured WebSearchClients in priority order (brave → tavily → serpapi)."""
-    return [
-        WebSearchClient(provider=provider)
-        for provider in ("brave", "tavily", "serpapi")
-        if os.getenv(f"{provider.upper()}_API_KEY")
-    ]
+    """Return all configured WebSearchClients in priority order (brave → tavily → serpapi).
+
+    Keys come from the client injected for the current run (the instance's stored keys,
+    Task 23), else the deploy-time env.
+    """
+    clients = []
+    for provider in ("brave", "tavily", "serpapi"):
+        key = provider_key(provider)
+        if key:
+            clients.append(WebSearchClient(provider=provider, api_key=key))
+    return clients
 
 
 def _format_results(response: SearchResponse, focus: str) -> Optional[str]:

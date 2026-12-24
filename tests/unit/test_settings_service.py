@@ -7,7 +7,6 @@ from sqlalchemy.pool import StaticPool
 
 from backend.database import Base
 from backend.models.setting import Setting
-from backend.models.user import User
 from backend.services.settings_service import (
     encrypt_value,
     decrypt_value,
@@ -129,43 +128,50 @@ class TestDeleteSetting:
 
 
 class TestGetWebSearchConfig:
-    def test_defaults_to_stub(self, db):
-        config = get_web_search_config(db, USER_ID)
-        # No keys in DB and no env vars set → should be "stub" or auto-detected
-        assert "provider" in config
-        assert "brave_api_key" in config
+    """Web search is per instance (Task 23): instance_config rows, then deploy env."""
 
-    def test_reads_provider_from_db(self, db):
-        set_setting(db, USER_ID, "web_search_provider", "brave", encrypt=False)
-        config = get_web_search_config(db, USER_ID)
-        assert config["provider"] == "brave"
+    def test_defaults_to_stub(self, db, monkeypatch):
+        for var in ("WEB_SEARCH_PROVIDER", "BRAVE_API_KEY", "TAVILY_API_KEY", "SERPAPI_API_KEY"):
+            monkeypatch.delenv(var, raising=False)
+        config = get_web_search_config(db)
+        assert config["provider"] == "stub"
+        assert config["brave_api_key"] == "" and config["brave_api_key_source"] is None
 
-    def test_auto_detects_provider_from_tavily_key(self, db):
+    def test_reads_provider_from_instance_config(self, db):
+        set_web_search_config(db, provider="brave")
+        assert get_web_search_config(db)["provider"] == "brave"
+
+    def test_per_user_rows_are_ignored(self, db, monkeypatch):
+        monkeypatch.delenv("TAVILY_API_KEY", raising=False)
         set_setting(db, USER_ID, "tavily_api_key", "tvly-test-key", encrypt=True)
-        config = get_web_search_config(db, USER_ID)
-        # With tavily key and no explicit provider, should auto-detect tavily
-        assert config["provider"] in ("tavily", "stub")  # depends on env
+        assert get_web_search_config(db)["tavily_api_key"] == ""
+
+    def test_auto_detects_provider_from_tavily_key(self, db, monkeypatch):
+        monkeypatch.delenv("WEB_SEARCH_PROVIDER", raising=False)
+        set_web_search_config(
+            db, provider="stub", tavily_api_key="tvly-test-key"  # pragma: allowlist secret
+        )  # pragma: allowlist secret
+        assert get_web_search_config(db)["provider"] == "tavily"
 
 
 class TestSetWebSearchConfig:
     def test_sets_provider(self, db):
-        set_web_search_config(db, USER_ID, provider="brave")
-        config = get_web_search_config(db, USER_ID)
-        assert config["provider"] == "brave"
+        set_web_search_config(db, provider="brave")
+        assert get_web_search_config(db)["provider"] == "brave"
 
     def test_sets_api_key(self, db):
-        set_web_search_config(db, USER_ID, provider="tavily", tavily_api_key="tvly-key")
-        config = get_web_search_config(db, USER_ID)
+        set_web_search_config(db, provider="tavily", tavily_api_key="tvly-key")
+        config = get_web_search_config(db)
         assert config["tavily_api_key"] == "tvly-key"
+        assert config["tavily_api_key_source"] == "app"  # pragma: allowlist secret
 
-    def test_clears_api_key_when_empty_string(self, db):
-        set_web_search_config(db, USER_ID, provider="brave", brave_api_key="key")
-        set_web_search_config(db, USER_ID, provider="stub", brave_api_key="")
-        config = get_web_search_config(db, USER_ID)
-        # Key should be cleared
-        assert config["brave_api_key"] == ""
+    def test_clears_api_key_when_empty_string(self, db, monkeypatch):
+        monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+        set_web_search_config(db, provider="brave", brave_api_key="key")  # pragma: allowlist secret
+        set_web_search_config(db, provider="stub", brave_api_key="")
+        assert get_web_search_config(db)["brave_api_key"] == ""
 
     def test_returns_config_dict(self, db):
-        result = set_web_search_config(db, USER_ID, provider="stub")
+        result = set_web_search_config(db, provider="stub")
         assert "provider" in result
         assert "brave_api_key" in result

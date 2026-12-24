@@ -88,7 +88,7 @@ def test_seo_keywords_written_to_client(
 ) -> None:
     monkeypatch.setattr(
         "backend.utils.web_search_validator.is_web_search_configured",
-        lambda db, user_id: (True, "brave"),
+        lambda db: (True, "brave"),
     )
     primary = [f"primary {i}" for i in range(6)] + ["shared term"]  # dup of existing, any case
     secondary = [f"secondary {i}" for i in range(8)]

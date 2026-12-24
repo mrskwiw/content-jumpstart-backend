@@ -18,7 +18,7 @@ jest.mock('@/api/settings', () => ({
 }));
 const api = settingsApi as jest.Mocked<typeof settingsApi>;
 const CONFIGURED = {
-  provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false,
+  provider: 'brave', brave_api_key_configured: true, tavily_api_key_configured: false, serpapi_api_key_configured: false, brave_api_key_source: 'app', can_edit: true, // pragma: allowlist secret (Task 23: an admin)
 };
 
 async function openDelete() {

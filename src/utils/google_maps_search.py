@@ -227,6 +227,17 @@ def get_google_maps_client(api_key: Optional[str] = None) -> GoogleMapsClient:
     """
     global _default_client
 
+    if not api_key:
+        # Inside a run the backend injected the instance's search client (Task 23):
+        # use its SerpAPI key, but build a fresh client rather than caching it in the
+        # module global, so a later key change or deletion takes effect at once.
+        from .web_search import current_run_client
+
+        run_client = current_run_client()
+        run_key = run_client._provider_keys.get("serpapi") if run_client else None
+        if run_key:
+            return GoogleMapsClient(api_key=run_key)
+
     if _default_client is None or (api_key and api_key != _default_client.api_key):
         _default_client = GoogleMapsClient(api_key=api_key)
 

@@ -72,7 +72,7 @@ def _run_crashing(
 
     monkeypatch.setattr(
         "backend.utils.web_search_validator.is_web_search_configured",
-        lambda db, user_id: (True, "brave"),
+        lambda db: (True, "brave"),
     )
 
     def boom(self: Any, inputs: Dict[str, Any]) -> Any:

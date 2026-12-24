@@ -1028,7 +1028,7 @@ class TestBusinessReportTool:
         # source module is what that import sees.
         monkeypatch.setattr(
             "backend.utils.web_search_validator.is_web_search_configured",
-            lambda db, user_id: (True, "brave"),
+            lambda db: (True, "brave"),
         )
 
         fake_result = ResearchResult(
@@ -1077,7 +1077,7 @@ class TestBusinessReportTool:
 
         monkeypatch.setattr(
             "backend.utils.web_search_validator.is_web_search_configured",
-            lambda db, user_id: (False, "No web search API key found."),
+            lambda db: (False, "No web search API key found."),
         )
         ToolClass = RESEARCH_TOOL_MAP["business_report"]
 

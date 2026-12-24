@@ -3,7 +3,12 @@ import apiClient from '@/api/client';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { settingsApi, WebSearchConfigUpdate } from '@/api/settings';
+import {
+  settingsApi,
+  WebSearchConfigUpdate,
+  type WebSearchKeySource,
+} from '@/api/settings';
+import { webSearchKeyStatus, WEB_SEARCH_ADMIN_ONLY } from '@/utils/webSearchStatus';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
@@ -37,6 +42,25 @@ interface Integration {
   // configuration UI behind them yet — isMock marks those so the card discloses
   // Coming Soon upfront instead of behind a click.
   isMock?: boolean;
+  /** Web search only: where the instance's key comes from (Task 23). */
+  source?: WebSearchKeySource | null;
+}
+
+/** Web-search providers whose keys are per instance and admin-set (#345, Task 23). */
+const WEB_SEARCH_TYPES: ReadonlyArray<Integration['type']> = ['brave', 'tavily', 'serpapi'];
+
+/**
+ * Card subtitle for an integration.
+ *
+ * @param integration - The integration card
+ * @returns "Ready", "Ready — saved in app", "Not configured", ...
+ */
+function integrationSubtitle(integration: Integration): string {
+  if (integration.isMock) return 'Management UI not built yet';
+  if (!integration.configured) return 'Not configured';
+  if (integration.source === 'app') return 'Ready — saved in app';
+  if (integration.source === 'environment') return 'Ready — deploy environment';
+  return integration.lastSync ? `Last synced ${formatTimeAgo(integration.lastSync)}` : 'Ready';
 }
 
 const mockApiKeys: ApiKey[] = [
@@ -127,7 +151,11 @@ function NewApiKeyModal({ onClose, onSubmit, isSubmitting }: { onClose: () => vo
   );
 }
 
-function ConfigureIntegrationModal({ integration, onClose }: { integration: Integration; onClose: () => void }) {
+/**
+ * Configure dialog for one integration. Web-search keys are editable only when
+ * ``canEdit`` (an admin); everyone else gets the status read-only (Task 23).
+ */
+function ConfigureIntegrationModal({ integration, canEdit, onClose }: { integration: Integration; canEdit: boolean; onClose: () => void }) {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -136,7 +164,8 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
   const queryClient = useQueryClient();
 
   const Icon = getIntegrationIcon(integration.type);
-  const isWebSearch = ['brave', 'tavily', 'serpapi'].includes(integration.type);
+  const isWebSearch = WEB_SEARCH_TYPES.includes(integration.type) && canEdit;
+  const isReadOnlyWebSearch = WEB_SEARCH_TYPES.includes(integration.type) && !canEdit;
 
   const handleTest = async () => {
     // Bug #317: with nothing typed, test the key already saved on the server.
@@ -182,7 +211,17 @@ function ConfigureIntegrationModal({ integration, onClose }: { integration: Inte
           <button aria-label="Close integration configuration" onClick={onClose} className="rounded-lg p-2 text-neutral-400 dark:text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-600 dark:hover:text-neutral-300"><X className="h-5 w-5" /></button>
         </div>
 
-        {isWebSearch ? (
+        {isReadOnlyWebSearch ? (
+          <div className="space-y-3 mb-6">
+            <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              {webSearchKeyStatus(integration.configured, integration.source)}. This key is shared by everyone on this instance.
+            </p>
+            <p role="note" className="flex items-center gap-2 rounded-lg border border-amber-200 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-300">
+              <AlertCircle className="h-4 w-4 flex-shrink-0" />
+              {WEB_SEARCH_ADMIN_ONLY}
+            </p>
+          </div>
+        ) : isWebSearch ? (
           <div className="space-y-4 mb-6">
             <div>
               <label htmlFor="integration-api-key" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">API Key</label>
@@ -287,6 +326,8 @@ export function IntegrationsTab() {
     queryFn: () => settingsApi.getWebSearchConfig(),
   });
   const webSearchConfig = webSearchQuery.data;
+  // Server-decided (require_admin): only an admin edits the instance's web-search keys.
+  const canEditWebSearch = webSearchConfig?.can_edit === true;
 
   const integrationStatusQuery = useQuery({
     queryKey: ['settings', 'integration-status'],
@@ -308,9 +349,9 @@ export function IntegrationsTab() {
         return { ...integration, status: ok ? 'connected' : 'disconnected', configured: ok };
       }
       if (webSearchConfig) {
-        if (integration.type === 'brave') return { ...integration, status: webSearchConfig.brave_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.brave_api_key_configured };
-        if (integration.type === 'tavily') return { ...integration, status: webSearchConfig.tavily_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.tavily_api_key_configured };
-        if (integration.type === 'serpapi') return { ...integration, status: webSearchConfig.serpapi_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.serpapi_api_key_configured };
+        if (integration.type === 'brave') return { ...integration, status: webSearchConfig.brave_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.brave_api_key_configured, source: webSearchConfig.brave_api_key_source ?? null };
+        if (integration.type === 'tavily') return { ...integration, status: webSearchConfig.tavily_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.tavily_api_key_configured, source: webSearchConfig.tavily_api_key_source ?? null };
+        if (integration.type === 'serpapi') return { ...integration, status: webSearchConfig.serpapi_api_key_configured ? 'connected' : 'disconnected', configured: webSearchConfig.serpapi_api_key_configured, source: webSearchConfig.serpapi_api_key_source ?? null };
       }
       return integration;
     }),
@@ -365,7 +406,7 @@ export function IntegrationsTab() {
                   <div>
                     <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{integration.name}</h2>
                     <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                      {integration.isMock ? 'Management UI not built yet' : integration.configured ? (integration.lastSync ? `Last synced ${formatTimeAgo(integration.lastSync)}` : 'Ready') : 'Not configured'}
+                      {integrationSubtitle(integration)}
                     </p>
                   </div>
                 </div>
@@ -388,7 +429,7 @@ export function IntegrationsTab() {
                     title={integration.isMock ? 'Configuration for this integration is not available yet' : undefined}
                     className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white dark:disabled:hover:bg-neutral-800"
                   >
-                    {integration.isMock ? 'Coming Soon' : integration.type === 'anthropic' ? 'Details' : integration.configured ? 'Configure' : 'Connect'}
+                    {integration.isMock ? 'Coming Soon' : integration.type === 'anthropic' || (WEB_SEARCH_TYPES.includes(integration.type) && !canEditWebSearch) ? 'Details' : integration.configured ? 'Configure' : 'Connect'}
                   </button>
                 </div>
               </div>
@@ -397,7 +438,7 @@ export function IntegrationsTab() {
         })}
       </div>
 
-      {showConfigureModal && <ConfigureIntegrationModal integration={showConfigureModal} onClose={() => setShowConfigureModal(null)} />}
+      {showConfigureModal && <ConfigureIntegrationModal integration={showConfigureModal} canEdit={canEditWebSearch} onClose={() => setShowConfigureModal(null)} />}
       {showNewApiKeyModal && <NewApiKeyModal onClose={() => setShowNewApiKeyModal(false)} onSubmit={name => createApiKeyMutation.mutate(name)} isSubmitting={createApiKeyMutation.isPending} />}
     </>
   );

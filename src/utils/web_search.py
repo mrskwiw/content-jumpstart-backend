@@ -44,12 +44,15 @@ class WebSearchClient:
         self,
         provider: str = "stub",  # "brave", "tavily", "serpapi", or "stub"
         api_key: Optional[str] = None,
+        provider_keys: Optional[dict[str, str]] = None,
     ):
         """Initialize web search client
 
         Args:
             provider: Search provider ("brave", "tavily", "serpapi", or "stub")
             api_key: API key for the provider (not needed for stub)
+            provider_keys: Keys for the other providers, used for fallback dispatch.
+                A provider missing here falls back to its ``{PROVIDER}_API_KEY`` env var.
         """
         self.provider = provider
         self.api_key = api_key or os.getenv(f"{provider.upper()}_API_KEY")
@@ -70,8 +73,13 @@ class WebSearchClient:
         # Pre-load keys for every real provider so fallback dispatch uses the
         # correct credentials, not self.api_key (which belongs to the primary).
         # For the primary provider, prefer the explicitly-passed api_key.
+        extra = provider_keys or {}
         self._provider_keys: dict[str, Optional[str]] = {
-            p: (self.api_key if p == provider else os.getenv(f"{p.upper()}_API_KEY"))
+            p: (
+                self.api_key
+                if p == provider
+                else (extra.get(p) or os.getenv(f"{p.upper()}_API_KEY"))
+            )
             for p in ("brave", "tavily", "serpapi")
         }
 
@@ -415,24 +423,52 @@ class WebSearchClient:
         return " ".join(key_words[:max_terms])
 
 
-# Deploy-time default client, built from the process env only (never a user's key).
+# Deploy-time default client, built from the process env only (never a stored key).
+# Nothing writes these env vars at runtime (#345), so a settings save cannot change it.
 _default_client: Optional[WebSearchClient] = None
 
-# The client of the research run in progress, with the requesting user's own keys.
-# A ContextVar, not a global (#345): it is visible only to the run that set it (each
-# request is its own asyncio task, and run_in_threadpool copies the context into the
-# worker thread), so one user's key never reaches another user's run or a caller with
-# no user context.
+# The client of the run in progress, built by the backend from the instance's stored
+# web-search keys (else the deploy-time env) when the run starts (Task 23). A
+# ContextVar, not a global: it lives only for the run that set it (each request is its
+# own asyncio task, and run_in_threadpool copies the context into the worker thread),
+# so no module-level cache holds a stored key and a save takes effect for the next run
+# without a restart.
 _run_client: ContextVar[Optional[WebSearchClient]] = ContextVar(
     "web_search_run_client", default=None
 )
 
 
+def current_run_client() -> Optional[WebSearchClient]:
+    """The client injected for the current run, or ``None`` outside one.
+
+    Returns:
+        The injected WebSearchClient, or None when no run injected one
+    """
+    return _run_client.get()
+
+
+def provider_key(provider: str) -> Optional[str]:
+    """The key for ``provider`` in the current run, else its deploy-time env var.
+
+    Args:
+        provider: "brave", "tavily" or "serpapi"
+
+    Returns:
+        The API key, or None when neither the run nor the env has one
+    """
+    run_client = _run_client.get()
+    if run_client is not None:
+        key = run_client._provider_keys.get(provider)
+        if key:
+            return key
+    return os.getenv(f"{provider.upper()}_API_KEY") or None
+
+
 def set_default_client(client: WebSearchClient) -> Token:
     """Use ``client`` for ``get_search_client()`` calls in the current context only.
 
-    Called by the backend service layer to inject a user-configured client (with that
-    user's DB-stored API keys) before executing a research tool. Other requests and
+    Called by the backend service layer to inject the instance-configured client (the
+    stored instance keys, else the deploy-time env) before executing a research tool. Other requests and
     background jobs are unaffected. Prefer :func:`use_search_client`, which also undoes
     the injection.
 
@@ -466,7 +502,7 @@ def use_search_client(client: WebSearchClient) -> Iterator[WebSearchClient]:
 def get_search_client(provider: Optional[str] = None) -> WebSearchClient:
     """Get the search client for the current run.
 
-    Returns the client injected for this run (the requesting user's keys) when there is
+    Returns the client injected for this run (the instance's stored keys) when there is
     one and it matches ``provider``. Otherwise returns a client built from the
     deploy-time environment only.
 
