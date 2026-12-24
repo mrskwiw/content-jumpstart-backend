@@ -3,6 +3,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import { ClientProfilePanel } from '../ClientProfilePanel';
+import { clientResearchApi } from '@/api/clientResearch';
 
 const LONG_DESC =
   'We sell workflow software that helps small agencies plan, approve and publish client content.';
@@ -88,6 +89,23 @@ describe('Keywords (issue-060)', () => {
     expect(screen.queryByText('SEO', { selector: 'span' })).not.toBeInTheDocument();
     expect(screen.getByText(/already added/i)).toBeInTheDocument();
     expect(screen.getByText(/1\/5 keywords/)).toBeInTheDocument();
+  });
+});
+
+describe('Keyword merge from research (issue-060)', () => {
+  it('does not add a researched keyword that differs only in case', async () => {
+    jest.spyOn(clientResearchApi, 'researchBrief').mockResolvedValue({
+      brief: { keywords: ['SEO', 'Content Marketing'] },
+      raw: {},
+      confidence: {},
+      sources: [],
+    } as never);
+    render(<ClientProfilePanel initialData={{ companyName: 'Acme', location: 'Austin', keywords: ['seo'] }} />);
+    fireEvent.click(screen.getByRole('button', { name: /research this client/i }));
+    fireEvent.click(screen.getByRole('button', { name: /research — 200 credits/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /apply to profile/i }));
+    expect(await screen.findByText(/2\/5 keywords/)).toBeInTheDocument();
+    expect(screen.queryByText('SEO', { selector: 'span' })).not.toBeInTheDocument();
   });
 });
 

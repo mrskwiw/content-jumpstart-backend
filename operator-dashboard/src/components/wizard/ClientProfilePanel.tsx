@@ -25,6 +25,19 @@ const COMPANY_NAME_MAX_LENGTH = 255;
 /** On-screen order of the validated fields, used to focus the first invalid one. */
 const PROFILE_FIELD_ORDER = ['companyName', 'industry', 'businessDescription', 'idealCustomer', 'mainProblemSolved'];
 
+/** Union of string lists keeping the first spelling, comparing trimmed and case-insensitively. */
+function unionIgnoringCase(...lists: string[][]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of lists.flat()) {
+    const key = item.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item.trim());
+  }
+  return out;
+}
+
 // Memoized to prevent re-renders when parent updates (Performance optimization - December 25, 2025)
 export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave, onDirtyChange }: Props) {
   const [formData, setFormData] = useState<Partial<ClientBrief>>({
@@ -293,7 +306,8 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
       const importedArray: string[] = Array.isArray(importedData.fields[field]?.value)
         ? (importedData.fields[field]!.value as string[])
         : [];
-      (merged as Record<string, unknown>)[field as string] = [...new Set([...currentArray, ...importedArray])];
+      (merged as Record<string, unknown>)[field as string] =
+        field === 'keywords' ? unionIgnoringCase(currentArray, importedArray) : [...new Set([...currentArray, ...importedArray])];
     });
 
     setFormData(merged);
@@ -323,7 +337,8 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
     for (const k of arrayKeys) {
       const existing = (next[k] as string[] | undefined) ?? [];
       const incoming = (researched[k] as string[] | undefined) ?? [];
-      (next as Record<string, unknown>)[k] = [...new Set([...existing, ...incoming])];
+      (next as Record<string, unknown>)[k] =
+        k === 'keywords' ? unionIgnoringCase(existing, incoming) : [...new Set([...existing, ...incoming])];
     }
     setFormData(next);
   };
