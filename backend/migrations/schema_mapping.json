@@ -1,5 +1,5 @@
 {
-  "current_version": 13,
+  "current_version": 14,
   "version_migrations": {
     "1": {
       "description": "Add file_size_bytes to deliverables table",
@@ -252,6 +252,19 @@
           {
             "name": "last_emailed_at",
             "type": "TIMESTAMP WITH TIME ZONE",
+            "nullable": true,
+            "default": null
+          }
+        ]
+      }
+    },
+    "14": {
+      "description": "BUGS #337: clients.notes holds the client page's free-text Custom Notes (PATCH /api/clients/{id} notes, max 10,000 chars; cleared by client anonymisation). Nullable TEXT, added on boot to an existing clients table (ensure_media_visual_columns) and in schema.sql via ADD COLUMN IF NOT EXISTS.",
+      "clients": {
+        "add_columns": [
+          {
+            "name": "notes",
+            "type": "TEXT",
             "nullable": true,
             "default": null
           }

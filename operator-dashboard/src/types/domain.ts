@@ -56,6 +56,7 @@ export const ClientSchemaInput = z.object({
   mainCta: z.string().nullish(),
   keyPhrases: z.array(z.string()).nullish(),
   recommendedPlatforms: z.array(z.string()).nullish(),
+  notes: z.string().nullish(), // BUGS #337: Custom Notes
   createdAt: z.string().datetime({ offset: true }),
 });
 
@@ -86,6 +87,7 @@ const ClientSchemaOutput = z.object({
   mainCta: z.string().nullish(),
   keyPhrases: z.array(z.string()).nullish(),
   recommendedPlatforms: z.array(z.string()).nullish(),
+  notes: z.string().nullish(), // BUGS #337: Custom Notes
   createdAt: z.string().datetime({ offset: true }),
 });
 

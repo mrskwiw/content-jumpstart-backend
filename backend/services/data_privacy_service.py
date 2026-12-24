@@ -162,6 +162,7 @@ def anonymize_client(client_id: str, db: Session) -> Dict:
     client.business_description = None
     client.ideal_customer = None
     client.main_problem_solved = None
+    client.notes = None  # BUGS #337: free text about the client
     client.is_deleted = True
     client.deleted_at = datetime.utcnow()
     db.commit()

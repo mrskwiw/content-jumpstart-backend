@@ -50,8 +50,25 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { getHttpStatus } from '@/api/errors';
 import { useRestoreClient } from '@/hooks/useRestoreClient';
+import { toast } from 'sonner';
 
 type TabType = 'overview' | 'projects' | 'research' | 'stories' | 'content' | 'deliverables' | 'billing' | 'communication';
+
+/**
+ * The user-facing message for a failed Save Notes (#337). Never echoes server text.
+ *
+ * @param error - Whatever the notes PATCH threw.
+ * @returns A short message for the error toast.
+ */
+function notesSaveErrorMessage(error: unknown): string {
+  const status = getHttpStatus(error);
+  if (status === 422) return 'Notes are too long — the limit is 10,000 characters.';
+  if (status === 429) return 'Too many requests — please wait a moment and save again.';
+  if (status === 401) return 'Your session has expired. Please log in again.';
+  if (status === 403) return "You don't have permission to edit this client's notes.";
+  if (status === 404) return 'This client no longer exists.';
+  return "Couldn't save the notes. Please try again.";
+}
 
 export default function ClientDetail() {
   const { clientId } = useParams<{ clientId: string }>();
@@ -124,6 +141,12 @@ export default function ClientDetail() {
     enabled: !!clientId && clientNotFound,
   });
   const isArchived = !!archivedQuery.data?.some((c) => c.id === clientId);
+
+  // Custom Notes start from the saved value; re-sync only when the saved value changes,
+  // so a background refetch never overwrites what the user is typing (#337).
+  useEffect(() => {
+    setNotes(client?.notes ?? '');
+  }, [client?.id, client?.notes]);
 
   const restoreClientMutation = useRestoreClient();
   const handleRestore = () =>
@@ -207,6 +230,18 @@ export default function ClientDetail() {
       setEditDialogOpen(false);
     },
     // No alert(): the Edit dialog shows the error (field-level for a 422) next to the form.
+  });
+
+  // Save Notes (#337): PATCH notes only, then confirm or explain the failure.
+  const saveNotesMutation = useMutation({
+    mutationFn: (text: string) => clientsApi.update(clientId!, { notes: text }),
+    onSuccess: () => {
+      toast.success('Notes saved');
+      void refetchClient();
+    },
+    onError: (error) => {
+      toast.error(notesSaveErrorMessage(error));
+    },
   });
 
   // Delete client mutation (kept for backward compat — dialog now uses archive for soft delete)
@@ -692,8 +727,15 @@ export default function ClientDetail() {
                 rows={6}
               />
               <div className="mt-3 flex justify-end">
-                <button className="rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600">
-                  Save Notes
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!saveNotesMutation.isPending) saveNotesMutation.mutate(notes);
+                  }}
+                  disabled={saveNotesMutation.isPending}
+                  className="rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {saveNotesMutation.isPending ? 'Saving…' : 'Save Notes'}
                 </button>
               </div>
             </div>

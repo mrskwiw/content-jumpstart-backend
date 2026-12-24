@@ -52,6 +52,8 @@ export interface UpdateClientInput {
   postingFrequency?: string;
   mainCta?: string;
   keyPhrases?: string[];
+  /** Free-text Custom Notes (BUGS #337); an empty string clears them. */
+  notes?: string;
 }
 
 export interface SendEmailInput {
@@ -140,6 +142,7 @@ export const clientsApi = {
     if (input.postingFrequency !== undefined) backendInput.posting_frequency = input.postingFrequency;
     if (input.mainCta !== undefined) backendInput.main_cta = input.mainCta;
     if (input.keyPhrases !== undefined) backendInput.key_phrases = input.keyPhrases;
+    if (input.notes !== undefined) backendInput.notes = input.notes;
 
     const { data } = await apiClient.patch(`/api/clients/${clientId}`, backendInput);
     return ClientSchema.parse(data);

@@ -13855,6 +13855,17 @@
             ],
             "title": "Recommendedplatforms"
           },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -14204,6 +14215,18 @@
               }
             ],
             "title": "Key Phrases"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
           }
         },
         "additionalProperties": false,

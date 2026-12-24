@@ -6259,6 +6259,8 @@ export interface components {
             keyPhrases?: string[] | null;
             /** Recommendedplatforms */
             recommendedPlatforms?: string[] | null;
+            /** Notes */
+            notes?: string | null;
             /**
              * Createdat
              * Format: date-time
@@ -6339,6 +6341,8 @@ export interface components {
             main_cta?: string | null;
             /** Key Phrases */
             key_phrases?: string[] | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** CommentResponse */
         CommentResponse: {

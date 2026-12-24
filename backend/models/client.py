@@ -68,6 +68,7 @@ class Client(Base, SoftDeleteMixin):
     recommended_platforms = Column(
         JSON, nullable=True
     )  # Platform recommendations from platform_strategy research tool (e.g., ["linkedin", "twitter", "blog"])
+    notes = Column(Text, nullable=True)  # BUGS #337: the operator's free-text "Custom Notes"
 
     # Relationships (using fully qualified paths to avoid conflicts with Pydantic models in src.models)
     user = relationship("backend.models.user.User", foreign_keys=[user_id])  # TR-021: Client owner

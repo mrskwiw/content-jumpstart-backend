@@ -187,6 +187,7 @@ MEDIA_VISUAL_COLUMNS = (
     # BUGS #320 fix round 1: re-invite email throttle. For a database that already
     # built team_invites from an earlier v13 build; create_all includes it otherwise.
     ("team_invites", "last_emailed_at", "TIMESTAMP WITH TIME ZONE"),
+    ("clients", "notes", "TEXT"),  # BUGS #337: client "Custom Notes" (app schema v14)
 )
 
 

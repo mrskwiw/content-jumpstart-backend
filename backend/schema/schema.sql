@@ -1,7 +1,7 @@
 -- ============================================================
 -- Content Jumpstart — Full PostgreSQL Schema
 -- Applied to each new customer's Supabase project by provision_customer.py
--- Last updated: 2026-07-19
+-- Last updated: 2026-12-24 (schema v4: clients.notes, BUGS #337)
 -- ============================================================
 
 -- Schema version tracking (replaces SQLite PRAGMA user_version)
@@ -155,9 +155,12 @@ CREATE TABLE IF NOT EXISTS clients (
     main_cta            VARCHAR(255),
     key_phrases         JSONB,
     recommended_platforms JSONB,
+    notes               TEXT,                                -- BUGS #337 (app schema v14): Custom Notes
     deleted_at          TIMESTAMP WITH TIME ZONE,
     is_deleted          BOOLEAN DEFAULT false NOT NULL
 );
+-- BUGS #337: existing databases built before notes existed get the column here.
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS notes TEXT;
 CREATE INDEX IF NOT EXISTS idx_clients_user_id    ON clients(user_id);
 CREATE INDEX IF NOT EXISTS idx_clients_team_id    ON clients(team_id);
 CREATE INDEX IF NOT EXISTS idx_clients_name       ON clients(name);
@@ -892,4 +895,5 @@ CREATE INDEX IF NOT EXISTS ix_stripe_payments_package_id     ON stripe_payments(
 -- ── Schema version ────────────────────────────────────────────────────────────
 -- v2 (2026-07-19): deny-all RLS on all tables + idx_deliverables_file_size
 -- v3 (2026-08-10): foreign-key indexes (AUDIT-01 / P4)
-INSERT INTO schema_versions (version) VALUES (1), (2), (3) ON CONFLICT DO NOTHING;
+-- v4 (2026-12-24): clients.notes (BUGS #337; app schema v14)
+INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4) ON CONFLICT DO NOTHING;

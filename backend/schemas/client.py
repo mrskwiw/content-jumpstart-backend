@@ -255,6 +255,12 @@ class ClientUpdate(BaseModel):
         default=None,
         validation_alias=AliasChoices("key_phrases", "keyPhrases"),
     )
+    # BUGS #337: the client page's "Custom Notes"; "" clears them.
+    notes: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("notes"),
+        max_length=10_000,
+    )
 
     model_config = ConfigDict(
         populate_by_name=True,  # Accept both snake_case and camelCase
@@ -306,6 +312,7 @@ class ClientResponse(BaseModel):
     recommended_platforms: Optional[List[str]] = Field(
         default=None, serialization_alias="recommendedPlatforms"
     )
+    notes: Optional[str] = None  # BUGS #337
     created_at: datetime = Field(..., serialization_alias="createdAt")
 
     model_config = ConfigDict(
