@@ -20,6 +20,8 @@ jest.mock('@/utils/ics', () => ({
   downloadIcs: jest.fn(),
 }));
 jest.mock('@/api/deliverables', () => ({ deliverablesApi: { list: jest.fn().mockResolvedValue([]) } }));
+jest.mock('@/api/clients', () => ({ clientsApi: { list: jest.fn().mockResolvedValue([]) } }));
+jest.mock('@/api/projects', () => ({ projectsApi: { list: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 100, totalPages: 0 }) } }));
 jest.mock('@/components/media/VisualComposer', () => ({
   VisualComposer: () => <div>composer</div>,
 }));

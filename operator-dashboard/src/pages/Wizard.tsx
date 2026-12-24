@@ -94,6 +94,12 @@ function readPersistedWizardState(): PersistedWizardState | null {
   }
 }
 
+/** The later of two steps in wizard order (an unset step counts as the first). */
+function furthestStep(a: StepKey | undefined, b: StepKey): StepKey {
+  const idx = (k: StepKey | undefined) => (k ? steps.findIndex((s) => s.key === k) : 0);
+  return idx(a) >= idx(b) ? (a ?? b) : b;
+}
+
 export default function Wizard() {
   const location = useLocation();
   const qc = useQueryClient();
@@ -113,8 +119,14 @@ export default function Wizard() {
   const [projectId, setProjectId] = useState<string | null>(navProjectId ?? persisted?.projectId ?? null);
   const [clientId, setClientId] = useState<string | null>(navClientId ?? persisted?.clientId ?? null);
 
-  const [activeStep, setActiveStep] = useState<StepKey>(persisted?.activeStep ?? 'profile');
-  const [maxReachedStep, setMaxReachedStep] = useState<StepKey>(persisted?.maxReachedStep ?? 'profile');
+  // `?template=<id>` ("Use in Wizard" on the Template Library) lands on the Templates step.
+  const templateParam = Number(searchParams.get('template'));
+  const startOnTemplates = Number.isInteger(templateParam) && templateParam > 0;
+
+  const [activeStep, setActiveStep] = useState<StepKey>(startOnTemplates ? 'templates' : persisted?.activeStep ?? 'profile');
+  const [maxReachedStep, setMaxReachedStep] = useState<StepKey>(
+    startOnTemplates ? furthestStep(persisted?.maxReachedStep, 'templates') : persisted?.maxReachedStep ?? 'profile',
+  );
   const [clientBrief, setClientBrief] = useState<ClientBrief | null>(null);
   const [selectedTemplates] = useState<number[]>([]);
   const [showKeywordError, setShowKeywordError] = useState(false);
@@ -679,6 +691,7 @@ export default function Wizard() {
             <ClientProfilePanel
               projectId={projectId || undefined}
               clientId={!isCreatingNewClient ? clientId ?? undefined : undefined}
+              researchNeedsSavedClient
               initialData={clientBrief || undefined}
               onSave={saveProfileOnce}
             />

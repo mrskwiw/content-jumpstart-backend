@@ -125,4 +125,21 @@ describe('Wizard template preselection from the Template Library (QA-1223)', () 
     render(<Wizard />, { wrapper });
     expect((await screen.findByTestId('tqs')).textContent).toBe('{"7":1}');
   });
+
+  it('Use in Wizard (no saved wizard state) opens on the Templates step with the template selected', async () => {
+    localStorage.clear();
+    const { wrapper } = renderWithProviders(['/dashboard/wizard?template=7']);
+    render(<Wizard />, { wrapper });
+    expect((await screen.findByTestId('tqs')).textContent).toBe('{"7":1}');
+  });
+
+  it('Use in Wizard overrides a saved Profile step', async () => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ projectId: 'p1', clientId: 'c1', activeStep: 'profile', maxReachedStep: 'profile', isCreatingNewClient: false }),
+    );
+    const { wrapper } = renderWithProviders(['/dashboard/wizard?template=7']);
+    render(<Wizard />, { wrapper });
+    expect((await screen.findByTestId('tqs')).textContent).toBe('{"7":1}');
+  });
 });

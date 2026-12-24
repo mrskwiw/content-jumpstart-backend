@@ -19,11 +19,13 @@ import { AddVisualDialog } from '@/components/calendar/AddVisualDialog';
 import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
 import { deliverablesApi } from '@/api/deliverables';
+import { clientsApi } from '@/api/clients';
+import { projectsApi } from '@/api/projects';
 import type { Deliverable } from '@/types/domain';
 import { downloadIcs } from '@/utils/ics';
 import { toast } from 'sonner';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
-import { formatDateTime, formatTime } from '@/utils/preferences';
+import { formatDate, formatDateTime, formatTime } from '@/utils/preferences';
 import {
   format,
   startOfMonth,
@@ -142,18 +144,33 @@ const VIEW_MODES: ViewMode[] = ['month', 'week', 'list'];
 const EVENT_TYPES: EventType[] = ['post', 'deadline', 'team'];
 
 /**
- * Map a ready-to-send deliverable onto a calendar 'deadline' event. Deliverables carry no
- * due date of their own: a "ready" one is due now, which is the same set the Dashboard
- * counts as "Deliveries Due Today", so it sits on today's date.
+ * Map a ready-to-send deliverable onto a calendar "ready to deliver" event. Deliverables
+ * carry no due date of their own, so the entry sits on today and is shown as a date only;
+ * it is not a deadline and is never overdue. The title names the client and project (or,
+ * when those are unknown, the deliverable) so the entries are distinguishable.
  */
-function deliverableToDeadline(d: Deliverable, today: Date): CalendarEvent {
+function deliverableToDeadline(
+  d: Deliverable,
+  today: Date,
+  clientName?: string,
+  projectName?: string,
+): CalendarEvent {
+  const who = [clientName, projectName].filter(Boolean).join(' — ');
+  const what = `${d.format.toUpperCase()} deliverable`;
   return {
     id: `deliverable-${d.id}`,
-    title: `Deliver to client (${d.format.toUpperCase()} deliverable)`,
+    title: who ? `${who}: ready to deliver (${what})` : `Ready to deliver (${what})`,
     date: today.toISOString(),
     type: 'deadline',
     status: d.status,
+    client: clientName,
+    project: projectName,
   };
+}
+
+/** Date-only for "ready to deliver" entries (they have no time of day); date and time otherwise. */
+function formatEventWhen(event: CalendarEvent): string {
+  return event.type === 'deadline' ? formatDate(event.date) : formatDateTime(event.date);
 }
 
 /**
@@ -240,7 +257,7 @@ function EventRow({
           </div>
           <div className="text-right">
             <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              {formatDateTime(event.date)}
+              {formatEventWhen(event)}
             </p>
           </div>
         </div>
@@ -288,7 +305,7 @@ export default function Calendar() {
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [visualFor, setVisualFor] = useState<ScheduledPost | null>(null);
 
-  // Real posting schedule from the distribution queue. Deadlines/team events have no
+  // Real posting schedule from the distribution queue. Ready-to-deliver/team events have no
   // backend source yet, so only 'post' events are populated (the filter chips remain).
   const {
     data: scheduledPosts = [],
@@ -302,11 +319,18 @@ export default function Calendar() {
     queryFn: () => distributionApi.queue(),
   });
 
-  // Deadlines: deliverables ready to send, the same list the Dashboard counts as
+  // Ready to deliver: deliverables ready to send, the same list the Dashboard counts as
   // "Deliveries Due Today". A failed load just leaves the deadlines out.
   const { data: deliverables = [] } = useQuery({
     queryKey: ['deliverables'],
     queryFn: () => deliverablesApi.list({}),
+  });
+
+  // Names for the ready-to-deliver titles; a failed lookup just leaves the names out.
+  const { data: clients = [] } = useQuery({ queryKey: ['clients'], queryFn: () => clientsApi.list() });
+  const { data: projectsPage } = useQuery({
+    queryKey: ['projects', 'calendar-names'],
+    queryFn: () => projectsApi.list({ page_size: 100 }),
   });
 
   const events = useMemo(() => {
@@ -314,11 +338,13 @@ export default function Calendar() {
       .filter((sp) => !TERMINAL_POST_STATUSES.has((sp.status ?? '').toLowerCase()))
       .map(scheduledPostToEvent);
     const today = startOfDay(new Date());
+    const clientNames = new Map(clients.map((c) => [c.id, c.name]));
+    const projectNames = new Map((projectsPage?.items ?? []).map((p) => [p.id, p.name]));
     const deadlines = deliverables
       .filter((d) => d.status === 'ready')
-      .map((d) => deliverableToDeadline(d, today));
+      .map((d) => deliverableToDeadline(d, today, clientNames.get(d.clientId), projectNames.get(d.projectId)));
     return [...posts, ...deadlines];
-  }, [scheduledPosts, deliverables]);
+  }, [scheduledPosts, deliverables, clients, projectsPage]);
 
   // No source produces team events yet, so the Team filter and counter stay hidden until one exists.
   const hasTeamEvents = events.some((e) => e.type === 'team');
@@ -450,7 +476,7 @@ export default function Calendar() {
         <div>
           <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">Calendar</h1>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            Posting schedules and delivery deadlines
+            Posting schedules and deliverables ready to send
           </p>
           {isLoading && (
             <p className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">Loading schedule…</p>
@@ -519,7 +545,7 @@ export default function Calendar() {
             }`}
           >
             <Clock className="h-3 w-3" />
-            Deadlines
+            Ready to deliver
             {!selectedEventTypes.includes('deadline') && <X className="h-3 w-3" />}
           </button>
           {hasTeamEvents && (
@@ -823,7 +849,7 @@ export default function Calendar() {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{event.title}</p>
                           <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                            {formatDateTime(event.date)}
+                            {formatEventWhen(event)}
                           </p>
                         </div>
                       </div>
@@ -876,7 +902,7 @@ export default function Calendar() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Clock className="h-4 w-4 text-red-600 dark:text-red-400" />
-                  <span className="text-sm text-neutral-700 dark:text-neutral-300">Deadlines</span>
+                  <span className="text-sm text-neutral-700 dark:text-neutral-300">Ready to deliver</span>
                 </div>
                 <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                   {filteredEvents.filter(e => e.type === 'deadline').length}

@@ -16,6 +16,8 @@ interface Props {
   projectId?: string;
   /** The existing client being edited; client research is then saved to it. */
   clientId?: string;
+  /** Wizard: hold the paid client research until the client is saved (so its result is kept). */
+  researchNeedsSavedClient?: boolean;
   initialData?: Partial<ClientBrief>;
   onSave?: (brief: ClientBrief) => void | Promise<void>;
   /** Called whenever the form starts or stops differing from its initial values. */
@@ -42,7 +44,7 @@ function unionIgnoringCase(...lists: string[][]): string[] {
 }
 
 // Memoized to prevent re-renders when parent updates (Performance optimization - December 25, 2025)
-export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave, onDirtyChange, clientId }: Props) {
+export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData, onSave, onDirtyChange, clientId, researchNeedsSavedClient }: Props) {
   const [formData, setFormData] = useState<Partial<ClientBrief>>({
     companyName: initialData?.companyName || '',
     founderName: initialData?.founderName || '',
@@ -440,6 +442,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
         location={(formData.location as string) ?? ''}
         creditBalance={creditData?.balance}
         clientId={clientId}
+        requireSavedClient={researchNeedsSavedClient}
         onApply={handleResearchApply}
       />
 

@@ -9,6 +9,8 @@ import type { ClientBrief } from '@/types/domain';
 interface Props {
   /** The client being edited, if it already exists: the result is then saved to its Research Results. */
   clientId?: string;
+  /** When true (the wizard), a paid run needs a saved client so the result can be kept. */
+  requireSavedClient?: boolean;
   businessName: string;
   location: string;
   creditBalance?: number;
@@ -65,7 +67,7 @@ function FieldRow({
   );
 }
 
-export function ClientResearchSection({ businessName, location, creditBalance, clientId, onApply }: Props) {
+export function ClientResearchSection({ businessName, location, creditBalance, clientId, requireSavedClient = false, onApply }: Props) {
   const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -79,9 +81,12 @@ export function ClientResearchSection({ businessName, location, creditBalance, c
   const missingInputs = missing.length > 0;
   /** Names exactly the inputs the Research gate (`missingInputs`) is waiting on. */
   const missingHint = `Needs ${missing.join(' and ')}`;
+  const needsSave = requireSavedClient && !clientId;
+  const SAVE_FIRST_HINT = 'Save the client first so the research result is kept.';
   const insufficientCredits = creditBalance !== undefined && creditBalance < CREDIT_COST;
 
   const handleResearch = async () => {
+    if (needsSave) return;
     if (!businessName.trim() || !location.trim()) {
       setError('Please enter a business name and location in the form above before researching.');
       return;
@@ -161,12 +166,18 @@ export function ClientResearchSection({ businessName, location, creditBalance, c
             </p>
           )}
 
+          {!result && needsSave && (
+            <p id="client-research-save-first" className="text-xs text-neutral-500 dark:text-neutral-400">
+              {SAVE_FIRST_HINT}
+            </p>
+          )}
+
           {!result && (
             <Button
               onClick={handleResearch}
-              disabled={isLoading || insufficientCredits || missingInputs}
-              title={missingInputs ? missingHint : undefined}
-              aria-describedby={missingInputs ? 'client-research-missing' : undefined}
+              disabled={isLoading || insufficientCredits || missingInputs || needsSave}
+              title={missingInputs ? missingHint : needsSave ? SAVE_FIRST_HINT : undefined}
+              aria-describedby={missingInputs ? 'client-research-missing' : needsSave ? 'client-research-save-first' : undefined}
               type="button"
             >
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
