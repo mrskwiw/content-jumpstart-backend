@@ -174,3 +174,52 @@ def test_attach_saves_the_brief_once_for_a_client_created_after_research(
     assert len(_rows(db_session, setup["client"].id)) == 1
     assert first.json()["id"] == second.json()["id"]
     assert api.post(url, json=body, headers=setup["other_headers"]).status_code in (403, 404)
+
+
+TOO_LARGE = "This research result is too large to save."
+
+
+def _attach_url(setup: Dict[str, Any]) -> str:
+    return f"/api/client-research/clients/{setup['client'].id}/result"
+
+
+def test_attach_rejects_an_oversized_brief_field(
+    api: TestClient, setup: Dict[str, Any], db_session
+) -> None:
+    """Final review M2: the brief is size-capped; nothing is saved."""
+    body = {"brief": {"company_name": "Acme", "notes": "x" * 150_000}}
+    r = api.post(_attach_url(setup), json=body, headers=setup["headers"])
+    assert r.status_code == 413, r.text
+    assert r.json()["detail"] == TOO_LARGE
+    assert _rows(db_session, setup["client"].id) == []
+
+
+def test_attach_rejects_too_many_sources(
+    api: TestClient, setup: Dict[str, Any], db_session
+) -> None:
+    body = {
+        "brief": {"company_name": "Acme"},
+        "sources": [f"https://example.com/{i}" for i in range(500)],
+    }
+    r = api.post(_attach_url(setup), json=body, headers=setup["headers"])
+    assert r.status_code == 413, r.text
+    assert r.json()["detail"] == TOO_LARGE
+    assert _rows(db_session, setup["client"].id) == []
+
+
+def test_attach_rejects_an_oversized_body_before_parsing(
+    api: TestClient, setup: Dict[str, Any], db_session
+) -> None:
+    body = {"brief": {"company_name": "Acme", "notes": "x" * 400_000}}
+    r = api.post(_attach_url(setup), json=body, headers=setup["headers"])
+    assert r.status_code == 413, r.text
+    assert "x" * 50 not in r.text
+    assert _rows(db_session, setup["client"].id) == []
+
+
+def test_attach_size_check_still_requires_ownership(
+    api: TestClient, setup: Dict[str, Any], db_session
+) -> None:
+    body = {"brief": {"company_name": "Acme", "notes": "x" * 150_000}}
+    r = api.post(_attach_url(setup), json=body, headers=setup["other_headers"])
+    assert r.status_code in (403, 404), r.text

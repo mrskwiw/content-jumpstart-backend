@@ -9598,7 +9598,7 @@
           "Client Research"
         ],
         "summary": "Save Client Research Result",
-        "description": "Save an already-paid research brief (from POST /brief) against a client created after the\nresearch ran, so it appears in Research Results. No credits charged; saving the same brief\nagain returns the existing row.",
+        "description": "Save an already-paid research brief (from POST /brief) against a client created after the\nresearch ran, so it appears in Research Results. No credits charged; saving the same brief\nagain returns the existing row. An oversized brief is refused with 413 (ownership is\nchecked first, by the dependency).",
         "operationId": "save_client_research_result_api_client_research_clients__client_id__result_post",
         "security": [
           {

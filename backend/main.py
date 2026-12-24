@@ -529,6 +529,8 @@ async def add_process_time_header(request: Request, call_next):
 MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10MB default limit
 MAX_CONTENT_LENGTH_BRIEFS = 1 * 1024 * 1024  # 1MB for brief uploads
 MAX_CONTENT_LENGTH_VOICE = 5 * 1024 * 1024  # 5MB for voice samples
+# Saving a client-research brief (final review M2): a real body is a few KB.
+MAX_CONTENT_LENGTH_RESEARCH_ATTACH = 256 * 1024
 
 
 @app.middleware("http")
@@ -565,7 +567,9 @@ async def limit_request_size(request: Request, call_next):
 
         # Determine limit based on endpoint
         path = request.url.path
-        if "/briefs" in path:
+        if path.startswith("/api/client-research/clients/") and path.endswith("/result"):
+            max_size = MAX_CONTENT_LENGTH_RESEARCH_ATTACH
+        elif "/briefs" in path:
             max_size = MAX_CONTENT_LENGTH_BRIEFS
         elif "/voice" in path or "/samples" in path:
             max_size = MAX_CONTENT_LENGTH_VOICE
@@ -581,7 +585,11 @@ async def limit_request_size(request: Request, call_next):
                     "success": False,
                     "error": {
                         "code": "PAYLOAD_TOO_LARGE",
-                        "message": f"Request body exceeds maximum size of {max_size // (1024 * 1024)}MB",
+                        "message": (
+                            f"Request body exceeds maximum size of {max_size // 1024}KB"
+                            if max_size < 1024 * 1024
+                            else f"Request body exceeds maximum size of {max_size // (1024 * 1024)}MB"
+                        ),
                     },
                 },
             )

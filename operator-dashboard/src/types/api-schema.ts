@@ -4366,7 +4366,8 @@ export interface paths {
          * Save Client Research Result
          * @description Save an already-paid research brief (from POST /brief) against a client created after the
          *     research ran, so it appears in Research Results. No credits charged; saving the same brief
-         *     again returns the existing row.
+         *     again returns the existing row. An oversized brief is refused with 413 (ownership is
+         *     checked first, by the dependency).
          */
         post: operations["save_client_research_result_api_client_research_clients__client_id__result_post"];
         delete?: never;

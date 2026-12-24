@@ -367,6 +367,31 @@ async def research_and_apply(
     return ClientResponse.model_validate(updated)
 
 
+#: Size caps for a saved brief (final review M2). A real brief is a few KB; the body as
+#: a whole is capped at ``ATTACH_MAX_BODY_BYTES`` by the request-size middleware.
+ATTACH_MAX_BRIEF_CHARS = 100_000
+ATTACH_MAX_SOURCES = 200
+ATTACH_MAX_SOURCE_CHARS = 2_048
+ATTACH_MAX_CONFIDENCE_KEYS = 200
+ATTACH_TOO_LARGE = "This research result is too large to save."
+
+
+def _attach_too_large(body: ClientResearchAttachRequest) -> bool:
+    """Whether a brief to save exceeds the size caps.
+
+    Args:
+        body: The attach request.
+
+    Returns:
+        True when the serialised brief, the source list or the confidence map is too big.
+    """
+    if len(body.sources) > ATTACH_MAX_SOURCES or len(body.confidence) > ATTACH_MAX_CONFIDENCE_KEYS:
+        return True
+    if any(len(src) > ATTACH_MAX_SOURCE_CHARS for src in body.sources):
+        return True
+    return len(json.dumps(body.brief, default=str)) > ATTACH_MAX_BRIEF_CHARS
+
+
 @router.post("/clients/{client_id}/result", response_model=ClientResearchSavedResponse)
 @standard_limiter.limit("20/hour")
 async def save_client_research_result(
@@ -380,8 +405,11 @@ async def save_client_research_result(
     """
     Save an already-paid research brief (from POST /brief) against a client created after the
     research ran, so it appears in Research Results. No credits charged; saving the same brief
-    again returns the existing row.
+    again returns the existing row. An oversized brief is refused with 413 (ownership is
+    checked first, by the dependency).
     """
+    if _attach_too_large(body):
+        raise HTTPException(status_code=413, detail=ATTACH_TOO_LARGE)
     row = _save_research_result(
         db,
         user_id=str(current_user.id),
