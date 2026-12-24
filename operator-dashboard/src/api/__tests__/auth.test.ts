@@ -68,6 +68,51 @@ describe('Auth API', () => {
       expect(localStorage.getItem('refresh_token')).toBeNull();
       expect(localStorage.getItem('user')).toBeNull();
     });
+
+    const seedStorage = (refresh: string | null): void => {
+      localStorage.setItem('access_token', 'a1');
+      if (refresh !== null) localStorage.setItem('refresh_token', refresh);
+      localStorage.setItem('user', JSON.stringify({ id: 'user-1' }));
+    };
+    const expectStorageCleared = (): void => {
+      expect(localStorage.getItem('access_token')).toBeNull();
+      expect(localStorage.getItem('refresh_token')).toBeNull();
+      expect(localStorage.getItem('user')).toBeNull();
+    };
+
+    it('logout posts the refresh token to /api/auth/logout', async () => {
+      seedStorage('r1');
+      mockedApiClient.post.mockResolvedValue({ data: {} } as unknown as AxiosResponse);
+
+      await authApi.logout();
+
+      expect(apiClient.post).toHaveBeenCalledTimes(1);
+      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/logout', { refresh_token: 'r1' });
+      expectStorageCleared();
+    });
+
+    it('logout clears storage when the server call fails', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      seedStorage('r1');
+      mockedApiClient.post.mockRejectedValue(new Error('Request failed with status code 401'));
+      await expect(authApi.logout()).resolves.toBeUndefined();
+      expectStorageCleared();
+
+      seedStorage('r1');
+      mockedApiClient.post.mockRejectedValue(new Error('Network Error'));
+      await expect(authApi.logout()).resolves.toBeUndefined();
+      expectStorageCleared();
+      warn.mockRestore();
+    });
+
+    it('logout without a refresh token skips the call', async () => {
+      seedStorage(null);
+
+      await authApi.logout();
+
+      expect(apiClient.post).not.toHaveBeenCalled();
+      expectStorageCleared();
+    });
   });
 
   describe('refresh', () => {

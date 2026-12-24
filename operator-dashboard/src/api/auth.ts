@@ -107,13 +107,25 @@ export const authApi = {
     return data;
   },
 
+  /**
+   * Sign out: revoke the session server-side, then clear local credentials.
+   *
+   * The server call is best-effort. Any failure (400 missing token, 401, 409 legacy
+   * token without jti, network error) is logged and swallowed so the local sign-out
+   * always completes. Without a stored refresh token no request is made.
+   */
   logout: async (): Promise<void> => {
-    // Call logout endpoint if backend has one
-    // await apiClient.post('/api/auth/logout');
-
-    // Clear local storage
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('user');
+    try {
+      const refreshToken = localStorage.getItem('refresh_token');
+      if (refreshToken) {
+        await apiClient.post('/api/auth/logout', { refresh_token: refreshToken });
+      }
+    } catch (error: unknown) {
+      console.warn('Server-side logout failed; clearing local session anyway', error);
+    } finally {
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('refresh_token');
+      localStorage.removeItem('user');
+    }
   },
 };
