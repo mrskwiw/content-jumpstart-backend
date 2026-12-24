@@ -106,3 +106,23 @@ describe('Wizard Save Profile (#341)', () => {
     await waitFor(() => expect(clientsApi.update).toHaveBeenCalledTimes(1));
   });
 });
+
+jest.mock('@/components/wizard/TemplateQuantitySelector', () => ({
+  TemplateQuantitySelector: ({ initialQuantities }: { initialQuantities: Record<number, number> }) => (
+    <div data-testid="tqs">{JSON.stringify(initialQuantities)}</div>
+  ),
+}));
+
+describe('Wizard template preselection from the Template Library (QA-1223)', () => {
+  afterEach(() => localStorage.clear());
+
+  it('?template=7 preselects that template on the Templates step', async () => {
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ projectId: 'p1', clientId: 'c1', activeStep: 'templates', maxReachedStep: 'templates', isCreatingNewClient: false }),
+    );
+    const { wrapper } = renderWithProviders(['/dashboard/wizard?template=7']);
+    render(<Wizard />, { wrapper });
+    expect((await screen.findByTestId('tqs')).textContent).toBe('{"7":1}');
+  });
+});

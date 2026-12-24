@@ -149,12 +149,9 @@ export default function TemplateLibrary() {
     setWebSearchFilter('');
   };
 
+  // The wizard reads the template from the query string (it survives a reload and a shared link).
   const handleUseInWizard = (template: Template) => {
-    sessionStorage.setItem(
-      'wizard_preselected_template',
-      JSON.stringify({ id: String(template.id), name: template.name })
-    );
-    navigate('/dashboard/wizard?step=templates');
+    navigate(`/dashboard/wizard?template=${template.id}`);
   };
 
   if (isLoading) {
@@ -401,7 +398,9 @@ export default function TemplateLibrary() {
           open
           onClose={() => setSelectedTemplate(null)}
           onClick={e => {
-            if (e.target === e.currentTarget) setSelectedTemplate(null);
+            // The second click of a double-click on a card lands on this backdrop
+            // (detail >= 2); ignore it so the panel doesn't open and shut again.
+            if (e.target === e.currentTarget && e.detail < 2) setSelectedTemplate(null);
           }}
           className="fixed inset-0 z-50 bg-neutral-900/40 dark:bg-neutral-950/60"
         >

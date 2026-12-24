@@ -123,7 +123,16 @@ export default function Wizard() {
   );
 
   // Template quantities state (new pricing model)
-  const [templateQuantities, setTemplateQuantities] = useState<Record<number, number>>(persisted?.templateQuantities ?? {});
+  // `?template=<id>` comes from the Template Library's "Use in Wizard": start that template
+  // at one post unless a saved choice already has a quantity for it.
+  const preselectedTemplateId = Number(searchParams.get('template'));
+  const [templateQuantities, setTemplateQuantities] = useState<Record<number, number>>(() => {
+    const saved = persisted?.templateQuantities ?? {};
+    if (Number.isInteger(preselectedTemplateId) && preselectedTemplateId > 0 && !(preselectedTemplateId in saved)) {
+      return { ...saved, [preselectedTemplateId]: 1 };
+    }
+    return saved;
+  });
   const [includeResearch, setIncludeResearch] = useState<boolean>(persisted?.includeResearch ?? false);
   const [totalPrice, setTotalPrice] = useState<number>(persisted?.totalPrice ?? 0);
   const [customTopics, setCustomTopics] = useState<string[]>(persisted?.customTopics ?? []);  // NEW: topic override for generation
