@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
 import { generatorApi } from '@/api/generator';
@@ -11,7 +11,31 @@ import { Pagination } from '@/components/ui/Pagination';
 import { Button, Card, CardContent, Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui';
 import { StatusProgressBar } from '@/components/ui/StatusProgressBar';
 import { QuickActionsDropdown } from '@/components/ui/QuickActionsDropdown';
-import { getApiErrorMessage } from '@/utils/apiError';
+import { getApiErrorMessage, getRetryAfterSeconds } from '@/utils/apiError';
+import { getHttpStatus } from '@/api/errors';
+import { toast } from 'sonner';
+
+/**
+ * The user-facing message for a failed row Generate (#339). Server text is shown only
+ * for the 4xx answers the generator writes for users (credits, conflicts, validation);
+ * a 5xx or a missing response gets a fixed message, never exception text.
+ *
+ * @param error - Whatever POST /api/generator/generate-all threw.
+ * @returns A short message for the error toast.
+ */
+function generateErrorMessage(error: unknown): string {
+  const status = getHttpStatus(error);
+  if (status === 404) return 'This project no longer exists';
+  if (status === 429) {
+    const wait = getRetryAfterSeconds(error);
+    return wait !== null
+      ? `Too many requests — try again in ${wait} s`
+      : 'Too many requests — try again in a moment';
+  }
+  const friendly = "Couldn't start generation. Please try again in a moment.";
+  if (status === undefined || status >= 500) return friendly;
+  return getApiErrorMessage(error, friendly);
+}
 
 /** Delay before typing in the search box triggers a server-side search. */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -150,6 +174,9 @@ export default function Projects() {
     setCursor(undefined);
   };
 
+  // Set synchronously on click, so a double-click can't start two generations before
+  // React re-renders the disabled button (#339).
+  const generateInFlight = useRef(false);
   const generateMutation = useMutation({
     mutationFn: (project: Project) =>
       generatorApi.generateAll({
@@ -158,16 +185,27 @@ export default function Projects() {
         isBatch: true,
         targetPlatform: project.targetPlatform ?? undefined,  // Bug #106: pass stored platform
       }),
-    onSuccess: (run) => {
+    onSuccess: (_run, project) => {
       qc.invalidateQueries({ queryKey: ['projects'] });
       qc.invalidateQueries({ queryKey: ['runs'] });
-      // Show success message
-      alert(`Content generation started! Run ID: ${run.id}`);
+      toast.success(`Generation started for ${project.name}`);
     },
     onError: (error) => {
-      alert(`Failed to start generation: ${getApiErrorMessage(error)}`);
+      // A vanished project should drop out of the list.
+      if (getHttpStatus(error) === 404) qc.invalidateQueries({ queryKey: ['projects'] });
+      toast.error(generateErrorMessage(error));
+    },
+    onSettled: () => {
+      generateInFlight.current = false;
     },
   });
+
+  /** Start generation for one row, at most one request at a time. */
+  const startGeneration = (project: Project) => {
+    if (generateInFlight.current) return;
+    generateInFlight.current = true;
+    generateMutation.mutate(project);
+  };
 
   return (
     <div className="space-y-4">
@@ -355,12 +393,14 @@ export default function Projects() {
                         size="xs"
                         onClick={(e) => {
                           e.stopPropagation();
-                          generateMutation.mutate(project);
+                          startGeneration(project);
                         }}
                         disabled={generateMutation.isPending}
                       >
                         <Play className="h-4 w-4" />
-                        {generateMutation.isPending ? 'Generating...' : 'Generate'}
+                        {generateMutation.isPending && generateMutation.variables?.id === project.id
+                          ? 'Starting…'
+                          : 'Generate'}
                       </Button>
                       <QuickActionsDropdown
                         size="sm"
