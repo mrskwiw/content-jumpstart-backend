@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { researchApi, ResearchTool, clientsApi } from "@/api";
 import type { Client } from '@/types/domain';
@@ -70,6 +70,7 @@ export default function ResearchToolsLibrary() {
   const [lastRunTools, setLastRunTools] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   // Fetch available tools
   const { data: tools = [], isLoading: toolsLoading, isError: toolsError } = useQuery({
@@ -267,9 +268,18 @@ export default function ResearchToolsLibrary() {
     onSuccess: ({ ranCount, failed, fileName }: { ranCount: number; failed: BatchToolFailure[]; fileName: string }) => {
       setError(null);
       const done = ranCount - failed.length;
-      toast.success(
-        `${done} research tool${done !== 1 ? 's' : ''} finished. Your report (${fileName}) was downloaded; find it under Deliverables.`
-      );
+      // The new report makes "View Deliverables" available without a page reload.
+      queryClient.invalidateQueries({ queryKey: ['deliverables'] });
+      const finished = `${done} of ${ranCount} research tool${ranCount !== 1 ? 's' : ''} finished`;
+      if (failed.length === 0) {
+        toast.success(
+          `${finished}. Your report (${fileName}) was downloaded; find it under Deliverables.`
+        );
+      } else {
+        toast.warning(
+          `${finished}. A partial report (${fileName}) was downloaded; ${failed.length} could not run.`
+        );
+      }
       if (failed.length === 0) {
         setSelectedTools([]);
         setExecutionStatus({});

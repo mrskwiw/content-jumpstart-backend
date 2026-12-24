@@ -22,7 +22,7 @@ jest.mock('@/api', () => ({
 jest.mock('@/api/deliverables', () => ({
   deliverablesApi: { list: jest.fn(), download: jest.fn() },
 }));
-jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn(), info: jest.fn() } }));
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn(), info: jest.fn(), warning: jest.fn() } }));
 
 import { researchApi, clientsApi } from '@/api';
 import { deliverablesApi } from '@/api/deliverables';
@@ -66,12 +66,26 @@ async function runSeo() {
 }
 
 describe('Research Library success feedback (issue-047)', () => {
+  it('does not call a partial batch a success, and refreshes the deliverables list', async () => {
+    api.getExecutionOrder.mockResolvedValue({ executionOrder: ['seo_keyword_research', 'icp_workshop'] } as never);
+    api.run.mockImplementation(((args: { tool: string }) =>
+      args.tool === 'icp_workshop' ? Promise.reject(new Error('nope')) : Promise.resolve({})) as never);
+    renderLibrary();
+    await runSeo();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalled());
+    expect(toast.success).not.toHaveBeenCalled();
+    expect((toast.warning as jest.Mock).mock.calls[0][0]).toMatch(/1 of 2 research tools finished/i);
+    // deliverables are re-fetched so View Deliverables enables after the first report
+    // initial load + client selected + the refresh after the run
+    await waitFor(() => expect((deliverablesApi.list as jest.Mock).mock.calls.length).toBeGreaterThanOrEqual(3));
+  });
+
   it('shows a success toast naming the tools and the report after a run', async () => {
     renderLibrary();
     await runSeo();
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     const message = (toast.success as jest.Mock).mock.calls[0][0] as string;
-    expect(message).toMatch(/1 research tool finished/i);
+    expect(message).toMatch(/1 of 1 research tool finished/i);
     expect(message).toContain('report.docx');
   });
 
