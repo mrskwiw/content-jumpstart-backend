@@ -189,7 +189,7 @@ export default function Clients() {
 
   // Calculate summary stats
   // Totals come from the full list, not the search/status-filtered view (Bug #307).
-  const clientsLoading = clientsQuery.isLoading;
+  const clientsLoading = clientsQuery.isPending; // no data yet (incl. paused offline), never an empty state
   const totalClients = clientsWithMetrics.length;
   const activeClients = clientsWithMetrics.filter(c => c.activeProjects > 0).length;
   const avgProjectsPerClient = totalClients > 0
