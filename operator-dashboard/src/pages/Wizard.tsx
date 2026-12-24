@@ -15,7 +15,8 @@ import { postsApi } from '@/api/posts';
 import { runsApi } from '@/api/runs';
 import { projectsApi } from '@/api/projects';
 import { clientsApi, type CreateClientInput, type UpdateClientInput } from '@/api/clients';
-import type { ClientBrief, PostDraft, Platform, Run } from '@/types/domain';
+import type { ClientBrief, PostDraft, Platform, Project, Run } from '@/types/domain';
+import { getHttpStatus } from '@/api/errors';
 import type { CreateProjectInput } from '@/api/projects';
 import type { PaginatedResponse } from '@/types/pagination';
 import { Button, Card, CardContent, QueryErrorState, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui';
@@ -209,7 +210,16 @@ export default function Wizard() {
   // re-selecting the client, resuming) it is PATCHed instead of POSTing a duplicate.
   const createProjectMutation = useMutation({
     mutationFn: async (data: CreateProjectInput) => {
-      const existing = projectId ? await projectsApi.get(projectId).catch(() => null) : null;
+      // Only a 404 means "no such project, create one". Any other failure (network, 5xx,
+      // 403, 429) must stop the save, or a transient error would POST a duplicate project.
+      let existing: Project | null = null;
+      if (projectId) {
+        try {
+          existing = await projectsApi.get(projectId);
+        } catch (error: unknown) {
+          if (getHttpStatus(error) !== 404) throw error;
+        }
+      }
       if (existing && existing.clientId === data.clientId) {
         return projectsApi.update(existing.id, {
           name: data.name,
@@ -235,9 +245,15 @@ export default function Wizard() {
   // A project opened without a client (?projectId=, "Open Wizard" on a project row)
   // takes its client from the project, so the profile is preselected, not blank.
   // (Adjusted during render, React's documented pattern for state derived from data.)
-  if (!clientId && project?.clientId) {
-    setClientId(project.clientId);
-    setIsCreatingNewClient(false);
+  // Done once per loaded project (keyed on its id), not every render: otherwise it would
+  // undo a later "Create New Client" click, which clears clientId while the project stays loaded.
+  const [syncedProjectId, setSyncedProjectId] = useState<string | null>(null);
+  if (project && project.id !== syncedProjectId) {
+    setSyncedProjectId(project.id);
+    if (!clientId && project.clientId) {
+      setClientId(project.clientId);
+      setIsCreatingNewClient(false);
+    }
   }
 
   const { data: runs } = useQuery({
@@ -634,6 +650,14 @@ export default function Wizard() {
                     Continue to Research
                   </Button>
                 </div>
+              )}
+              {createProjectMutation.isError && (
+                <p role="alert" data-testid="project-save-error" className="mt-2 text-sm text-red-600 dark:text-red-400">
+                  Could not save the project:{' '}
+                  {getHttpStatus(createProjectMutation.error) !== undefined
+                    ? getApiErrorMessage(createProjectMutation.error, 'Please try again.')
+                    : 'Please check your connection and try again.'}
+                </p>
               )}
             </CardContent>
           </Card>

@@ -307,6 +307,74 @@ describe('Wizard page', () => {
       expect(screen.queryByTestId('keyword-requirement')).not.toBeInTheDocument();
     });
 
+    it('Create New Client sticks after a project is loaded (query-string project)', async () => {
+      const { wrapper } = renderWithProviders(['/dashboard/wizard?projectId=p1']);
+      render(<Wizard />, { wrapper });
+
+      await screen.findByText(/Demo Project/);
+      await waitFor(() => expect(clientsApi.get).toHaveBeenCalledWith('c1'));
+      fireEvent.click(screen.getByRole('button', { name: 'Create New Client' }));
+
+      expect(await screen.findByText(/a new client will be created/i)).toBeInTheDocument();
+      // Let any follow-up renders / query refetches settle; the choice must not be undone.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByText(/a new client will be created/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Continue to Research' })).not.toBeInTheDocument();
+      await waitFor(() => {
+        const saved = JSON.parse(localStorage.getItem(WIZARD_STORAGE_KEY) ?? '{}');
+        expect(saved.clientId ?? null).toBeNull();
+        expect(saved.isCreatingNewClient).toBe(true);
+      });
+    });
+
+    describe('reuse lookup error handling', () => {
+      const seed = () => localStorage.setItem(
+        WIZARD_STORAGE_KEY,
+        JSON.stringify({ projectId: 'p1', clientId: 'c1', activeStep: 'profile', maxReachedStep: 'profile', isCreatingNewClient: false }),
+      );
+      // Called after the page has loaded, so the next projectsApi.get is the reuse lookup.
+      const failLookupWith = (status: number) => {
+        const get = jest.mocked(projectsApi.get);
+        const ok = { id: 'p1', clientId: 'c1', name: 'Demo Project', status: 'qa', templates: ['t1'], platforms: ['linkedin'] } as never;
+        get.mockReset();
+        get.mockRejectedValueOnce({ response: { status } }); // reuse lookup
+        get.mockResolvedValue(ok);
+      };
+      afterEach(() => {
+        jest.mocked(projectsApi.get).mockReset();
+        jest.mocked(projectsApi.get).mockResolvedValue({
+          id: 'p1', clientId: 'c1', name: 'Demo Project', status: 'qa', templates: ['t1'], platforms: ['linkedin'],
+        } as never);
+      });
+
+      it('404 on the reuse lookup falls through to POST', async () => {
+        jest.mocked(projectsApi.create).mockResolvedValue({ id: 'p9', clientId: 'c1', name: 'x' } as never);
+        seed();
+        const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+        render(<Wizard />, { wrapper });
+        const btn = await screen.findByRole('button', { name: 'Continue to Research' });
+        await waitFor(() => expect(projectsApi.get).toHaveBeenCalled());
+        failLookupWith(404);
+        fireEvent.click(btn);
+        await waitFor(() => expect(projectsApi.create).toHaveBeenCalled());
+        expect(projectsApi.update).not.toHaveBeenCalled();
+      });
+
+      it('500 on the reuse lookup does not POST and shows a friendly error', async () => {
+        seed();
+        const { wrapper } = renderWithProviders(['/dashboard/wizard']);
+        render(<Wizard />, { wrapper });
+        const btn = await screen.findByRole('button', { name: 'Continue to Research' });
+        await waitFor(() => expect(projectsApi.get).toHaveBeenCalled());
+        failLookupWith(500);
+        fireEvent.click(btn);
+        const alert = await screen.findByTestId('project-save-error');
+        expect(alert).toHaveTextContent(/server error/i);
+        expect(projectsApi.create).not.toHaveBeenCalled();
+        expect(projectsApi.update).not.toHaveBeenCalled();
+      });
+    });
+
     it('issue-032: a different client gets its own new project', async () => {
       jest.mocked(projectsApi.create).mockResolvedValue({ id: 'p2', clientId: 'c2', name: 'x' } as never);
       localStorage.setItem(
