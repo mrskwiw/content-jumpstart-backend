@@ -177,11 +177,11 @@ _RAW = "psycopg2.OperationalError: SECRET-INTERNAL host=db.internal"
         (
             "Reconciled: no result after 60 minutes (the worker stopped). "
             "Refunded 30 credits for 30 undelivered post(s)",
-            "This run failed. Your credits were refunded.",
+            "This run failed. Credits for any posts that were not delivered were refunded.",
         ),
         (
             "Reconciled: no result after 60 minutes (the worker stopped). Already refunded",
-            "This run failed. Your credits were refunded.",
+            "This run failed. Credits for any posts that were not delivered were refunded.",
         ),
         (
             "Reconciled: no result after 60 minutes (the worker stopped). "

@@ -25,7 +25,7 @@ REFUND_UNCERTAIN_COPY = (
     "This run failed. We couldn't confirm the refund yet \u2014 check your credit "
     "balance, or contact support."
 )
-REFUNDED_COPY = "This run failed. Your credits were refunded."
+REFUNDED_COPY = "This run failed. Credits for any posts that were not delivered were refunded."
 
 
 def _refund_outcome_copy(message: Optional[str]) -> Optional[str]:
