@@ -132,6 +132,28 @@ export function reviewActionError(error: unknown, fallback: string): string {
 }
 
 /**
+ * The toast for a failed regenerate request: what failed AND what happened to the credits.
+ *
+ * The server charges only after it accepts the request and refunds the charge itself when
+ * generation fails, so a 4xx (rejected up front, e.g. 402/429) charged nothing and a 5xx was
+ * refunded.
+ *
+ * @param error - What the regenerate request rejected with.
+ * @param earlierChargesStand - True when another project in the same batch was already regenerated.
+ * @returns A user-facing message.
+ */
+export function regenerateFailureMessage(error: unknown, earlierChargesStand = false): string {
+  const status = getHttpStatus(error);
+  if (status !== undefined && status >= 400 && status < 500) {
+    const reason = reviewActionError(error, 'Could not regenerate the posts.');
+    // An earlier project in the same batch was charged and kept: only claim "no charge"
+    // when nothing was charged at all.
+    return earlierChargesStand ? reason : `${reason.replace(/[.!]?$/, '.')} No credits were charged.`;
+  }
+  return 'Regeneration failed. Any credits charged for it were refunded. Try again.';
+}
+
+/**
  * The results-count line above the posts, worded for the active status filter (issue-064).
  *
  * @param count - Posts shown.

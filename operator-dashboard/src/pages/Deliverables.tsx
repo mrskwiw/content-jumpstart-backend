@@ -21,7 +21,8 @@ import { formatDate } from '@/utils/preferences';
 import { DeliverableDrawer } from '@/components/deliverables/DeliverableDrawer';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { formatFileSize } from '@/utils/formatters';
-import { downloadErrorMessage, downloadHint, isMediaDeliverable } from '@/utils/deliverableDownload';
+import { isMediaDeliverable } from '@/utils/deliverableDownload';
+import { useDeliverableDownload } from '@/hooks/useDeliverableDownload';
 import { Button, Badge, Card, CardContent } from '@/components/ui';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
@@ -55,7 +56,7 @@ export default function Deliverables() {
   const [formatFilter, setFormatFilter] = useState<string>('');
   const [viewMode, setViewMode] = useState<'grouped' | 'list'>('grouped');
   const [selected, setSelected] = useState<Deliverable | null>(null);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const { download: handleDownload, downloadingId } = useDeliverableDownload();
 
   const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ['deliverables', { status, projectId, clientId }],
@@ -132,33 +133,6 @@ export default function Deliverables() {
       return { clientId, projectId, items };
     });
   }, [filteredDeliverables]);
-
-  // Download handler
-  const handleDownload = async (deliverable: Deliverable) => {
-    try {
-      setDownloadingId(deliverable.id);
-      const { blob, filename } = await deliverablesApi.download(
-        deliverable.id,
-        downloadHint(deliverable.format, deliverable.path)
-      );
-
-      // Create download link and trigger download
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Download failed:', error);
-      alert(downloadErrorMessage(error, 'Failed to download file. Please try again.'));
-    } finally {
-      setDownloadingId(null);
-    }
-  };
-
 
   return (
     <div className="space-y-6">

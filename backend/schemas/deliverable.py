@@ -4,8 +4,16 @@ Pydantic schemas for Deliverable API.
 
 from datetime import datetime, timezone
 from typing import List, Optional
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, AliasChoices, field_serializer
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+)
 
 
 class DeliverableBase(BaseModel):
@@ -103,6 +111,18 @@ class MarkDeliveredRequest(BaseModel):
     )
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("proof_url")
+    @classmethod
+    def _proof_url_is_http(cls, value: Optional[str]) -> Optional[str]:
+        """Proof is a link a person will click: accept only a bounded http(s) URL."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        parsed = urlparse(value)
+        if len(value) > 2048 or parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Proof URL must be a valid http(s) link (max 2048 characters)")
+        return value
 
 
 # Extended schemas for deliverable details endpoint

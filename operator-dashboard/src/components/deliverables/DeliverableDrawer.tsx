@@ -4,6 +4,9 @@ import { X, Loader2, Download, FileText, CheckCircle } from 'lucide-react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { format } from 'date-fns';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import { ROUTES } from '@/config/routes';
 import { deliverablesApi } from '@/api/deliverables';
 import {
@@ -198,7 +201,9 @@ function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
     mutationFn: () =>
       deliverablesApi.markDelivered(deliverable.id, { deliveredAt: new Date().toISOString() }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['deliverables'] }),
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't mark this deliverable delivered", error)),
   });
+  const markDeliveredOnce = useSingleFlight(() => markDelivered.mutateAsync());
 
   const handleDownload = async () => {
     setDownloadError(null);
@@ -297,7 +302,7 @@ function MediaDeliverablePanel({ deliverable }: { deliverable: Deliverable }) {
       ) : (
         <button
           type="button"
-          onClick={() => markDelivered.mutate()}
+          onClick={markDeliveredOnce}
           disabled={markDelivered.isPending}
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-sm font-medium text-green-800 hover:bg-green-100 disabled:opacity-50 dark:border-green-800 dark:bg-green-900/20 dark:text-green-300 dark:hover:bg-green-900/30"
         >

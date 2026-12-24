@@ -40,7 +40,7 @@ import { cloneName, projectActionError } from '@/utils/projectActions';
 import { PostViewDialog } from '@/components/projects/PostViewDialog';
 import { RegeneratePostDialog } from '@/components/projects/RegeneratePostDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
-import { downloadErrorMessage, downloadHint } from '@/utils/deliverableDownload';
+import { useDeliverableDownload } from '@/hooks/useDeliverableDownload';
 import {
   buildActivity,
   buildTimeline,
@@ -48,7 +48,6 @@ import {
   projectPlatforms,
   summarizePostQuality,
 } from '@/utils/projectDetailData';
-import type { Deliverable } from '@/types/domain';
 
 type PostWithMeta = PostDraft & { templateId?: string | number; wordCount?: number; createdAt?: string };
 
@@ -59,6 +58,7 @@ export default function ProjectDetail() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const { download: handleDownload } = useDeliverableDownload();
   const [contentView, setContentView] = useState<ContentView>('grid');
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [templateFilter, setTemplateFilter] = useState<string>('all');
@@ -231,26 +231,6 @@ export default function ProjectDetail() {
   const timeline = buildTimeline(project, projectRuns, projectDeliverables);
   const platforms = projectPlatforms(project, projectPosts);
   const activityLog = buildActivity(project, projectRuns, projectDeliverables);
-
-  const handleDownload = async (deliverable: Deliverable) => {
-    try {
-      const { blob, filename } = await deliverablesApi.download(
-        deliverable.id,
-        downloadHint(deliverable.format, deliverable.path)
-      );
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Download failed:', error);
-      alert(downloadErrorMessage(error, 'Failed to download file. Please try again.'));
-    }
-  };
 
   const statusColors: Record<Project['status'], string> = {
     draft: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-300',

@@ -7,7 +7,8 @@ import { ImportPreviewModal } from '../ui/ImportPreviewModal';
 import { ClientResearchSection } from './ClientResearchSection';
 import { useQuery } from '@tanstack/react-query';
 import { creditsApi } from '@/api/credits';
-import { getApiErrorMessage } from '@/utils/apiError';
+import { toast } from 'sonner';
+import { failureMessage } from '@/utils/mutationError';
 import { getFieldErrors } from '@/api/errors';
 import { TONE_OPTIONS, toneLabel } from '@/config/tones';
 
@@ -67,6 +68,8 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
   const initialSnapshot = useRef<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Set synchronously so a fast double click cannot start two saves.
+  const submitting = useRef(false);
 
   const { data: creditData } = useQuery({
     queryKey: ['credits', 'balance'],
@@ -362,13 +365,17 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
       });
       const validated = ProfileSaveSchema.parse(formData);
       setErrors({});
+      if (submitting.current) return;
+      submitting.current = true;
       setIsSubmitting(true);
 
       // onSave might be async, so await it
       await onSave?.(validated);
 
+      submitting.current = false;
       setIsSubmitting(false);
     } catch (error: unknown) {
+      submitting.current = false;
       setIsSubmitting(false);
 
       // Handle validation errors. Zod 4 reports them on `.issues` (it has no `.errors`,
@@ -407,7 +414,7 @@ export const ClientProfilePanel = memo(function ClientProfilePanel({ initialData
         // Handle other errors (e.g., API errors)
         // Say why (FastAPI detail, or "try again in N minutes" on a 429 - Bug #301).
         console.error('Error saving profile:', error);
-        alert(`Failed to save profile: ${getApiErrorMessage(error, 'Please try again.')}`);
+        toast.error(failureMessage("Couldn't save the profile", error));
       }
     }
   };

@@ -1,6 +1,7 @@
 // Deliverable download helpers (MEDIA-DELIVERABLE-SPLIT).
 
 import axios from 'axios';
+import { getApiErrorMessage, getErrorStatus } from '@/utils/apiError';
 
 /** Deliverable.format values produced by the Phase-12 media pipeline. */
 export const MEDIA_DELIVERABLE_FORMATS = new Set(['audio', 'video', 'image']);
@@ -50,6 +51,10 @@ export const DOWNLOAD_FAILED_MESSAGE = 'Download failed. Please try again.';
 export function downloadErrorMessage(error: unknown, fallback: string = DOWNLOAD_FAILED_MESSAGE): string {
   if (axios.isAxiosError(error) && error.response?.status === 404) {
     return FILE_NO_LONGER_AVAILABLE_MESSAGE;
+  }
+  // The body is a Blob, but the Retry-After header is readable: say when to try again.
+  if (getErrorStatus(error) === 429) {
+    return getApiErrorMessage(error, fallback);
   }
   return fallback;
 }

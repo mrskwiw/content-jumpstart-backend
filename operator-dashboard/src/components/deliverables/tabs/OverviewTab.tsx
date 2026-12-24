@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import type { DeliverableDetails, MarkDeliveredInput } from '@/types/domain';
 import { deliverablesApi } from '@/api/deliverables';
 import { formatFileSize } from '@/utils/formatters';
@@ -15,15 +18,47 @@ interface Props {
 interface MarkDialogProps {
   deliverable: DeliverableDetails | null;
   onClose: () => void;
-  onSubmit: (input: MarkDeliveredInput) => void;
+  onSubmit: (input: MarkDeliveredInput) => void | Promise<unknown>;
   isSubmitting: boolean;
+}
+
+/**
+ * Whether a proof link is acceptable: empty, or an http(s) URL of at most 2048 characters.
+ *
+ * @param value - The Proof URL field.
+ */
+function isValidProofUrl(value: string): boolean {
+  const v = value.trim();
+  if (!v) return true;
+  if (v.length > 2048 || /\s/.test(v)) return false;
+  try {
+    const u = new URL(v);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function MarkDeliveredDialog({ deliverable, onClose, onSubmit, isSubmitting }: MarkDialogProps) {
   const [proofUrl, setProofUrl] = useState('');
   const [proofNotes, setProofNotes] = useState('');
+  const [proofError, setProofError] = useState<string | null>(null);
+  const submit = useSingleFlight((input: MarkDeliveredInput) => Promise.resolve(onSubmit(input)));
 
   if (!deliverable) return null;
+
+  const handleConfirm = () => {
+    if (!isValidProofUrl(proofUrl)) {
+      setProofError('Enter a valid link starting with http:// or https:// (or leave it empty).');
+      return;
+    }
+    setProofError(null);
+    submit({
+      deliveredAt: new Date().toISOString(),
+      proofUrl: proofUrl.trim() || undefined,
+      proofNotes: proofNotes || undefined,
+    });
+  };
 
   return (
     <AccessibleOverlay
@@ -46,9 +81,13 @@ function MarkDeliveredDialog({ deliverable, onClose, onSubmit, isSubmitting }: M
             type="url"
             label="Proof URL (optional)"
             value={proofUrl}
-            onChange={(e) => setProofUrl(e.target.value)}
+            onChange={(e) => {
+              setProofUrl(e.target.value);
+              setProofError(null);
+            }}
             placeholder="https://example.com/proof"
             helperText="Link to email confirmation, screenshot, or other proof"
+            error={proofError ?? undefined}
           />
           <Textarea
             label="Delivery Notes (optional)"
@@ -65,13 +104,7 @@ function MarkDeliveredDialog({ deliverable, onClose, onSubmit, isSubmitting }: M
           <Button
             variant="success"
             disabled={isSubmitting}
-            onClick={() =>
-              onSubmit({
-                deliveredAt: new Date().toISOString(),
-                proofUrl: proofUrl || undefined,
-                proofNotes: proofNotes || undefined,
-              })
-            }
+            onClick={handleConfirm}
           >
             <CheckCircle className="h-4 w-4" />
             {isSubmitting ? 'Marking Delivered...' : 'Mark Delivered'}
@@ -92,7 +125,9 @@ export function OverviewTab({ deliverable }: Props) {
       queryClient.invalidateQueries({ queryKey: ['deliverables'] });
       queryClient.invalidateQueries({ queryKey: ['deliverable-details', deliverable.id] });
       setShowMarkDialog(false);
+      toast.success('Marked as delivered');
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't mark this deliverable delivered", error)),
   });
 
   return (
@@ -232,7 +267,7 @@ export function OverviewTab({ deliverable }: Props) {
         <MarkDeliveredDialog
           deliverable={deliverable}
           onClose={() => setShowMarkDialog(false)}
-          onSubmit={(input) => markDelivered.mutate(input)}
+          onSubmit={(input) => markDelivered.mutateAsync(input)}
           isSubmitting={markDelivered.isPending}
         />
       )}

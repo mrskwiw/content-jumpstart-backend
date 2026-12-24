@@ -5,6 +5,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import { ClientProfilePanel } from '../ClientProfilePanel';
+import { toast } from 'sonner';
 
 describe('ClientProfilePanel', () => {
   const mockOnSave = jest.fn<() => void>();
@@ -111,6 +112,7 @@ describe('ClientProfilePanel', () => {
     const onSave = jest.fn<() => Promise<void>>().mockRejectedValue(rateLimited);
     const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => undefined);
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const toastSpy = jest.spyOn(toast, 'error').mockImplementation(() => 'id');
 
     render(
       <ClientProfilePanel
@@ -126,11 +128,13 @@ describe('ClientProfilePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /save profile/i }));
 
     await waitFor(() =>
-      expect(alertSpy).toHaveBeenCalledWith(
-        'Failed to save profile: Too many requests. Please try again in 30 seconds.'
+      expect(toastSpy).toHaveBeenCalledWith(
+        "Couldn't save the profile. Too many requests. Please try again in 30 seconds."
       )
     );
-    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).not.toHaveBeenCalled();
+    toastSpy.mockRestore();
     alertSpy.mockRestore();
     errorSpy.mockRestore();
   });

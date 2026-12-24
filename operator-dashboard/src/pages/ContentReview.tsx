@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
 import {
   Search,
   Filter,
@@ -31,6 +32,7 @@ import {
   approvalSummary,
   approvePosts,
   groupByProject,
+  regenerateFailureMessage,
   regenerationCost,
   resultsCountLabel,
   reviewActionError,
@@ -94,7 +96,7 @@ export default function ContentReview() {
     },
     onError: (error: unknown) => {
       // Keep the editor open (and the unsaved text) so nothing is lost.
-      setSaveError(reviewActionError(error, 'Could not save the post. Try again.'));
+      setSaveError(reviewActionError(error, 'Could not save the post. Your edit was not saved. Try again.'));
     },
   });
 
@@ -132,7 +134,7 @@ export default function ContentReview() {
     },
     onSuccess: ({ runs, error, projects }) => {
       if (error !== null) {
-        const message = reviewActionError(error, 'Could not regenerate the posts. Try again.');
+        const message = regenerateFailureMessage(error, runs.length > 0);
         toast.error(runs.length > 0 ? `${message} (${runs.length} of ${projects} projects regenerated)` : message);
       } else if (runs.some(run => run.status === 'failed' || run.status === 'partial')) {
         toast.error('Some posts could not be regenerated. Any credits charged for them are refunded.');
@@ -150,6 +152,14 @@ export default function ContentReview() {
       void refreshPosts();
     },
   });
+
+  // Synchronous double-click guards: isPending flips a tick after the click.
+  const saveOnce = useSingleFlight((vars: { postId: string; content: string }) =>
+    updatePostMutation.mutateAsync(vars),
+  );
+  const regenerateOnce = useSingleFlight((targets: PostWithContext[]) =>
+    regenerateMutation.mutateAsync(targets),
+  );
 
   // Enrich posts with context
   const postsWithContext: PostWithContext[] = useMemo(() => {
@@ -270,7 +280,7 @@ export default function ContentReview() {
 
   const handleSaveEdit = () => {
     if (editingPostId) {
-      updatePostMutation.mutate({ postId: editingPostId, content: editContent });
+      void saveOnce({ postId: editingPostId, content: editContent });
     }
   };
 
@@ -978,7 +988,7 @@ export default function ContentReview() {
               <Button
                 variant="primary"
                 loading={regenerateMutation.isPending}
-                onClick={() => regenerateMutation.mutate(regenTargets)}
+                onClick={() => regenerateOnce(regenTargets)}
               >
                 Regenerate ({regenCost} credits)
               </Button>

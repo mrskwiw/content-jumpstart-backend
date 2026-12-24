@@ -1,4 +1,7 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -33,6 +36,7 @@ export default function Engagement() {
   const collect = useMutation({
     mutationFn: engagementApi.collect,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['eng-overview'] }).then(() => qc.invalidateQueries()),
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't refresh metrics", error)),
   });
 
   const downloadReport = useMutation({
@@ -46,7 +50,11 @@ export default function Engagement() {
       a.click();
       URL.revokeObjectURL(url);
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't download the PDF report", error)),
   });
+  // A mutation's isPending flips a tick after the click: guard double clicks synchronously.
+  const refresh = useSingleFlight(() => collect.mutateAsync());
+  const download = useSingleFlight(() => downloadReport.mutateAsync());
 
   const ov = overview.data;
   const tr = trend.data;
@@ -71,13 +79,13 @@ export default function Engagement() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" loading={collect.isPending} onClick={() => collect.mutate()}>
+          <Button variant="secondary" loading={collect.isPending} onClick={refresh}>
             Refresh metrics
           </Button>
           <Button
             variant="outline"
             loading={downloadReport.isPending}
-            onClick={() => downloadReport.mutate()}
+            onClick={download}
           >
             Download PDF
           </Button>

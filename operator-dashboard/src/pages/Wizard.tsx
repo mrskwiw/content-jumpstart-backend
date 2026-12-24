@@ -21,6 +21,8 @@ import type { CreateProjectInput } from '@/api/projects';
 import type { PaginatedResponse } from '@/types/pagination';
 import { Button, Card, CardContent, QueryErrorState, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { toast } from 'sonner';
+import { failureMessage } from '@/utils/mutationError';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SUBSCRIPTION_CREDIT_RATE_USD } from '@/config/pricing';
 
@@ -391,22 +393,27 @@ export default function Wizard() {
     advanceToStep('templates');
   };
 
+  // Synchronous guard: a save's pending state flips a tick after the click, so a fast double
+  // click would otherwise create the client twice.
+  const saveInFlight = useRef(false);
+  const saveProfileOnce = async (brief: ClientBrief): Promise<void> => {
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
+    try {
+      await handleSaveProfile(brief);
+    } finally {
+      saveInFlight.current = false;
+    }
+  };
+
   // Handler for saving client profile
-  const handleSaveProfile = async (brief: ClientBrief) => {
+  const handleSaveProfile = async (brief: ClientBrief): Promise<void> => {
     try {
       let finalClientId = clientId;
 
       // DEFENSIVE VALIDATION: Verify required fields
       if (!brief.companyName || brief.companyName.trim().length === 0) {
-        alert(
-          'Company Name is required to create a client.\n\n' +
-          'This usually means:\n' +
-          '• Brief parsing failed (API authentication error)\n' +
-          '• Company name field was not filled in\n\n' +
-          'Please:\n' +
-          '• Enter the company name manually in the form above\n' +
-          '• Or re-upload the brief after fixing API credentials in Render'
-        );
+        toast.error('Company name is required. Enter it in the form above, then save again.');
         return;
       }
 
@@ -442,13 +449,12 @@ export default function Wizard() {
           finalClientId = client.id;
         } catch (error: unknown) {
           console.error('❌ Client creation failed:', error);
-          // getApiErrorMessage reads FastAPI `detail` and, for a 429, says when to retry (Bug #301).
-          const errorMsg = getApiErrorMessage(error, 'Unknown error');
-          alert(`Failed to create client: ${errorMsg}\n\nPlease check the console for details and try again.`);
+          // A 429 says when to retry (Bug #301); no raw exception text reaches the user.
+          toast.error(failureMessage("Couldn't create the client", error));
           return; // Stop here - don't try to create project
         }
       } else if (!clientId) {
-        alert('Please select an existing client or create a new one.');
+        toast.error('Select an existing client or create a new one first.');
         return;
       } else {
         try {
@@ -482,16 +488,14 @@ export default function Wizard() {
           finalClientId = clientId;
         } catch (error: unknown) {
           console.error('❌ Client update failed:', error);
-          // getApiErrorMessage reads FastAPI `detail` and, for a 429, says when to retry (Bug #301).
-          const errorMsg = getApiErrorMessage(error, 'Unknown error');
-          alert(`Failed to update client: ${errorMsg}\n\nPlease check the console for details and try again.`);
+          toast.error(failureMessage("Couldn't save the client profile", error));
           return; // Stop here - don't try to create project
         }
       }
 
       // Step 2: Create project for this client
       if (!finalClientId) {
-        alert('Client ID is missing. Please try again.');
+        toast.error('Something went wrong saving the client. Please try again.');
         return;
       }
 
@@ -512,8 +516,8 @@ export default function Wizard() {
         await createProjectMutation.mutateAsync(projectInput);
       } catch (error: unknown) {
         console.error('❌ Project creation failed:', error);
-        const errorMsg = getApiErrorMessage(error, 'Unknown error');
-        alert(`Client saved successfully, but project creation failed: ${errorMsg}\n\nThe client has been saved. You can try creating the project again from the client detail page.`);
+        // The reason is shown inline (project-save-error); the toast only says what was kept.
+        toast.error('The client was saved, but the project could not be created. See the details above.');
         return; // Stop here - client is saved but project failed
       }
 
@@ -525,8 +529,7 @@ export default function Wizard() {
     } catch (error: unknown) {
       // This catch should rarely be hit since we have specific catches above
       console.error('❌ Unexpected error in handleSaveProfile:', error);
-      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-      alert(`An unexpected error occurred: ${errorMsg}\n\nPlease check the console for details.`);
+      toast.error('Something unexpected went wrong saving the profile. Please try again.');
     }
   };
 
@@ -667,7 +670,7 @@ export default function Wizard() {
             <ClientProfilePanel
               projectId={projectId || undefined}
               initialData={clientBrief || undefined}
-              onSave={handleSaveProfile}
+              onSave={saveProfileOnce}
             />
           )}
         </div>

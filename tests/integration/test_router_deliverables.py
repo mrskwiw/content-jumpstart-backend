@@ -415,6 +415,28 @@ class TestMarkAsDelivered:
         assert db_deliverable.status == "delivered"
         assert db_deliverable.delivered_at is not None
 
+    def test_mark_delivered_rejects_invalid_proof_url(
+        self, client, auth_headers_user_a, deliverable_for_user_a, db_session
+    ):
+        """QA #341: a proof link that is not an http(s) URL is a 422, not stored."""
+        for bad in (
+            "not a url",
+            "javascript:alert(1)",
+            "ftp://x.example/p",
+            "https://" + "a" * 2100,
+        ):
+            response = client.patch(
+                f"/api/deliverables/{deliverable_for_user_a.id}/mark-delivered",
+                json={"proof_url": bad},
+                headers=auth_headers_user_a,
+            )
+            assert response.status_code == 422, bad
+        db_session.expire_all()
+        assert (
+            db_session.get(type(deliverable_for_user_a), deliverable_for_user_a.id).status
+            != "delivered"
+        )
+
     def test_mark_delivered_moves_project_to_delivered(
         self, client, auth_headers_user_a, deliverable_for_user_a, project_for_user_a, db_session
     ):

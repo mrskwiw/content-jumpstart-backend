@@ -269,7 +269,9 @@ describe('Regenerate', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /regenerate \(5 credits\)/i }));
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Too many requests — try again shortly')
+      expect(toast.error).toHaveBeenCalledWith(
+        'Too many requests — try again shortly. No credits were charged.'
+      )
     );
   });
 });
@@ -417,5 +419,63 @@ describe('Content Review helpers', () => {
     const result = await approvePosts([{ ...post('a', 'proj1'), status: 'approved' }]);
     expect(result).toEqual({ ok: 0, failed: 0 });
     expect(api.patch).not.toHaveBeenCalled();
+  });
+});
+
+describe('Failure copy and double-submit (#341)', () => {
+  it('a 500 on Regenerate says the regeneration failed and credits were refunded', async () => {
+    const user = userEvent.setup();
+    api.post.mockRejectedValueOnce({ response: { status: 500, data: { detail: 'Regeneration failed: KeyError' } } });
+    renderWithProviders(<ContentReview />);
+    await user.click(within(await card('FLAGGED POST TWO')).getByRole('button', { name: /regen/i }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /regenerate \(5 credits\)/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    const message = jest.mocked(toast.error).mock.calls[0][0] as string;
+    expect(message).toMatch(/regeneration failed/i);
+    expect(message).toMatch(/refunded/i);
+    expect(message).not.toMatch(/KeyError/);
+  });
+
+  it('a 402 on Regenerate says no credits were charged', async () => {
+    const user = userEvent.setup();
+    api.post.mockRejectedValueOnce({ response: { status: 402, data: { detail: 'Insufficient credits.' } } });
+    renderWithProviders(<ContentReview />);
+    await user.click(within(await card('FLAGGED POST TWO')).getByRole('button', { name: /regen/i }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /regenerate \(5 credits\)/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(jest.mocked(toast.error).mock.calls[0][0]).toMatch(/Insufficient credits\. No credits were charged\./);
+  });
+
+  it('double-clicking the Regenerate confirm sends one request', async () => {
+    api.post.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ data: RUN }), 100)));
+    renderWithProviders(<ContentReview />);
+    const user = userEvent.setup();
+    await user.click(within(await card('FLAGGED POST TWO')).getByRole('button', { name: /regen/i }));
+    const btn = within(await screen.findByRole('dialog')).getByRole('button', { name: /regenerate \(5 credits\)/i });
+    await user.dblClick(btn);
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a Save failure says the edit was not saved', async () => {
+    const user = userEvent.setup();
+    api.patch.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+    renderWithProviders(<ContentReview />);
+    const c = await card('PENDING POST ONE');
+    await user.click(within(c).getByRole('button', { name: /^edit$/i }));
+    await user.type(within(c).getByRole('textbox'), ' more');
+    await user.click(within(c).getByRole('button', { name: /^save$/i }));
+    expect(await within(c).findByRole('alert')).toHaveTextContent(/your edit was not saved/i);
+  });
+
+  it('double-clicking Save sends one PATCH', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ContentReview />);
+    const c = await card('PENDING POST ONE');
+    await user.click(within(c).getByRole('button', { name: /^edit$/i }));
+    await user.type(within(c).getByRole('textbox'), ' more');
+    await user.dblClick(within(c).getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    expect(api.patch).toHaveBeenCalledTimes(1);
   });
 });
