@@ -31,6 +31,7 @@ class ClientBase(BaseModel):
     name: str = Field(
         ...,
         validation_alias=AliasChoices("name", "companyName"),
+        max_length=255,  # matches clients.name VARCHAR(255) (scripts/schema.sql)
         description="Client company name",
     )
     email: Optional[EmailStr] = Field(
@@ -164,6 +165,7 @@ class ClientUpdate(BaseModel):
     name: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("name", "companyName"),
+        max_length=255,  # matches clients.name VARCHAR(255) (scripts/schema.sql)
     )
     email: Optional[EmailStr] = Field(
         default=None,

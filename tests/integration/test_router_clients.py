@@ -506,3 +506,30 @@ class TestClientDataValidation:
             data.get("customerQuestions") == questions
             or data.get("customer_questions") == questions
         )
+
+
+class TestClientNameLength:
+    """The name column is VARCHAR(255): longer names must be a 422, never a DB 500 (issue-026)."""
+
+    def test_create_client_name_over_limit_is_422(self, client, auth_headers_user_a):
+        response = client.post(
+            "/api/clients/", headers=auth_headers_user_a, json={"name": "x" * 256}
+        )
+        assert response.status_code == 422
+        assert any("name" in [str(p) for p in e["loc"]] for e in response.json()["detail"])
+
+    def test_create_client_name_at_limit_is_created(self, client, auth_headers_user_a):
+        response = client.post(
+            "/api/clients/", headers=auth_headers_user_a, json={"name": "y" * 255}
+        )
+        assert response.status_code == 201
+
+    def test_update_client_name_over_limit_is_422(
+        self, client, auth_headers_user_a, client_for_user_a
+    ):
+        response = client.patch(
+            f"/api/clients/{client_for_user_a.id}",
+            headers=auth_headers_user_a,
+            json={"name": "z" * 256},
+        )
+        assert response.status_code == 422
