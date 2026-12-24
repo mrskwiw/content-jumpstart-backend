@@ -7,6 +7,7 @@ import RootRedirect from '@/components/RootRedirect';
 import AppLayout from '@/components/layout/AppLayout';
 import { lazyWithRetry } from '@/utils/chunkRetry';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { legacyAliasRoutes } from '@/routes/legacyAliases';
 
 // Lazy load page components with automatic retry on chunk load failures
 const Login = lazyWithRetry(() => import('@/pages/Login'));
@@ -165,6 +166,7 @@ export const router = createBrowserRouter([
       { path: 'research-tools/client-research', element: withSuspense(ResearchToolsClientResearch) },
     ],
   },
+  ...legacyAliasRoutes,
   {
     path: '/payment-success',
     element: withSuspense(PaymentSuccess),
