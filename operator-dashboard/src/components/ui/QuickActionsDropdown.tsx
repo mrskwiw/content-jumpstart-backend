@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, type CSSProperties } from 'react';
+import { useState, useRef, useEffect, type CSSProperties, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreVertical, Archive, Copy, Download, ExternalLink, Trash2, Edit, Eye } from 'lucide-react';
 
@@ -63,6 +63,31 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
       };
     }
   }, [isOpen]);
+
+  /** Enabled action buttons in the (portaled) menu, in DOM order. */
+  const enabledItems = (): HTMLButtonElement[] =>
+    Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? []);
+
+  // The menu is portaled to the end of <body>, so Tab from the trigger would skip it.
+  // Move focus to the first enabled item on open instead.
+  useEffect(() => {
+    if (isOpen) enabledItems()[0]?.focus();
+  }, [isOpen]);
+
+  /** ArrowDown/ArrowUp (wrapping), Home and End move focus between enabled items. */
+  const handleMenuKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const items = enabledItems();
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    if (e.key === 'ArrowDown') next = (current + 1) % items.length;
+    else if (e.key === 'ArrowUp') next = (current - 1 + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    else return;
+    e.preventDefault();
+    items[next].focus();
+  };
 
   /** Pins the menu to the trigger in viewport coordinates, opening upward when there is no room below. */
   const openMenu = () => {
@@ -134,6 +159,7 @@ export function QuickActionsDropdown({ actions, align = 'right', size = 'md' }: 
           ref={menuRef}
           role="group"
           aria-label="Actions"
+          onKeyDown={handleMenuKeyDown}
           style={menuStyle}
           className="z-50 min-w-[160px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 shadow-lg"
         >

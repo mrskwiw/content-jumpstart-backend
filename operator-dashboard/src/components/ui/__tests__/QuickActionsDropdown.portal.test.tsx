@@ -63,4 +63,53 @@ describe('QuickActionsDropdown portal', () => {
     await user.click(screen.getByRole('button', { name: 'outside' }));
     expect(screen.queryByRole('group', { name: 'Actions' })).not.toBeInTheDocument();
   });
+
+  describe('keyboard focus (issue-027 follow-up)', () => {
+    function renderThree() {
+      return render(
+        <QuickActionsDropdown
+          actions={[
+            { label: 'Disabled First', onClick: jest.fn(), disabled: true },
+            { label: 'View Details', onClick: jest.fn() },
+            { label: 'Edit', onClick: jest.fn() },
+            { label: 'Archive Client', onClick: jest.fn(), variant: 'danger' },
+          ]}
+        />,
+      );
+    }
+
+    it('Enter on the trigger moves focus to the first enabled item', async () => {
+      const user = userEvent.setup();
+      renderThree();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'More actions' })).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'View Details' })).toHaveFocus();
+    });
+
+    it('ArrowDown/ArrowUp move between enabled items and stop at the ends', async () => {
+      const user = userEvent.setup();
+      renderThree();
+      await user.tab();
+      await user.keyboard('{Enter}');
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('button', { name: 'Edit' })).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('button', { name: 'Archive Client' })).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('button', { name: 'View Details' })).toHaveFocus();
+      await user.keyboard('{ArrowUp}');
+      expect(screen.getByRole('button', { name: 'Archive Client' })).toHaveFocus();
+    });
+
+    it('Escape after keyboard open returns focus to the trigger', async () => {
+      const user = userEvent.setup();
+      renderThree();
+      await user.tab();
+      await user.keyboard('{Enter}');
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('group', { name: 'Actions' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'More actions' })).toHaveFocus();
+    });
+  });
 });

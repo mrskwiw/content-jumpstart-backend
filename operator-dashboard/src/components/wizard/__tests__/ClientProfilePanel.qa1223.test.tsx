@@ -64,19 +64,29 @@ describe('ClientProfilePanel stale validation (issue-055)', () => {
 });
 
 describe('Research button explanation (issue-056)', () => {
-  it('explains why Research is disabled', () => {
+  it('names both inputs when company name and location are missing', () => {
+    render(<ClientProfilePanel initialData={{}} />);
+    fireEvent.click(screen.getByRole('button', { name: /research this client/i }));
+    const btn = screen.getByRole('button', { name: /research — 200 credits/i });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('title', 'Needs company name and location');
+    expect(screen.getByText('Needs company name and location')).toBeInTheDocument();
+  });
+
+  it('names only location when only location is missing', () => {
     render(<ClientProfilePanel initialData={{ companyName: 'Acme', industry: 'SaaS' }} />);
     fireEvent.click(screen.getByRole('button', { name: /research this client/i }));
     const btn = screen.getByRole('button', { name: /research — 200 credits/i });
     expect(btn).toBeDisabled();
-    expect(btn).toHaveAttribute('title', 'Needs company name, description and location');
-    expect(screen.getByText('Needs company name, description and location')).toBeInTheDocument();
+    expect(btn).toHaveAttribute('title', 'Needs location');
+    expect(screen.getByText('Needs location')).toBeInTheDocument();
+    expect(screen.queryByText(/company name/i, { selector: 'p' })).not.toBeInTheDocument();
   });
 
   it('shows no explanation once the inputs are present', () => {
     render(<ClientProfilePanel initialData={{ companyName: 'Acme', location: 'Austin, TX' }} />);
     fireEvent.click(screen.getByRole('button', { name: /research this client/i }));
-    expect(screen.queryByText('Needs company name, description and location')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Needs /)).not.toBeInTheDocument();
   });
 });
 
