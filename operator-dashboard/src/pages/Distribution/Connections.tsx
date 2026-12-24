@@ -12,19 +12,8 @@ import { getApiErrorMessage } from '@/utils/apiError';
 import { toast } from 'sonner';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { failureMessage } from '@/utils/mutationError';
+import { PLATFORM_LABELS } from './platformLabels';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
-
-const PLATFORM_LABELS: Record<string, string> = {
-  linkedin: 'LinkedIn',
-  twitter: 'Twitter / X',
-  facebook: 'Facebook',
-  instagram: 'Instagram',
-  tiktok: 'TikTok',
-  youtube: 'YouTube',
-  bluesky: 'Bluesky',
-  threads: 'Threads',
-  pinterest: 'Pinterest',
-};
 
 export default function Connections() {
   const qc = useQueryClient();

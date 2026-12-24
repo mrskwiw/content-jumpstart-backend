@@ -394,17 +394,24 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
       await waitFor(() => expect(dist.queue.mock.calls.length).toBeGreaterThan(1));
     });
 
-    it('failed: error toast with the safe reason, never a success toast, queue refreshed', async () => {
-      const toast = await publishWith({ status: 'failed', error_message: 'Twitter rejected the post: duplicate content' });
-      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/duplicate content/)));
+    it('failed: fixed platform-named toast, never the server text, queue refreshed', async () => {
+      const toast = await publishWith({ status: 'failed', platform: 'twitter', error_message: 'Twitter rejected the post: duplicate content' });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+        'Publishing failed on Twitter / X. Check the connection in Settings \u2192 Connections and try again.',
+      ));
       expect(toast.success).not.toHaveBeenCalled();
       await waitFor(() => expect(dist.queue.mock.calls.length).toBeGreaterThan(1));
     });
 
-    it('failed without a safe reason: names the platform', async () => {
-      const toast = await publishWith({ status: 'failed', platform: 'twitter', error_message: 'Traceback (most recent call last): boom' });
-      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Publishing failed on twitter.'));
-      expect(toast.success).not.toHaveBeenCalled();
+    it.each([
+      'HTTPError 401 Client Error: Unauthorized for url: https://x.example/v2?access_token=SECRET',
+      "KeyError: 'x'",
+      'Traceback (most recent call last): boom',
+    ])('failed: raw error_message %# never reaches a toast or the page', async raw => {
+      const toast = await publishWith({ status: 'failed', platform: 'linkedin', error_message: raw });
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(toast.error.mock.calls)).not.toMatch(/SECRET|access_token|KeyError|Traceback/);
+      expect(document.body.textContent).not.toMatch(/SECRET|access_token|KeyError|Traceback/);
     });
 
     it.each(['pending', 'posting'])('%s: neutral message, not a success or failure', async status => {
@@ -825,5 +832,22 @@ describe('Distribution Queue: failures and feedback (#341)', () => {
     renderWithProviders(<Queue />);
     fireEvent.click(await screen.findByRole('button', { name: /publish now/i }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('Distribution Queue: failed rows never show raw server errors (#341)', () => {
+  it('a failed post whose error_message carries a token URL renders a fixed message', async () => {
+    dist.listCredentials.mockResolvedValue([] as never);
+    clients.list.mockResolvedValue([] as never);
+    dist.queue.mockResolvedValue([
+      {
+        id: 'p9', platform: 'linkedin', content: 'hello', status: 'failed',
+        scheduled_for: '2030-01-01T10:00:00Z', will_disclose: false,
+        error_message: 'HTTPError 401 Client Error: Unauthorized for url: https://x?access_token=SECRET',
+      },
+    ] as never);
+    renderWithProviders(<Queue />);
+    expect(await screen.findByText(/Publishing failed on LinkedIn/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/SECRET|access_token|Unauthorized/);
   });
 });

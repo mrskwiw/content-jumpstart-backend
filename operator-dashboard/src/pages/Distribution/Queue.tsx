@@ -23,11 +23,7 @@ import {
   MAX_MEDIA_URL_CHARS,
   localInputToIso,
 } from './queueInput';
-
-/** True for a server error string that is plain, short, and free of stack-trace noise. */
-function isSafeReason(text: string | null | undefined): text is string {
-  return !!text && text.length <= 200 && !/[\r\n]|traceback|exception|File "/i.test(text);
-}
+import { publishFailureText } from './platformLabels';
 
 /**
  * Toasts what a publish-now call actually did, from the returned post.
@@ -38,7 +34,7 @@ function publishOutcomeToast(post: ScheduledPost): void {
   if (post.status === 'posted') {
     toast.success('Published. The post shows as posted below.');
   } else if (post.status === 'failed') {
-    toast.error(isSafeReason(post.error_message) ? post.error_message : `Publishing failed on ${post.platform}.`);
+    toast.error(publishFailureText(post.platform));
   } else {
     toast.info('Publishing has not finished yet. Check the queue for the final status before retrying.');
   }

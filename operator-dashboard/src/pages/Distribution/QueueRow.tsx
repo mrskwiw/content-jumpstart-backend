@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { distributionApi, ScheduledPost, ScheduleUpdate } from '@/api/distribution';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { charCount, DEFAULT_MAX_CHARS, isPastLocalTime, localInputToIso, toLocalInput } from './queueInput';
+import { publishFailureText } from './platformLabels';
 
 const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
   draft: 'default',
@@ -163,8 +164,8 @@ export function QueueRow({
           <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm text-slate-700 dark:text-slate-300">
             {post.content}
           </p>
-          {post.error_message && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{post.error_message}</p>
+          {(post.status === 'failed' || post.error_message) && (
+            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{publishFailureText(post.platform)}</p>
           )}
           {publishError && (
             <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
