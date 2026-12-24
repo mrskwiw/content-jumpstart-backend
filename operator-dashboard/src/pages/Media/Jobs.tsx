@@ -22,6 +22,38 @@ const STATUS: Record<string, BadgeProps['variant']> = {
 };
 // `submitting` is the brief claim while a stage is handed to its provider: still in flight.
 const ACTIVE = new Set(['queued', 'submitting', 'processing', 'awaiting_dependency']);
+/** Plain-language names for stage kinds whose raw enum reads badly when title-cased. */
+const KIND_LABELS: Record<string, string> = {
+  tts: 'Voiceover',
+  gen_clip: 'Video clip',
+  gen_image: 'Image',
+  avatar_video: 'Talking head video',
+  audio_clean: 'Audio clean-up',
+  audio_master: 'Audio master',
+  lipsync: 'Lip sync',
+  dub: 'Dubbing',
+  assemble: 'Final assembly',
+};
+
+/**
+ * Sentence-case label for a stage status, e.g. `awaiting_dependency` -> `Awaiting dependency`.
+ *
+ * @param status - Raw job status.
+ */
+function statusLabel(status: string): string {
+  const text = status.replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Human label for a stage kind.
+ *
+ * @param kind - Raw stage kind.
+ */
+function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? humanizeEnum(kind);
+}
+
 const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /**
@@ -48,6 +80,10 @@ export default function MediaJobs() {
     refetchInterval: (q) =>
       (q.state.data ?? []).some((j: MediaJob) => ACTIVE.has(j.status)) ? 4000 : false,
   });
+
+  // A dry-run workspace stores no files, so a finished stage has nothing to download (issue-040).
+  const pipelines = useQuery({ queryKey: ['media', 'pipelines'], queryFn: mediaApi.pipelines });
+  const dryRun = pipelines.data?.dry_run === true;
 
   const cancelRun = useMutation({
     mutationFn: (runId: string) => mediaApi.cancelRun(runId),
@@ -123,10 +159,14 @@ export default function MediaJobs() {
       const key = j.pipeline_run_id ?? j.id;
       (byRun.get(key) ?? byRun.set(key, []).get(key)!).push(j);
     }
-    return [...byRun.entries()].map(([runId, stages]) => ({
-      runId,
-      stages: stages.sort((a, b) => a.stage_index - b.stage_index),
-    }));
+    const newest = (stages: MediaJob[]) =>
+      Math.max(...stages.map((s) => (s.created_at ? Date.parse(s.created_at) || 0 : 0)));
+    return [...byRun.entries()]
+      .map(([runId, stages]) => ({
+        runId,
+        stages: stages.sort((a, b) => a.stage_index - b.stage_index),
+      }))
+      .sort((a, b) => newest(b.stages) - newest(a.stages));
   }, [jobs.data]);
 
   return (
@@ -203,8 +243,8 @@ export default function MediaJobs() {
                     <li key={s.id} className="flex items-center justify-between gap-4 py-2.5">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <Badge variant={STATUS[s.status] ?? 'default'}>{s.status}</Badge>
-                          <span className="text-sm text-slate-700 dark:text-slate-300">{humanizeEnum(s.kind)}</span>
+                          <Badge variant={STATUS[s.status] ?? 'default'}>{statusLabel(s.status)}</Badge>
+                          <span className="text-sm text-slate-700 dark:text-slate-300">{kindLabel(s.kind)}</span>
                           <span className="text-xs text-slate-400">· {s.provider}</span>
                           {s.created_at && (
                             <span className="text-xs text-slate-400">
@@ -220,13 +260,15 @@ export default function MediaJobs() {
                       </div>
                       {s.status === 'done' && s.output_asset_id && (
                         <div className="flex shrink-0 gap-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => download.mutate(s.output_asset_id!)}
-                          >
-                            Download
-                          </Button>
+                          {!dryRun && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => download.mutate(s.output_asset_id!)}
+                            >
+                              Download
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             disabled={sendToQueue.isPending && sendToQueue.variables === s.output_asset_id}

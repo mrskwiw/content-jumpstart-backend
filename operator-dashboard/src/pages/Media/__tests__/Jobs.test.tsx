@@ -8,7 +8,13 @@ import { toast } from 'sonner';
 jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 
 jest.mock('@/api/media', () => ({
-  mediaApi: { jobs: jest.fn(), cancelRun: jest.fn(), retryRun: jest.fn(), assetUrl: jest.fn() },
+  mediaApi: {
+    jobs: jest.fn(),
+    cancelRun: jest.fn(),
+    retryRun: jest.fn(),
+    assetUrl: jest.fn(),
+    pipelines: jest.fn(),
+  },
 }));
 jest.mock('@/api/distribution', () => ({ distributionApi: { schedule: jest.fn() } }));
 
@@ -34,6 +40,7 @@ function renderPage() {
 
 describe('MediaJobs display (Bug #307)', () => {
   beforeEach(() => {
+    (mediaApi.pipelines as jest.Mock).mockResolvedValue({ pipelines: {}, availability: {}, image_credits: 0, dry_run: false });
     (mediaApi.jobs as jest.Mock).mockResolvedValue([job({})]);
   });
 
@@ -215,5 +222,62 @@ describe('MediaJobs: a finished run with a failed stage reads Failed (issue-006)
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('MediaJobs dry run and ordering (issue-040, issue-041)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('hides Download on dry-run assets but keeps Send to queue', async () => {
+    (mediaApi.pipelines as jest.Mock).mockResolvedValue({ pipelines: {}, availability: {}, image_credits: 0, dry_run: true });
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ status: 'done', output_asset_id: 'asset-1', error_message: undefined }),
+    ]);
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Send to queue' })).toBeInTheDocument();
+    await waitFor(() => expect(mediaApi.pipelines).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
+  });
+
+  it('offers Download on real assets', async () => {
+    (mediaApi.pipelines as jest.Mock).mockResolvedValue({ pipelines: {}, availability: {}, image_credits: 0, dry_run: false });
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ status: 'done', output_asset_id: 'asset-1', error_message: undefined }),
+    ]);
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
+  });
+
+  it('humanizes statuses and stage kinds', async () => {
+    (mediaApi.pipelines as jest.Mock).mockResolvedValue({ pipelines: {}, availability: {}, image_credits: 0, dry_run: false });
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'a', kind: 'tts', status: 'processing', error_message: undefined }),
+      job({ id: 'b', stage_index: 1, kind: 'gen_clip', status: 'awaiting_dependency', error_message: undefined }),
+    ]);
+    renderPage();
+    expect(await screen.findByText('Awaiting dependency')).toBeInTheDocument();
+    expect(screen.getByText('Processing')).toBeInTheDocument();
+    expect(screen.getByText('Voiceover')).toBeInTheDocument();
+    expect(screen.getByText('Video clip')).toBeInTheDocument();
+    expect(screen.queryByText('awaiting_dependency')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gen Clip')).not.toBeInTheDocument();
+  });
+
+  it('lists the newest run first', async () => {
+    (mediaApi.pipelines as jest.Mock).mockResolvedValue({ pipelines: {}, availability: {}, image_credits: 0, dry_run: false });
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ id: 'old', pipeline_run_id: 'runOld', pipeline: 'voiceover', created_at: '2026-12-01T10:00:00Z', status: 'done', error_message: undefined }),
+      job({ id: 'new', pipeline_run_id: 'runNew', pipeline: 'talking_head', created_at: '2026-12-20T10:00:00Z', status: 'done', error_message: undefined }),
+    ]);
+    renderPage();
+    await screen.findAllByText('Talking Head');
+    const titles = screen.getAllByRole('heading').map((h) => h.textContent ?? '');
+    const iNew = titles.findIndex((t) => t.includes('Talking Head'));
+    const iOld = titles.findIndex((t) => t.includes('Voiceover'));
+    expect(iNew).toBeGreaterThanOrEqual(0);
+    expect(iNew).toBeLessThan(iOld);
   });
 });
