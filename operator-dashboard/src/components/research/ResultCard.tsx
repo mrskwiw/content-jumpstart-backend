@@ -5,11 +5,13 @@ import { formatDuration, humanizeEnum } from '@/utils/researchFormat';
 
 interface ResultCardProps {
   result: ResearchResult;
+  /** Name of the client the run belongs to, when known. */
+  clientName?: string;
   onView: () => void;
   onDownload?: () => void;
 }
 
-export const ResultCard = memo(function ResultCard({ result, onView, onDownload }: ResultCardProps) {
+export const ResultCard = memo(function ResultCard({ result, clientName, onView, onDownload }: ResultCardProps) {
   const formatCost = (cost?: number) => {
     if (cost === undefined || cost === null) return '—';
     return `$${cost.toFixed(2)}`;
@@ -29,6 +31,10 @@ export const ResultCard = memo(function ResultCard({ result, onView, onDownload 
               Completed
             </span>
           </div>
+
+          {clientName && (
+            <p className="mb-1 text-sm font-medium text-gray-700 dark:text-gray-300">{clientName}</p>
+          )}
 
           {/* Metadata */}
           <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-400">

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { researchApi } from '@/api';
+import { researchApi, clientsApi } from '@/api';
 import { ResultCard } from '../../components/research/ResultCard';
 import { ResultDetailModal } from '../../components/research/ResultDetailModal';
 import { Filter, FileSearch } from 'lucide-react';
@@ -24,6 +24,16 @@ export default function ResearchResults() {
         days: parseInt(filters.dateRange, 10),
       }),
   });
+
+  // Client names for the filter and the rows (results only carry a clientId).
+  const { data: clients = [] } = useQuery({
+    queryKey: ['clients'],
+    queryFn: () => clientsApi.list(),
+  });
+  const clientNames = useMemo(
+    () => new Map(clients.map((c) => [c.id, c.name] as const)),
+    [clients]
+  );
 
   const { data: tools = [] } = useQuery({
     queryKey: ['research-tools'],
@@ -81,6 +91,20 @@ export default function ResearchResults() {
           </select>
 
           <select
+            aria-label="Filter by client"
+            value={filters.clientId}
+            onChange={(e) => setFilters({ ...filters, clientId: e.target.value })}
+            className="px-3 py-2 border border-gray-300 dark:border-neutral-600 rounded-lg bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="all">All Clients</option>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label="Date range"
             value={filters.dateRange}
             onChange={(e) => setFilters({ ...filters, dateRange: e.target.value })}
@@ -110,6 +134,7 @@ export default function ResearchResults() {
             <ResultCard
               key={result.id}
               result={result}
+              clientName={clientNames.get(result.clientId)}
               onView={() => setSelectedResult(result)}
             />
           ))
