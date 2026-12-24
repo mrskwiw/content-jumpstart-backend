@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { formatDateTime, getPreferredTimeZone } from '@/utils/preferences';
@@ -71,8 +71,28 @@ export function QueueRow({
   // Synchronous guards: a mutation's isPending flips a tick after the click.
   const saving = useRef(false);
   const cancelling = useRef(false);
+  // Focus follows the inline cancel confirmation: into it (on the safe "Keep it" choice)
+  // when it opens, and back to the "Cancel post" trigger when the user backs out.
+  const cancelTriggerRef = useRef<HTMLButtonElement>(null);
+  const keepItRef = useRef<HTMLButtonElement>(null);
+  const confirmingBefore = useRef(false);
+  const backedOut = useRef(false);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['queue'] });
+
+  useEffect(() => {
+    const confirming = mode === 'confirmCancel';
+    if (confirming) keepItRef.current?.focus();
+    else if (confirmingBefore.current && backedOut.current) cancelTriggerRef.current?.focus();
+    if (!confirming) backedOut.current = false;
+    confirmingBefore.current = confirming;
+  }, [mode]);
+
+  /** Closes the confirmation without cancelling and sends focus back to the trigger. */
+  const keepPost = () => {
+    backedOut.current = true;
+    setMode('view');
+  };
 
   const cancel = useMutation({
     mutationFn: () => distributionApi.cancelScheduled(post.id),
@@ -217,7 +237,12 @@ export function QueueRow({
               </Button>
             )}
             {CANCELABLE.has(post.status) && (
-              <Button size="sm" variant="ghost" onClick={() => setMode('confirmCancel')}>
+              <Button
+                ref={cancelTriggerRef}
+                size="sm"
+                variant="ghost"
+                onClick={() => setMode('confirmCancel')}
+              >
                 Cancel post
               </Button>
             )}
@@ -228,6 +253,9 @@ export function QueueRow({
       {mode === 'confirmCancel' && (
         <div
           role="alert"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') keepPost();
+          }}
           className="mt-2 flex items-center gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
         >
           <span className="flex-1">Cancel this post? It will not be published.</span>
@@ -243,7 +271,7 @@ export function QueueRow({
           >
             Yes, cancel it
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => setMode('view')}>
+          <Button ref={keepItRef} size="sm" variant="secondary" onClick={keepPost}>
             Keep it
           </Button>
         </div>

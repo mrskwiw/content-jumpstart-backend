@@ -851,3 +851,33 @@ describe('Distribution Queue: failed rows never show raw server errors (#341)', 
     expect(document.body.textContent).not.toMatch(/SECRET|access_token|Unauthorized/);
   });
 });
+
+describe('Distribution Queue: cancel confirmation focus (QA-1223)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.platformInfo.mockResolvedValue({
+      platforms: ['stub', 'twitter'],
+      limits: { stub: 5000, twitter: 280 },
+    });
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+  });
+
+  it('moves focus into the confirmation and returns it to the trigger on Keep it', async () => {
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /cancel post/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /keep it/i })).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: /keep it/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /cancel post/i })).toHaveFocus());
+  });
+
+  it('Escape in the confirmation backs out and returns focus to the trigger', async () => {
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /cancel post/i }));
+    const keep = await screen.findByRole('button', { name: /keep it/i });
+    fireEvent.keyDown(keep, { key: 'Escape' });
+    await waitFor(() => expect(screen.getByRole('button', { name: /cancel post/i })).toHaveFocus());
+    expect(dist.cancelScheduled).not.toHaveBeenCalled();
+  });
+});
