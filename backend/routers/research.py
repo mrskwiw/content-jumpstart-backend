@@ -1834,7 +1834,31 @@ class ResearchAnalyticsResponse(BaseModel):
     top_tools: List[Dict[str, Any]] = []
     date_range: int = 90
     # issue-045: credits are what users actually pay; tool_price is deprecated (always 0).
+    # Net research debits from the shared-pool credit ledger (refunds netted out).
     total_credits_spent: int = 0
+
+
+def _research_credits_spent(db: Session, since: datetime) -> int:
+    """Net credits spent on research since ``since``, read from the credit ledger.
+
+    Credits are one shared pool per instance, so this sums every user's research
+    debits (tool runs and client-brief research) and subtracts their refunds.
+    """
+    from sqlalchemy import func
+
+    from backend.models.credit import CreditTransaction
+
+    net = (
+        db.query(func.coalesce(func.sum(CreditTransaction.amount), 0))
+        .filter(
+            CreditTransaction.reference_type.in_(
+                ("research", "research_refund", "client_research", "client_research_refund")
+            ),
+            CreditTransaction.created_at >= since,
+        )
+        .scalar()
+    )
+    return max(0, -int(net or 0))
 
 
 @router.get("/analytics", response_model=ResearchAnalyticsResponse)
@@ -1849,7 +1873,8 @@ async def get_research_analytics(
     Aggregate analytics across all research tools.
 
     Returns:
-    - Credits spent (charged runs only: completed and not served from cache)
+    - Credits spent (net research debits in the instance-wide credit ledger,
+      including client-brief research, with refunds netted out)
     - Total revenue (sum of tool_price)
     - Total API costs (sum of actual_cost_usd)
     - Profit margin percentage
@@ -1874,6 +1899,8 @@ async def get_research_analytics(
         .all()
     )
 
+    credits_spent = _research_credits_spent(db, cutoff_date)
+
     if not results:
         # Return empty analytics if no results
         return ResearchAnalyticsResponse(
@@ -1886,6 +1913,7 @@ async def get_research_analytics(
             avg_cost_per_tool=0.0,
             top_tools=[],
             date_range=days,
+            total_credits_spent=credits_spent,
         )
 
     # Calculate aggregates
@@ -1913,10 +1941,7 @@ async def get_research_analytics(
                 "total_revenue": 0.0,
                 "total_api_cost": 0.0,
                 "tool_label": _TOOL_LABEL.get(name) or str(r.tool_label or name),
-                "credits_spent": 0,
             }
-        if str(r.status) == "completed" and not getattr(r, "is_cached_result", False):
-            tool_stats[name]["credits_spent"] += get_research_tool_cost(name)
         tool_stats[name]["execution_count"] += 1
         tool_stats[name]["total_revenue"] += r.tool_price or 0.0
         tool_stats[name]["total_api_cost"] += r.actual_cost_usd or 0.0
@@ -1934,5 +1959,5 @@ async def get_research_analytics(
         avg_cost_per_tool=avg_cost_per_tool,
         top_tools=top_tools,
         date_range=days,
-        total_credits_spent=sum(t["credits_spent"] for t in tool_stats.values()),
+        total_credits_spent=credits_spent,
     )

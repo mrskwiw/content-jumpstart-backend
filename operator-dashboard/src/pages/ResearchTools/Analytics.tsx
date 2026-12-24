@@ -57,7 +57,9 @@ export default function ResearchAnalytics() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard
           title="Credits Spent"
-          value={`${analytics?.totalCreditsSpent ?? 0} credits`}
+          value={
+            analytics.totalCreditsSpent == null ? '-' : `${analytics.totalCreditsSpent} credits`
+          }
           trend={`${analytics?.totalExecutions ?? 0} executions`}
           icon={<Coins className="h-5 w-5" />}
           color="blue"
@@ -112,9 +114,6 @@ export default function ResearchAnalytics() {
                 </div>
                 <div className="text-right">
                   <div className="font-semibold text-gray-900 dark:text-gray-100">
-                    {tool?.creditsSpent ?? 0} credits
-                  </div>
-                  <div className="text-sm text-gray-600 dark:text-gray-400">
                     ${(tool?.totalApiCost ?? 0).toFixed(4)} cost
                   </div>
                 </div>

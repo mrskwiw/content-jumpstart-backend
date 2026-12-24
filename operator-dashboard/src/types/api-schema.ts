@@ -4284,7 +4284,8 @@ export interface paths {
          * @description Aggregate analytics across all research tools.
          *
          *     Returns:
-         *     - Credits spent (charged runs only: completed and not served from cache)
+         *     - Credits spent (net research debits in the instance-wide credit ledger,
+         *       including client-brief research, with refunds netted out)
          *     - Total revenue (sum of tool_price)
          *     - Total API costs (sum of actual_cost_usd)
          *     - Profit margin percentage

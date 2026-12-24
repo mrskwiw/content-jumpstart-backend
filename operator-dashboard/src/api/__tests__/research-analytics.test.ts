@@ -57,7 +57,6 @@ describe('researchApi.getAnalytics (snake_case wire format)', () => {
         executionCount: 12,
         totalRevenue: 60,
         totalApiCost: 3.5,
-        creditsSpent: 0,
       },
     ]);
   });
@@ -69,5 +68,14 @@ describe('researchApi.getAnalytics (snake_case wire format)', () => {
     expect(result.totalExecutions).toBe(0);
     expect(result.topTools).toEqual([]);
     expect(result.dateRange).toBe(90);
+    // A missing total is "unknown", never a fabricated 0 (issue-045).
+    expect(result.totalCreditsSpent).toBeNull();
+  });
+
+  it('passes a real zero total through as 0', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: { total_credits_spent: 0 },
+    } as unknown as AxiosResponse);
+    expect((await researchApi.getAnalytics()).totalCreditsSpent).toBe(0);
   });
 });

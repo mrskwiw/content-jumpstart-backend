@@ -131,8 +131,6 @@ export interface ToolStats {
   executionCount: number;
   totalRevenue: number;
   totalApiCost: number;
-  /** Credits charged for this tool's runs (completed, not served from cache). */
-  creditsSpent: number;
 }
 
 export interface ResearchAnalytics {
@@ -145,8 +143,11 @@ export interface ResearchAnalytics {
   avgCostPerTool: number;
   topTools: ToolStats[];
   dateRange: number;
-  /** Credits spent on charged research runs in the period. */
-  totalCreditsSpent: number;
+  /**
+   * Net credits spent on research in the period (from the credit ledger), or
+   * `null` when the response carried no total, so the UI shows "-" not "0".
+   */
+  totalCreditsSpent: number | null;
 }
 
 
@@ -157,7 +158,6 @@ interface ToolStatsWire {
   execution_count?: number;
   total_revenue?: number;
   total_api_cost?: number;
-  credits_spent?: number;
 }
 
 /** Wire (snake_case) shape of GET /api/research/analytics. */
@@ -185,7 +185,7 @@ function humanizeToolName(name: string): string {
 
 /**
  * Maps the snake_case analytics payload from the backend to the camelCase
- * `ResearchAnalytics` the UI reads. Missing fields default to zero / empty.
+ * `ResearchAnalytics` the UI reads. Missing fields default to zero / empty, except the credits total, which stays `null`.
  *
  * @param wire - Raw response body from GET /api/research/analytics.
  * @param fallbackDays - Date range used when the response omits `date_range`.
@@ -211,11 +211,10 @@ export function mapResearchAnalytics(
         executionCount: t.execution_count ?? 0,
         totalRevenue: t.total_revenue ?? 0,
         totalApiCost: t.total_api_cost ?? 0,
-        creditsSpent: t.credits_spent ?? 0,
       };
     }),
     dateRange: w.date_range ?? fallbackDays,
-    totalCreditsSpent: w.total_credits_spent ?? 0,
+    totalCreditsSpent: w.total_credits_spent ?? null,
   };
 }
 

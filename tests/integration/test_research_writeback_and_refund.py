@@ -122,40 +122,82 @@ def test_seo_keywords_written_to_client(
     assert len(kws) == 2 + 9  # 10 found, 1 duplicate of an existing keyword
 
 
-def test_analytics_reports_credits_spent_and_one_label_per_tool(
+def test_analytics_credits_spent_comes_from_the_ledger(
     api: TestClient, setup: Dict[str, Any], db_session
 ) -> None:
-    """issue-045: analytics counts credits for charged runs only, and labels each tool."""
+    """issue-045: credits spent = net research debits in the shared-pool ledger (all users,
+    refunds netted, client-brief research included), not run rows x today's price."""
     from datetime import datetime
 
     from backend.models import ResearchResult
-    from backend.pricing.credit_pricing import get_research_tool_cost
+    from backend.models.credit import CreditTransaction
 
-    def row(rid: str, tool: str, status: str = "completed", cached: bool = False):
-        return ResearchResult(
-            id=rid,
-            user_id=setup["user"].id,
-            client_id=setup["client"].id,
-            project_id=setup["project"].id,
-            tool_name=tool,
-            status=status,
-            is_cached_result=cached,
-            created_at=datetime.utcnow(),
+    other = User(
+        id="user-other",
+        email="other@example.com",
+        hashed_password=get_password_hash("testpass123"),  # pragma: allowlist secret
+        full_name="Other",
+        is_active=True,
+        is_superuser=False,
+        credit_balance=0,
+    )
+    db_session.add(other)
+    db_session.commit()
+
+    def tx(tid: str, user_id: str, amount: int, rtype: str) -> CreditTransaction:
+        return CreditTransaction(
+            id=tid,
+            user_id=user_id,
+            amount=amount,
+            transaction_type="deduction" if amount < 0 else "refund",
+            reference_id="ref",
+            reference_type=rtype,
         )
 
+    uid = setup["user"].id
     db_session.add_all(
         [
-            row("res-a1", "seo_keyword_research"),
-            row("res-a2", "seo_keyword_research"),
-            row("res-a3", "seo_keyword_research", cached=True),  # cache hit: not charged
-            row("res-a4", "icp_workshop", status="failed"),  # refunded: not spent
+            tx("t1", uid, -300, "research"),
+            tx("t2", uid, -300, "research"),
+            tx("t3", uid, 300, "research_refund"),  # refunded run nets out
+            tx("t4", uid, -200, "client_research"),  # client-brief research counts
+            tx("t5", other.id, -100, "research"),  # shared pool: other user's spend counts
+            tx("t6", uid, -50, "post_generation"),  # not research
+            tx("t7", uid, 500, "purchase"),  # not research
         ]
+    )
+    db_session.add(
+        ResearchResult(
+            id="res-a1",
+            user_id=uid,
+            client_id=setup["client"].id,
+            project_id=setup["project"].id,
+            tool_name="seo_keyword_research",
+            status="completed",
+            created_at=datetime.utcnow(),
+        )
     )
     db_session.commit()
     body = api.get("/api/research/analytics?days=90", headers=setup["headers"]).json()
-    seo_cost = get_research_tool_cost("seo_keyword_research")
-    assert body["total_credits_spent"] == 2 * seo_cost
+    assert body["total_credits_spent"] == 300 + 200 + 100
     tools = {t["tool_name"]: t for t in body["top_tools"]}
-    assert tools["seo_keyword_research"]["credits_spent"] == 2 * seo_cost
     assert tools["seo_keyword_research"]["tool_label"] == "SEO Keyword Research"
-    assert tools["icp_workshop"]["credits_spent"] == 0
+
+
+def test_analytics_credits_spent_with_no_runs_still_reports_ledger(
+    api: TestClient, setup: Dict[str, Any], db_session
+) -> None:
+    from backend.models.credit import CreditTransaction
+
+    db_session.add(
+        CreditTransaction(
+            id="t-solo",
+            user_id=setup["user"].id,
+            amount=-200,
+            transaction_type="deduction",
+            reference_type="client_research",
+        )
+    )
+    db_session.commit()
+    body = api.get("/api/research/analytics?days=90", headers=setup["headers"]).json()
+    assert body["total_credits_spent"] == 200

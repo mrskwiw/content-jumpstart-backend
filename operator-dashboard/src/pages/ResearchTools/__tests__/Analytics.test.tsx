@@ -89,7 +89,6 @@ describe('ResearchTools/Analytics — Bug #187 regression', () => {
           executionCount: 2,
           totalRevenue: 0,
           totalApiCost: 4,
-          creditsSpent: 800,
         },
       ],
     } as ResearchAnalytics);
@@ -97,8 +96,30 @@ describe('ResearchTools/Analytics — Bug #187 regression', () => {
     renderWithProviders(<ResearchAnalyticsPage />);
 
     expect(await screen.findByText('Credits Spent')).toBeInTheDocument();
-    expect(screen.getAllByText('800 credits').length).toBeGreaterThan(0);
+    expect(screen.getByText('800 credits')).toBeInTheDocument();
     expect(screen.queryByText('Total Revenue')).not.toBeInTheDocument();
     expect(screen.queryByText('Profit Margin')).not.toBeInTheDocument();
+  });
+
+  it('shows "-" rather than "0 credits" when the total is unavailable (issue-045)', async () => {
+    mockGetAnalytics.mockResolvedValue({
+      ...baseAnalytics,
+      totalCreditsSpent: null,
+    } as unknown as ResearchAnalytics);
+
+    renderWithProviders(<ResearchAnalyticsPage />);
+
+    expect(await screen.findByText('Credits Spent')).toBeInTheDocument();
+    expect(screen.getByText('-')).toBeInTheDocument();
+    expect(screen.queryByText('0 credits')).not.toBeInTheDocument();
+  });
+
+  it('shows "-" when the analytics request fails (issue-045)', async () => {
+    mockGetAnalytics.mockRejectedValue(new Error('boom'));
+
+    renderWithProviders(<ResearchAnalyticsPage />);
+
+    expect(await screen.findByText('Failed to load analytics')).toBeInTheDocument();
+    expect(screen.queryByText('0 credits')).not.toBeInTheDocument();
   });
 });
