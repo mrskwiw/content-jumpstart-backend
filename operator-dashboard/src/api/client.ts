@@ -59,6 +59,10 @@ class ApiClient {
         // Don't intercept 401 errors for login/refresh endpoints - let them bubble up
         const isAuthEndpoint = originalRequest.url?.includes('/auth/login') || originalRequest.url?.includes('/auth/refresh');
 
+        // Logout is special: it must revoke the *rotated* refresh token, and must
+        // never hard-redirect mid-flight (the caller clears local state itself).
+        const isLogout = originalRequest.url?.includes('/auth/logout') === true;
+
         // If 401 and we haven't retried yet, and it's not an auth endpoint
         if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
           originalRequest._retry = true;
@@ -66,6 +70,7 @@ class ApiClient {
           try {
             const refreshToken = localStorage.getItem('refresh_token');
             if (!refreshToken) {
+              if (isLogout) return Promise.reject(error);
               // No refresh token, redirect to login
               window.location.href = '/login';
               return Promise.reject(error);
@@ -82,12 +87,19 @@ class ApiClient {
               localStorage.setItem('refresh_token', data.refresh_token);
             }
 
+            // A logout retry must carry the rotated refresh token, otherwise the
+            // server revokes the stale one and leaves the new one alive (#323).
+            if (isLogout && data.refresh_token) {
+              originalRequest.data = JSON.stringify({ refresh_token: data.refresh_token });
+            }
+
             // Retry original request with new token
             if (originalRequest.headers) {
               originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
             }
             return this.client(originalRequest);
           } catch (refreshError) {
+            if (isLogout) return Promise.reject(refreshError);
             // Refresh failed, clear tokens and redirect to login
             localStorage.removeItem('access_token');
             localStorage.removeItem('refresh_token');
