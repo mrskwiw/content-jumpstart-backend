@@ -9,10 +9,11 @@ export default function PaymentSuccess() {
   const sessionId = searchParams.get('session_id');
   const [timedOut, setTimedOut] = useState(false);
 
-  const { data: status } = useQuery({
+  const { data: status, isError } = useQuery({
     queryKey: ['payment-status', sessionId],
     queryFn: () => stripeApi.getPaymentStatus(sessionId!),
     enabled: !!sessionId && !timedOut,
+    retry: false,
     refetchInterval: (query) =>
       query.state.data?.status === 'pending' ? 2000 : false,
   });
@@ -87,6 +88,36 @@ export default function PaymentSuccess() {
           >
             Try Again
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isError && !status) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <div className="text-center">
+          <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+            We couldn&apos;t confirm this payment
+          </h1>
+          <p className="text-neutral-600 dark:text-neutral-400 mb-4">
+            We couldn&apos;t find a payment for this link. If you were charged, your credits will
+            appear in your balance shortly. Check your credits before trying again.
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <Link
+              to="/dashboard/settings?tab=credits"
+              className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            >
+              View Credits
+            </Link>
+            <Link
+              to="/dashboard"
+              className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              Go to Dashboard
+            </Link>
+          </div>
         </div>
       </div>
     );
