@@ -14,12 +14,16 @@ jest.mock('@/api/distribution', () => ({
   distributionApi: { queue: jest.fn(), attachMedia: jest.fn() },
 }));
 jest.mock('@/utils/ics', () => ({ ...jest.requireActual('@/utils/ics'), downloadIcs: jest.fn() }));
+jest.mock('@/api/deliverables', () => ({ deliverablesApi: { list: jest.fn().mockResolvedValue([]) } }));
 jest.mock('@/components/media/VisualComposer', () => ({ VisualComposer: () => <div>composer</div> }));
 
 const queue = distributionApi.queue as jest.MockedFunction<typeof distributionApi.queue>;
 
 describe('Calendar load failure (#341)', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    window.history.replaceState(null, '', '/');
+  });
 
   it('500: error + Retry, no "No upcoming events", Export ICS disabled; Retry reloads', async () => {
     queue.mockRejectedValueOnce(serverError()).mockResolvedValue([]);

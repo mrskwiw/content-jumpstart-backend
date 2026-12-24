@@ -1,4 +1,5 @@
-import { useState, useMemo, type ComponentType } from 'react';
+import { useState, useMemo, useCallback, type ComponentType } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Calendar as CalendarIcon,
@@ -17,6 +18,8 @@ import {
 import { AddVisualDialog } from '@/components/calendar/AddVisualDialog';
 import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
+import { deliverablesApi } from '@/api/deliverables';
+import type { Deliverable } from '@/types/domain';
 import { downloadIcs } from '@/utils/ics';
 import { toast } from 'sonner';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
@@ -36,6 +39,7 @@ import {
   addWeeks,
   subWeeks,
   parseISO,
+  startOfDay,
 } from 'date-fns';
 
 const UPCOMING_LIMIT = 5;
@@ -134,6 +138,24 @@ function scheduledPostToEvent(sp: ScheduledPost): CalendarEvent {
   };
 }
 
+const VIEW_MODES: ViewMode[] = ['month', 'week', 'list'];
+const EVENT_TYPES: EventType[] = ['post', 'deadline', 'team'];
+
+/**
+ * Map a ready-to-send deliverable onto a calendar 'deadline' event. Deliverables carry no
+ * due date of their own: a "ready" one is due now, which is the same set the Dashboard
+ * counts as "Deliveries Due Today", so it sits on today's date.
+ */
+function deliverableToDeadline(d: Deliverable, today: Date): CalendarEvent {
+  return {
+    id: `deliverable-${d.id}`,
+    title: `Deliver to client (${d.format.toUpperCase()} deliverable)`,
+    date: today.toISOString(),
+    type: 'deadline',
+    status: d.status,
+  };
+}
+
 /**
  * One calendar event row (icon, title, status badge, client/description, the "Image" badge and
  * the "Add visual" button, date/time). Shared by the List view and the Month view's
@@ -227,9 +249,42 @@ function EventRow({
 }
 
 export default function Calendar() {
-  const [currentDate, setCurrentDate] = useState(new Date());
-  const [viewMode, setViewMode] = useState<ViewMode>('month');
-  const [selectedEventTypes, setSelectedEventTypes] = useState<EventType[]>(['post', 'deadline', 'team']);
+  // View, browsed date and type filters live in the URL so reload, back and shared links keep them.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [todayAtLoad] = useState(() => new Date());
+  const viewParam = searchParams.get('view') as ViewMode | null;
+  const viewMode: ViewMode = viewParam && VIEW_MODES.includes(viewParam) ? viewParam : 'month';
+  const dateParam = searchParams.get('date');
+  const currentDate = useMemo(() => {
+    const parsed = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? parseISO(dateParam) : null;
+    return parsed && !Number.isNaN(parsed.getTime()) ? parsed : todayAtLoad;
+  }, [dateParam, todayAtLoad]);
+  const typesParam = searchParams.get('types');
+  const selectedEventTypes = useMemo<EventType[]>(
+    () =>
+      typesParam === null
+        ? EVENT_TYPES
+        : EVENT_TYPES.filter((t) => typesParam.split(',').includes(t)),
+    [typesParam],
+  );
+  const updateParams = useCallback(
+    (changes: Record<string, string | null>) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [key, value] of Object.entries(changes)) {
+            if (value === null) next.delete(key);
+            else next.set(key, value);
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  const setCurrentDate = (date: Date) => updateParams({ date: format(date, 'yyyy-MM-dd') });
+  const setViewMode = (mode: ViewMode) => updateParams({ view: mode === 'month' ? null : mode });
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [visualFor, setVisualFor] = useState<ScheduledPost | null>(null);
 
@@ -247,13 +302,26 @@ export default function Calendar() {
     queryFn: () => distributionApi.queue(),
   });
 
-  const events = useMemo(
-    () =>
-      scheduledPosts
-        .filter((sp) => !TERMINAL_POST_STATUSES.has((sp.status ?? '').toLowerCase()))
-        .map(scheduledPostToEvent),
-    [scheduledPosts]
-  );
+  // Deadlines: deliverables ready to send, the same list the Dashboard counts as
+  // "Deliveries Due Today". A failed load just leaves the deadlines out.
+  const { data: deliverables = [] } = useQuery({
+    queryKey: ['deliverables'],
+    queryFn: () => deliverablesApi.list({}),
+  });
+
+  const events = useMemo(() => {
+    const posts = scheduledPosts
+      .filter((sp) => !TERMINAL_POST_STATUSES.has((sp.status ?? '').toLowerCase()))
+      .map(scheduledPostToEvent);
+    const today = startOfDay(new Date());
+    const deadlines = deliverables
+      .filter((d) => d.status === 'ready')
+      .map((d) => deliverableToDeadline(d, today));
+    return [...posts, ...deadlines];
+  }, [scheduledPosts, deliverables]);
+
+  // No source produces team events yet, so the Team filter and counter stay hidden until one exists.
+  const hasTeamEvents = events.some((e) => e.type === 'team');
 
   // Filter events by selected types
   const filteredEvents = useMemo(() => {
@@ -338,11 +406,10 @@ export default function Calendar() {
 
   // Toggle event type filter
   const toggleEventType = (type: EventType) => {
-    setSelectedEventTypes(prev =>
-      prev.includes(type)
-        ? prev.filter(t => t !== type)
-        : [...prev, type]
-    );
+    const next = selectedEventTypes.includes(type)
+      ? selectedEventTypes.filter(t => t !== type)
+      : [...selectedEventTypes, type];
+    updateParams({ types: next.length === EVENT_TYPES.length ? null : next.join(',') });
   };
 
   // Navigate months
@@ -351,7 +418,7 @@ export default function Calendar() {
     setCurrentDate(viewMode === 'week' ? subWeeks(currentDate, 1) : subMonths(currentDate, 1));
   const goToNext = () =>
     setCurrentDate(viewMode === 'week' ? addWeeks(currentDate, 1) : addMonths(currentDate, 1));
-  const goToToday = () => setCurrentDate(new Date());
+  const goToToday = () => updateParams({ date: null });
 
   // Get event type badge color
   const getEventTypeBadge = (type: EventType) => {
@@ -383,7 +450,7 @@ export default function Calendar() {
         <div>
           <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">Calendar</h1>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            Posting schedules, delivery deadlines, and team availability
+            Posting schedules and delivery deadlines
           </p>
           {isLoading && (
             <p className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">Loading schedule…</p>
@@ -455,6 +522,7 @@ export default function Calendar() {
             Deadlines
             {!selectedEventTypes.includes('deadline') && <X className="h-3 w-3" />}
           </button>
+          {hasTeamEvents && (
           <button
             type="button"
             aria-pressed={selectedEventTypes.includes('team')}
@@ -469,6 +537,7 @@ export default function Calendar() {
             Team
             {!selectedEventTypes.includes('team') && <X className="h-3 w-3" />}
           </button>
+          )}
         </div>
       </div>
 
@@ -813,6 +882,7 @@ export default function Calendar() {
                   {filteredEvents.filter(e => e.type === 'deadline').length}
                 </span>
               </div>
+              {hasTeamEvents && (
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -822,6 +892,7 @@ export default function Calendar() {
                   {filteredEvents.filter(e => e.type === 'team').length}
                 </span>
               </div>
+              )}
             </div>
           </div>
         </div>

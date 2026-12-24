@@ -19,6 +19,7 @@ jest.mock('@/utils/ics', () => ({
   ...jest.requireActual('@/utils/ics'),
   downloadIcs: jest.fn(),
 }));
+jest.mock('@/api/deliverables', () => ({ deliverablesApi: { list: jest.fn().mockResolvedValue([]) } }));
 jest.mock('@/components/media/VisualComposer', () => ({
   VisualComposer: () => <div>composer</div>,
 }));
@@ -28,6 +29,7 @@ const mockedQueue = distributionApi.queue as jest.MockedFunction<typeof distribu
 describe('Calendar Page', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    window.history.replaceState(null, '', '/');
     mockedQueue.mockResolvedValue([]);
   });
 
