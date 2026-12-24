@@ -67,6 +67,7 @@ export default function Clients() {
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       queryClient.invalidateQueries({ queryKey: ['posts'] });
       queryClient.invalidateQueries({ queryKey: ['deliverables'] });
+      queryClient.invalidateQueries({ queryKey: ['research-results'] });
       toast.success('Client restored');
     },
     onError: (error: unknown) => {

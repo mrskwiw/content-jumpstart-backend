@@ -133,6 +133,7 @@ export default function ClientDetail() {
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       queryClient.invalidateQueries({ queryKey: ['posts'] });
       queryClient.invalidateQueries({ queryKey: ['deliverables'] });
+      queryClient.invalidateQueries({ queryKey: ['research-results'] });
       void refetchClient();
     },
     onError: (error: unknown) => {
