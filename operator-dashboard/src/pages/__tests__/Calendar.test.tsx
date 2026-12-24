@@ -1,6 +1,7 @@
 /**
  * Smoke + data tests for Calendar page.
  */
+import { toast } from 'sonner';
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
@@ -9,6 +10,7 @@ import Calendar from '../Calendar';
 import { distributionApi } from '@/api/distribution';
 import { downloadIcs } from '@/utils/ics';
 
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), info: jest.fn(), error: jest.fn() } }));
 jest.mock('@/api/distribution', () => ({
   ...jest.requireActual('@/api/distribution'),
   distributionApi: { queue: jest.fn(), attachMedia: jest.fn() },
@@ -334,6 +336,15 @@ describe('Calendar Page', () => {
       const items = (downloadIcs as jest.MockedFunction<typeof downloadIcs>).mock.calls[0][0];
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ uid: 'a', description: 'First, post' });
+      expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/exported 1 post.*content-calendar\.ics/i));
+    });
+
+    it('Export ICS says so when there is nothing to export (no empty file)', async () => {
+      mockedQueue.mockResolvedValue([]);
+      renderWithProviders(<Calendar />);
+      fireEvent.click(await screen.findByRole('button', { name: /export ics/i }));
+      expect(downloadIcs).not.toHaveBeenCalled();
+      expect(toast.info).toHaveBeenCalledWith(expect.stringMatching(/no scheduled posts/i));
     });
 
     it('shows post content, not a "Stub post" placeholder title', async () => {

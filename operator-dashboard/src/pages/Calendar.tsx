@@ -18,6 +18,7 @@ import { AddVisualDialog } from '@/components/calendar/AddVisualDialog';
 import { addVisualEligibility } from '@/utils/addVisualEligibility';
 import { distributionApi, type ScheduledPost } from '@/api/distribution';
 import { downloadIcs } from '@/utils/ics';
+import { toast } from 'sonner';
 import { formatDateTime, formatTime } from '@/utils/preferences';
 import {
   format,
@@ -305,6 +306,10 @@ export default function Calendar() {
 
   /** Export every visible (non-terminal, filter-matching) post as an .ics file. */
   const exportIcs = () => {
+    if (filteredEvents.length === 0) {
+      toast.info('There are no scheduled posts to export.');
+      return;
+    }
     downloadIcs(
       filteredEvents.map(e => ({
         uid: e.id,
@@ -313,6 +318,8 @@ export default function Calendar() {
         description: e.scheduledPost?.content ?? undefined,
       }))
     );
+    const n = filteredEvents.length;
+    toast.success(`Exported ${n} post${n === 1 ? '' : 's'} to content-calendar.ics`);
   };
 
   // Exhausted failures ("gave up") — kept OUT of the actionable count but surfaced as their
