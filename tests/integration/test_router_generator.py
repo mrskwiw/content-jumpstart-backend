@@ -3683,3 +3683,106 @@ class TestCodexReviewD759011:
         )
         db_session.expire_all()
         assert db_session.get(Run, "run-recent").status == "running"
+
+
+class TestFailedRunStatesTheRefundFinalReview:
+    """Final review I1: a failed run whose refund succeeded says the credits came back."""
+
+    RAW = "SECRET-INTERNAL provider exploded at /srv/app"
+
+    def test_generate_all_failure_with_refund_states_the_refund(
+        self, project_with_brief, client_for_user_a, test_user_a, db_session, monkeypatch
+    ):
+        from backend.schemas.run import RunResponse
+
+        run = Run(id="run-i1-gen", project_id=project_with_brief.id, status="running")
+        db_session.add(run)
+        db_session.commit()
+        _run_background(
+            db_session,
+            monkeypatch,
+            error=RuntimeError(self.RAW),
+            run_id=run.id,
+            project_id=project_with_brief.id,
+            client_id=client_for_user_a.id,
+            user_id=test_user_a.id,
+            num_posts=4,
+            target_platform="linkedin",
+        )
+        db_session.expire_all()
+        stored = db_session.get(Run, run.id)
+        assert stored.status == "failed"
+        assert "REFUNDED: 20 credits" in stored.error_message
+        out = RunResponse.model_validate(stored).model_dump(by_alias=True)["errorMessage"]
+        assert out == "This run failed. Your 20 credits were refunded."
+        assert "SECRET-INTERNAL" not in out
+
+    def test_regenerate_failure_with_refund_states_the_refund(
+        self,
+        client,
+        auth_headers_user_a,
+        project_with_brief,
+        test_user_a,
+        db_session,
+        monkeypatch,
+    ):
+        from backend.routers import generator as gen_router
+        from backend.schemas.run import RunResponse
+
+        db_session.add_all(
+            [
+                Post(
+                    id=f"post-i1-{i}",
+                    project_id=project_with_brief.id,
+                    run_id="run-1",
+                    content=f"Original {i}",
+                    template_id=1,
+                    target_platform="linkedin",
+                    status="flagged",
+                )
+                for i in range(2)
+            ]
+        )
+        db_session.commit()
+
+        async def boom(**_):
+            raise RuntimeError(self.RAW)
+
+        monkeypatch.setattr(gen_router.generator_service, "regenerate_posts", boom)
+        before = test_user_a.credit_balance
+        response = client.post(
+            "/api/generator/regenerate",
+            headers=auth_headers_user_a,
+            json={"project_id": project_with_brief.id, "post_ids": ["post-i1-0", "post-i1-1"]},
+        )
+        assert response.status_code == 500
+        assert "SECRET-INTERNAL" not in response.text
+        db_session.expire_all()
+        assert db_session.get(User, test_user_a.id).credit_balance == before
+        stored = (
+            db_session.query(Run)
+            .filter(Run.project_id == project_with_brief.id, Run.status == "failed")
+            .order_by(Run.started_at.desc())
+            .first()
+        )
+        assert stored is not None
+        assert "REFUNDED: 10 credits" in stored.error_message
+        out = RunResponse.model_validate(stored).model_dump(by_alias=True)["errorMessage"]
+        assert out == "This run failed. Your 10 credits were refunded."
+        assert "SECRET-INTERNAL" not in out
+
+    def test_partial_refund_marker_uses_undelivered_wording(self):
+        from backend.schemas.run import public_run_error
+
+        out = public_run_error(f"{self.RAW} REFUNDED: 15 credits for undelivered posts")
+        assert (
+            out
+            == "This run failed. Your 15 credits for posts that were not delivered were refunded."
+        )
+
+    def test_refund_failure_markers_still_win(self):
+        from backend.schemas.run import REFUND_FAILED_COPY, public_run_error
+
+        assert (
+            public_run_error(f"{self.RAW} REFUND FAILED: 20 credits are owed") == REFUND_FAILED_COPY
+        )

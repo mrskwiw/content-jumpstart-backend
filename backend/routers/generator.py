@@ -571,6 +571,27 @@ def _partial_refund_recorded(db: Session, run_id: str) -> Optional[bool]:
         return None
 
 
+#: Service marker appended to a failed run's error text when its refund landed;
+#: ``backend.schemas.run.public_run_error`` maps it to curated copy (final review I1).
+REFUNDED_MARKER = "REFUNDED: {amount} credits"
+REFUNDED_UNDELIVERED_MARKER = "REFUNDED: {amount} credits for undelivered posts"
+
+
+def _failed_run_error_text(error: Exception, warning: Optional[str], note: Optional[str]) -> str:
+    """The stored error text for a failed run: the exception plus any settlement marker.
+
+    Args:
+        error: The exception the run raised (kept for logs; never shown to users).
+        warning: A refund-failed/uncertain marker from the settlement, if any.
+        note: A refund-succeeded marker from the settlement, if any.
+
+    Returns:
+        ``str(error)`` followed by the warning, else the note, when present.
+    """
+    marker = warning or note
+    return str(error) + (f" {marker}" if marker else "")
+
+
 def _settle_failed_run(
     db: Session,
     *,
@@ -582,6 +603,36 @@ def _settle_failed_run(
     target_platform: Optional[str],
     action: str,
 ) -> Optional[str]:
+    """Refund a run that raised; return only the warning (see ``_settle_failed_run_outcome``).
+
+    Returns:
+        A warning for the run's error message when the refund failed or its
+        outcome is unknown, else None.
+    """
+    warning, _note = _settle_failed_run_outcome(
+        db,
+        user_id=user_id,
+        run_id=run_id,
+        charged_posts=charged_posts,
+        delivered_posts=delivered_posts,
+        partial_settled=partial_settled,
+        target_platform=target_platform,
+        action=action,
+    )
+    return warning
+
+
+def _settle_failed_run_outcome(
+    db: Session,
+    *,
+    user_id: str,
+    run_id: str,
+    charged_posts: int,
+    delivered_posts: Optional[int],
+    partial_settled: bool,
+    target_platform: Optional[str],
+    action: str,
+) -> tuple[Optional[str], Optional[str]]:
     """Refund a run that raised.
 
     Nothing delivered (``delivered_posts is None``): refund the whole charge.
@@ -590,14 +641,15 @@ def _settle_failed_run(
     (Codex review of 011fdf0).
 
     Returns:
-        A warning for the run's error message when the refund failed or its
-        outcome is unknown (an operator settles it), else None. A refund is
-        never issued without the run lock and a readable ledger (Codex review
-        of f3014e6).
+        ``(warning, note)``. ``warning`` is set when the refund failed or its
+        outcome is unknown (an operator settles it). ``note`` is a
+        ``REFUNDED_MARKER`` when the refund is in the ledger, so the user is
+        told the credits came back (final review I1). A refund is never issued
+        without the run lock and a readable ledger (Codex review of f3014e6).
     """
     if delivered_posts is not None:
         if partial_settled:
-            return None
+            return None, None
         refunded, owed = _refund_undelivered_posts(
             db,
             user_id=user_id,
@@ -607,21 +659,26 @@ def _settle_failed_run(
             target_platform=target_platform,
             action=action,
         )
-        return _partial_refund_log(0, owed) if owed else None
+        if owed:
+            return _partial_refund_log(0, owed), None
+        if refunded > 0:
+            return None, REFUNDED_UNDELIVERED_MARKER.format(amount=refunded)
+        return None, None
     amount = _generation_credit_cost(charged_posts, target_platform)
+    refunded_note = REFUNDED_MARKER.format(amount=amount)
     uncertain = (
         f"⚠️ REFUND UNCERTAIN: a refund of {amount} credits may be owed; check the "
         f"ledger for this run before crediting the user"
     )
     if not _lock_run_for_settlement(db, run_id):
-        return uncertain
+        return uncertain, None
     already = _refund_recorded(db, run_id)
     if already is True:  # the reconciler settled it (BUGS #286)
         db.rollback()
         logger.info(f"Run {run_id} already refunded; skipping the failure refund")
-        return None
+        return None, refunded_note
     if already is None:
-        return uncertain
+        return uncertain, None
     try:
         credit_service.refund_credits(
             db=db,
@@ -632,19 +689,19 @@ def _settle_failed_run(
             reference_type="run_refund",
         )
         logger.info(f"Refunded {amount} credits to user {user_id}")
-        return None
+        return None, refunded_note
     except Exception as refund_err:
         logger.error(f"Failed to refund credits for run {run_id}: {refund_err}")
         db.rollback()  # release the settlement lock
         recorded = _refund_recorded(db, run_id)
         if recorded is True:
-            return None  # it landed (or another settler's did)
+            return None, refunded_note  # it landed (or another settler's did)
         if recorded is None:
-            return uncertain
+            return uncertain, None
         return (
             f"⚠️ REFUND FAILED: {amount} credits are owed for this failed run; "
             f"credit the user manually"
-        )
+        ), None
 
 
 def _finish_run(db: Session, run_id: str, **fields: Any) -> bool:
@@ -1454,7 +1511,7 @@ async def run_generation_background(
         else:
             # CREDIT REFUND. Must mirror the charge in /generate exactly (same
             # target_platform); settles only undelivered posts if posts were saved.
-            refund_warning = _settle_failed_run(
+            refund_warning, refund_note = _settle_failed_run_outcome(
                 db,
                 user_id=user_id,
                 run_id=run_id,
@@ -1464,8 +1521,7 @@ async def run_generation_background(
                 target_platform=target_platform,
                 action="generated",
             )
-            if refund_warning:
-                error_message += f" {refund_warning}"
+            error_message = _failed_run_error_text(e, refund_warning, refund_note)
 
         # Project status first, while this run still blocks new claims (see above).
         # An unknown delivery restores the prior status: content review only opens
@@ -2380,8 +2436,9 @@ async def regenerate(
 
         # CREDIT REFUND: the whole charge if nothing was regenerated, otherwise
         # only the posts that failed, once.
+        refund_note: Optional[str] = None
         if refund_warning is None:
-            refund_warning = _settle_failed_run(
+            refund_warning, refund_note = _settle_failed_run_outcome(
                 db,
                 user_id=user_id,
                 run_id=run_id,
@@ -2392,7 +2449,7 @@ async def regenerate(
                 action="regenerated",
             )
 
-        error_message = str(e) + (f" {refund_warning}" if refund_warning else "")
+        error_message = _failed_run_error_text(e, refund_warning, refund_note)
         _finish_run(db, run_id, status="failed", error_message=error_message)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

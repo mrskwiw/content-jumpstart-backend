@@ -2,6 +2,7 @@
 Pydantic schemas for Run API.
 """
 
+import re
 from datetime import datetime
 from typing import Any, List, Optional
 
@@ -27,11 +28,40 @@ REFUND_UNCERTAIN_COPY = (
 )
 REFUNDED_COPY = "This run failed. Credits for any posts that were not delivered were refunded."
 
+# The generator's refund-succeeded markers (``REFUNDED_MARKER`` and
+# ``REFUNDED_UNDELIVERED_MARKER`` in backend/routers/generator.py). Only the integer
+# is read back, never the surrounding text.
+_REFUNDED_RE = re.compile(r"REFUNDED: (\d+) credits( for undelivered posts)?")
+
+
+def _refunded_copy(message: str) -> Optional[str]:
+    """Curated copy for a refund-succeeded marker, or None when there is none.
+
+    Args:
+        message: The stored ``Run.error_message``.
+
+    Returns:
+        "Your N credits were refunded." copy (scoped to undelivered posts for a
+        partial refund), or None.
+    """
+    matches = list(_REFUNDED_RE.finditer(message))
+    if not matches:
+        return None
+    last = matches[-1]
+    amount = int(last.group(1))
+    if last.group(2):
+        return (
+            f"This run failed. Your {amount} credits for posts that were not delivered "
+            f"were refunded."
+        )
+    return f"This run failed. Your {amount} credits were refunded."
+
 
 def _refund_outcome_copy(message: Optional[str]) -> Optional[str]:
     """Map a service-written refund/settlement marker to curated copy.
 
-    The generator appends markers ("REFUND FAILED", "REFUND UNCERTAIN"), and the
+    The generator appends markers ("REFUND FAILED", "REFUND UNCERTAIN",
+    "REFUNDED: N credits"), and the
     reconciler writes "Superseded:" / "Reconciled:" notes. Only the marker is read;
     no part of the surrounding (possibly raw exception) text is returned.
 
@@ -47,6 +77,9 @@ def _refund_outcome_copy(message: Optional[str]) -> Optional[str]:
         return REFUND_FAILED_COPY
     if "REFUND UNCERTAIN" in message or "REFUND NEEDS REVIEW" in message:
         return REFUND_UNCERTAIN_COPY
+    refunded = _refunded_copy(message)
+    if refunded is not None:
+        return refunded
     if message.startswith("Superseded:"):
         return "This run was replaced by a newer run."
     if message.startswith("Reconciled:"):
