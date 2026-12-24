@@ -167,10 +167,11 @@ async def download_deliverable(
 
         try:
             return RedirectResponse(signed_url_for(deliverable.path))
-        except StorageError as e:
+        except StorageError:
+            logger.exception("Media deliverable %s could not be served", deliverable_id)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Media asset is unavailable: {e}",
+                detail="This media file is temporarily unavailable. Please try again shortly.",
             )
 
     # Construct file path
@@ -343,9 +344,9 @@ async def generate_research_report(
             "deliverable_id": deliverable.id,
         }
 
-    except Exception as e:
-        logger.error(f"Failed to generate research report: {str(e)}", exc_info=True)
+    except Exception:
+        logger.exception("Failed to generate research report for client %s", client_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate research report: {str(e)}",
+            detail="Failed to generate the research report. Please try again.",
         )

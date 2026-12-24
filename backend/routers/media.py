@@ -30,6 +30,8 @@ from backend.services.media.storage import StorageError, StubStorage, get_storag
 
 logger = logging.getLogger(__name__)
 
+_STORAGE_UNAVAILABLE = "This file is temporarily unavailable. Please try again shortly."
+
 router = APIRouter(prefix="/api/media", tags=["Media Generation"])
 
 #: Shown instead of a link when storage is the dry-run stub (nothing was ever stored).
@@ -567,8 +569,9 @@ def download_asset(
         raise HTTPException(status_code=404, detail="Asset not found")
     try:
         url = _servable_url(asset.url)
-    except StorageError as e:
-        raise HTTPException(status_code=502, detail=f"Storage unavailable: {e}")
+    except StorageError:
+        logger.exception("Media asset %s could not be served", asset_id)
+        raise HTTPException(status_code=502, detail=_STORAGE_UNAVAILABLE)
     return RedirectResponse(url)
 
 
@@ -589,8 +592,9 @@ def asset_signed_url(
         raise HTTPException(status_code=404, detail="Asset not found")
     try:
         return {"url": _servable_url(asset.url)}
-    except StorageError as e:
-        raise HTTPException(status_code=502, detail=f"Storage unavailable: {e}")
+    except StorageError:
+        logger.exception("Media asset %s could not be served", asset_id)
+        raise HTTPException(status_code=502, detail=_STORAGE_UNAVAILABLE)
 
 
 # ── Assemble ──────────────────────────────────────────────────────────────────

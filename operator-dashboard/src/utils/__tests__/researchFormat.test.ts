@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { formatDuration, humanizeEnum } from '../researchFormat';
+import { formatDuration, friendlyJobError, GENERIC_JOB_ERROR, humanizeEnum } from '../researchFormat';
 
 describe('formatDuration', () => {
   it('formats float seconds without raw decimals', () => {
@@ -39,5 +39,30 @@ describe('humanizeEnum', () => {
   it('splits camelCase keys into words (sentence case)', () => {
     expect(humanizeEnum('marketShare')).toBe('Market share');
     expect(humanizeEnum('seoScore')).toBe('SEO score');
+  });
+});
+
+describe('friendlyJobError (QA-1223 #342: never raw provider text)', () => {
+  it('returns null when there is no error', () => {
+    expect(friendlyJobError(null)).toBeNull();
+    expect(friendlyJobError('')).toBeNull();
+  });
+
+  it.each([
+    ['HEYGEN_API_KEY is not set', /isn't set up on this workspace/i],
+    ['Upstream stage mj-1 failed; pipeline cannot continue.', /earlier step failed/i],
+    ['Submission was interrupted; not retried automatically to avoid a duplicate charge.', /interrupted/i],
+    ['Render timed out after 300s', /took too long/i],
+    ['HTTP 429 rate limit exceeded', /busy right now/i],
+    ['Insufficient credits', /enough credits/i],
+  ])('maps the known case %s', (raw, expected) => {
+    expect(friendlyJobError(raw)).toMatch(expected);
+    expect(friendlyJobError(raw)).not.toContain(raw);
+  });
+
+  it('shows a fixed message for anything else, never the provider text', () => {
+    const raw = 'HeyGen 500: {"trace":"/srv/app/provider.py line 88","request_id":"abc-123"}';
+    expect(friendlyJobError(raw)).toBe(GENERIC_JOB_ERROR);
+    expect(GENERIC_JOB_ERROR).toBe('This job failed. Try again, or contact support if it keeps failing.');
   });
 });

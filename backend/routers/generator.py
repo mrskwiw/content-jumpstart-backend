@@ -1548,11 +1548,11 @@ async def get_template_dependencies(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Template library file not found",
         )
-    except Exception as e:
-        logger.error(f"Failed to parse template dependencies: {e}", exc_info=True)
+    except Exception:
+        logger.exception("Failed to parse template dependencies")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to parse template dependencies: {str(e)}",
+            detail="Couldn't load the template dependencies. Please try again.",
         )
 
 
@@ -1614,11 +1614,11 @@ async def list_templates():
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Template library file not found",
         )
-    except Exception as e:
-        logger.error(f"Failed to list templates: {e}", exc_info=True)
+    except Exception:
+        logger.exception("Failed to list templates")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to list templates: {str(e)}",
+            detail="Couldn't load the templates. Please try again.",
         )
 
 
@@ -2399,7 +2399,7 @@ async def regenerate(
         _finish_run(db, run_id, status="failed", error_message=error_message)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Regeneration failed: {str(e)}",
+            detail="Regeneration failed. Please try again.",
         )
 
 
@@ -2582,9 +2582,9 @@ async def export_package(
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Export failed: {str(e)}", exc_info=True)
+    except Exception:
+        logger.exception("Export failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Export failed: {str(e)}",
+            detail="Export failed. Please try again.",
         )

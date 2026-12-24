@@ -50,12 +50,18 @@ export function humanizeEnum(value: string | null | undefined): string {
     .join(' ');
 }
 
+/** Shown for any job error that is not one of the known cases; never provider or server text. */
+export const GENERIC_JOB_ERROR =
+  'This job failed. Try again, or contact support if it keeps failing.';
+
 /**
- * Turns a raw media-job error into something a user can act on. Errors that name an
- * environment variable or say a provider is unconfigured/unimplemented become a plain
- * "not set up" message; anything else is returned unchanged.
+ * Turns a raw media-job error into something a user can act on. Known cases (provider not
+ * set up, timeouts, rate limits, credits, interrupted submissions, an earlier failed
+ * stage) get a plain-language message; anything else gets {@link GENERIC_JOB_ERROR}. Raw
+ * provider or server text is never returned.
  *
  * @param message - The job's `error_message`.
+ * @returns The user-facing message, or `null` when there is no error.
  */
 export function friendlyJobError(message: string | null | undefined): string | null {
   if (!message) return null;
@@ -65,5 +71,26 @@ export function friendlyJobError(message: string | null | undefined): string | n
   ) {
     return "This media provider isn't set up on this workspace yet. Contact your administrator.";
   }
-  return message;
+  if (/^Upstream stage .* failed/i.test(message)) {
+    return "An earlier step failed, so this step didn't run.";
+  }
+  if (/Submission was interrupted/i.test(message)) {
+    return "This job was interrupted before it finished and wasn't retried, to avoid a duplicate charge. Start it again if you still need it.";
+  }
+  if (/timed? ?out|timeout/i.test(message)) {
+    return 'This step took too long and was stopped. Try again.';
+  }
+  if (/rate.?limit|too many requests|\b429\b/i.test(message)) {
+    return 'The media provider is busy right now. Try again in a few minutes.';
+  }
+  if (/insufficient|not enough credits|budget/i.test(message)) {
+    return "There weren't enough credits to run this step.";
+  }
+  if (/cancell?ed/i.test(message)) {
+    return 'This job was canceled.';
+  }
+  if (/storage/i.test(message)) {
+    return "The generated file couldn't be saved yet. This will be retried automatically.";
+  }
+  return GENERIC_JOB_ERROR;
 }

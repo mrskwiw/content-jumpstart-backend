@@ -64,10 +64,22 @@ describe('MediaJobs display (Bug #307)', () => {
     expect(screen.getAllByText(/isn't set up on this workspace/i).length).toBeGreaterThan(0);
   });
 
-  it('keeps other error messages as-is', async () => {
+  it('maps a timeout to plain language instead of echoing the provider text', async () => {
     (mediaApi.jobs as jest.Mock).mockResolvedValue([job({ error_message: 'Render timed out' })]);
     renderPage();
-    expect((await screen.findAllByText('Render timed out')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/took too long/i)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Render timed out')).not.toBeInTheDocument();
+  });
+
+  it('shows a fixed message for an unknown error, never the raw provider text (QA-1223 #342)', async () => {
+    (mediaApi.jobs as jest.Mock).mockResolvedValue([
+      job({ error_message: 'HeyGen 500: {"trace":"/srv/app/provider.py","request_id":"abc-123"}' }),
+    ]);
+    renderPage();
+    expect(
+      (await screen.findAllByText('This job failed. Try again, or contact support if it keeps failing.')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/provider\.py|abc-123|HeyGen 500/)).not.toBeInTheDocument();
   });
 });
 
@@ -178,7 +190,7 @@ describe('MediaJobs: a finished run with a failed stage reads Failed (issue-006)
     renderPage();
     const summary = await screen.findByTestId('run-status-run1');
     expect(summary).toHaveTextContent(/failed/i);
-    expect(summary).toHaveTextContent('Render timed out');
+    expect(summary).toHaveTextContent(/took too long/i);
     expect(screen.queryByRole('button', { name: /cancel run/i })).not.toBeInTheDocument();
   });
 
