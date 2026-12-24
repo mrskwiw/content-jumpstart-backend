@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigateOnce } from '@/hooks/useNavigateOnce';
 import { Eye, EyeOff } from 'lucide-react';
 import { authApi } from '@/api/auth';
+import { getHttpStatus } from '@/api/errors';
 import { getAuthErrorMessage } from '@/utils/errorMessages';
 import { Button, Input, Alert, AlertDescription } from '@/components/ui';
 import { ROUTES } from '@/config/routes';
@@ -30,8 +32,9 @@ export default function ResetPassword() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [linkExpired, setLinkExpired] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const navigate = useNavigate();
+  const navigate = useNavigateOnce();
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -52,7 +55,14 @@ export default function ResetPassword() {
       await authApi.resetPassword(token, newPassword);
       setDone(true);
     } catch (err: unknown) {
-      setError(getAuthErrorMessage(err));
+      const message = getAuthErrorMessage(err);
+      // The server words every dead-link case as "... reset link ..." (invalid, expired, already
+      // used). A rejected password is also a 400, so only the link cases swap the form out.
+      if (getHttpStatus(err) === 400 && /reset link/i.test(message)) {
+        setLinkExpired(true);
+      } else {
+        setError(message);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -86,11 +96,13 @@ export default function ResetPassword() {
               Go to sign in
             </Button>
           </div>
-        ) : !token ? (
+        ) : !token || linkExpired ? (
           <div className="space-y-6">
             <Alert variant="danger">
               <AlertDescription>
-                This reset link is missing or malformed. Please request a new one.
+                {linkExpired
+                  ? 'This link has expired — request a new one.'
+                  : 'This reset link is missing or malformed. Please request a new one.'}
               </AlertDescription>
             </Alert>
             <Button

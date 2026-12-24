@@ -13,7 +13,43 @@
     <title>Content Jumpstart</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Static fallback: React replaces everything inside #root on mount. If a JS bundle
+           fails to load (stale cached index.html after a deploy, flaky network) this is
+           what the user sees instead of a blank page. -->
+      <div id="boot-fallback" style="font-family:system-ui,sans-serif;max-width:28rem;margin:20vh auto;padding:0 1rem;text-align:center;color:#404040">
+        <p id="boot-fallback-loading">Loading&hellip;</p>
+        <p id="boot-fallback-error" hidden>
+          This page couldn&rsquo;t load. Check your connection, then
+          <button type="button" onclick="location.reload()" style="font:inherit;color:#2563eb;background:none;border:0;padding:0;text-decoration:underline;cursor:pointer">reload the page</button>.
+        </p>
+        <noscript>This app needs JavaScript. Please enable it and reload the page.</noscript>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var shown = false;
+        function show() {
+          if (shown) return;
+          shown = true;
+          var loading = document.getElementById('boot-fallback-loading');
+          var error = document.getElementById('boot-fallback-error');
+          if (loading) loading.hidden = true;
+          if (error) error.hidden = false;
+        }
+        // Resource load errors do not bubble, so listen in the capture phase.
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          if (t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) show();
+        }, true);
+        // A slow download is not a failure: only reword the loading line, never prompt a reload
+        // (reloading could interrupt a download that is about to finish).
+        setTimeout(function () {
+          var loading = document.getElementById('boot-fallback-loading');
+          if (loading && !shown) loading.textContent = 'Still loading \u2014 this is taking longer than usual.';
+        }, 15000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

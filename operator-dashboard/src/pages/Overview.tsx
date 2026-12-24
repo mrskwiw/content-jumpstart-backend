@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { buildRecentActivity } from '@/utils/recentActivity';
-import { useNavigate } from 'react-router-dom';
+import { useNavigateOnce } from '@/hooks/useNavigateOnce';
 import { projectsApi } from '@/api/projects';
 import { deliverablesApi } from '@/api/deliverables';
 import { runsApi } from '@/api/runs';
@@ -65,7 +65,7 @@ function StatCard({
 }
 
 export default function Overview() {
-  const navigate = useNavigate();
+  const navigate = useNavigateOnce();
   const projectsQuery = useQuery<PaginatedResponse<Project>>({
     // Every metric below (active, in review, tasks, activity) is derived from this
     // list, so fetch the server max (100), not the default page of 20 (Codex review

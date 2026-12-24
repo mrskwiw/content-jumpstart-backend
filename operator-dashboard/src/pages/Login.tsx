@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigateOnce } from '@/hooks/useNavigateOnce';
 import { Eye, EyeOff } from 'lucide-react';
 import axios from 'axios';
 import { useAuth } from '@/contexts/AuthContext';
@@ -22,7 +23,7 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
 
   const { login, isAuthenticated, isLoading: authLoading } = useAuth();
-  const navigate = useNavigate();
+  const navigate = useNavigateOnce();
   const [searchParams] = useSearchParams();
   const rawNext = searchParams.get('next');
   // Deep link (issue-014): honor a validated ?next=, else the default landing route.

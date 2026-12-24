@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigateOnce } from '@/hooks/useNavigateOnce';
 import { authApi } from '@/api/auth';
 import { getAuthErrorMessage } from '@/utils/errorMessages';
 import { Button, Input, Alert, AlertDescription } from '@/components/ui';
@@ -17,7 +18,7 @@ type Status = 'verifying' | 'success' | 'error';
 export default function VerifyEmail() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') ?? '';
-  const navigate = useNavigate();
+  const navigate = useNavigateOnce();
 
   // `?email=` (no token) means Login sent the user here after refusing an unverified
   // sign-in — not a broken link, so say what actually happened.
