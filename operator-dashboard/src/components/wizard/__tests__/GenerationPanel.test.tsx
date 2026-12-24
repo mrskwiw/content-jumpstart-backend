@@ -147,7 +147,7 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
   it('duplicate 409 shows the choice', async () => {
     renderPanel();
     await startAndHit(duplicate409);
-    expect(await screen.findByText('You just made this batch.')).toBeInTheDocument();
+    expect(await screen.findByText('You just made this batch for this project.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open Content Review' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create it again' })).toBeInTheDocument();
   });
@@ -155,7 +155,7 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
   it('duplicate 409 clears the stored request so no banner can resend it (final review)', async () => {
     renderPanel();
     await startAndHit(duplicate409);
-    await screen.findByText('You just made this batch.');
+    await screen.findByText('You just made this batch for this project.');
     const stored = Object.keys(localStorage).filter((k) => k.startsWith('wizard_image_posts_v2:'));
     expect(stored).toEqual([]);
     const { pendingImagePostsRequests } = jest.requireActual('@/utils/imagePostsRequest') as {
@@ -167,7 +167,7 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
   it("create it again leaves another tab's same-input request alone (final review)", async () => {
     renderPanel();
     await startAndHit(duplicate409);
-    await screen.findByText('You just made this batch.');
+    await screen.findByText('You just made this batch for this project.');
     const otherTab = 'wizard_image_posts_v2:proj-1:othertab12345';
     localStorage.setItem(
       otherTab,
@@ -183,7 +183,7 @@ describe('GenerationPanel duplicate image batch (D9)', () => {
   it("create it again never reuses another tab's stored key for the same input (BUGS #294)", async () => {
     renderPanel();
     await startAndHit(duplicate409);
-    await screen.findByText('You just made this batch.');
+    await screen.findByText('You just made this batch for this project.');
     localStorage.setItem(
       'wizard_image_posts_v2:proj-1:othertab12345',
       JSON.stringify({ input: { projectId: 'proj-1', count: 2, captions: true, topics: [] }, key: 'othertab12345' }),
