@@ -119,3 +119,11 @@ describe('Termly cleanup (scripts/termlyLinks.mjs)', () => {
     }
   });
 });
+
+describe('cookies.html (QA-1223 #342)', () => {
+  it('does not tell users to manage Flash cookies (Flash reached end of life in 2020)', () => {
+    const html = fs.readFileSync(path.join(dir, 'cookies.html'), 'utf8');
+    expect(html).not.toMatch(/flash/i);
+    expect(html).not.toMatch(/macromedia\.com/i);
+  });
+});

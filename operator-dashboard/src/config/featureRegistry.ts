@@ -109,7 +109,7 @@ export const FEATURE_REGISTRY: RegistryFeature[] = [
   {
     id: 'credits',
     name: 'Credits System',
-    description: 'Credit balance tracking; credits granted manually by admin',
+    description: 'Credit balance tracking; credits are granted by an admin or bought when payments are enabled',
     category: 'app_feature',
     status: 'complete',
     completedAt: '2026-04-01',
@@ -117,7 +117,7 @@ export const FEATURE_REGISTRY: RegistryFeature[] = [
   {
     id: 'payments',
     name: 'Stripe Payments',
-    description: 'Self-serve credit purchases via Stripe Checkout, webhooks, and billing portal',
+    description: 'Self-serve credit purchases via Stripe Checkout where payments are enabled on your instance',
     category: 'app_feature',
     status: 'complete',
     completedAt: '2026-12-19',
@@ -174,7 +174,8 @@ export const FEATURE_REGISTRY: RegistryFeature[] = [
     name: 'Team Collaboration',
     description: 'Multi-user workspaces, role assignments, shared client access',
     category: 'app_feature',
-    status: 'incomplete',
+    status: 'complete',
+    completedAt: '2026-12-19',
   },
   {
     id: 'notifications',
@@ -204,7 +205,8 @@ export const FEATURE_REGISTRY: RegistryFeature[] = [
     name: 'Audit Trail',
     description: 'Compliance logging for all content changes and client data modifications',
     category: 'app_feature',
-    status: 'incomplete',
+    status: 'complete',
+    completedAt: '2026-12-19',
   },
 
   // ── Post Templates ────────────────────────────────────────────────────────

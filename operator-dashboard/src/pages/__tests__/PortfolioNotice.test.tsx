@@ -43,3 +43,17 @@ describe('PortfolioNotice feature status (Bug #307)', () => {
     expect(status('Multi-platform Distribution')).toBe('complete');
   });
 });
+
+describe('PortfolioNotice feature labels match reality (QA-1223 #342)', () => {
+  const byName = (name: string) => FEATURE_REGISTRY.find((f) => f.name === name);
+
+  it('lists the live Team Collaboration and Audit Trail pages as working', () => {
+    expect(byName('Team Collaboration')?.status).toBe('complete');
+    expect(byName('Audit Trail')?.status).toBe('complete');
+  });
+
+  it('does not promise self-serve credit purchases or manual-only credits unconditionally', () => {
+    expect(byName('Stripe Payments')?.description).toMatch(/where payments are enabled/i);
+    expect(byName('Credits System')?.description).not.toMatch(/granted manually by admin/i);
+  });
+});
