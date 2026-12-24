@@ -502,6 +502,10 @@ export default function Integrations() {
               onClick={() => {
                 setBraveApiKey('');
                 setTavilyApiKey('');
+                setSerpapiApiKey('');
+                setShowBraveKey(false);
+                setShowTavilyKey(false);
+                setShowSerpapiKey(false);
                 setTestResult(null);
                 setProvider(config?.provider || 'stub');
               }}
