@@ -17,6 +17,51 @@ RUN_OUTCOME_PENDING_MESSAGE = (
 )
 
 
+REFUND_FAILED_COPY = (
+    "This run failed and we couldn't refund your credits automatically. "
+    "Contact support and we'll fix it."
+)
+REFUND_UNCERTAIN_COPY = (
+    "This run failed. We couldn't confirm the refund yet \u2014 check your credit "
+    "balance, or contact support."
+)
+REFUNDED_COPY = "This run failed. Your credits were refunded."
+
+
+def _refund_outcome_copy(message: Optional[str]) -> Optional[str]:
+    """Map a service-written refund/settlement marker to curated copy.
+
+    The generator appends markers ("REFUND FAILED", "REFUND UNCERTAIN"), and the
+    reconciler writes "Superseded:" / "Reconciled:" notes. Only the marker is read;
+    no part of the surrounding (possibly raw exception) text is returned.
+
+    Args:
+        message: The stored ``Run.error_message``.
+
+    Returns:
+        Curated text, or None when the message carries no known marker.
+    """
+    if not message:
+        return None
+    if "REFUND FAILED" in message:
+        return REFUND_FAILED_COPY
+    if "REFUND UNCERTAIN" in message or "REFUND NEEDS REVIEW" in message:
+        return REFUND_UNCERTAIN_COPY
+    if message.startswith("Superseded:"):
+        return "This run was replaced by a newer run."
+    if message.startswith("Reconciled:"):
+        if "settlement in progress" in message:
+            return "This run stopped without a result. Its credit refund is being confirmed."
+        if "nothing was refunded" in message:
+            return "This run stopped without a result. You were not charged."
+        if "nothing to refund" in message:
+            return "This run stopped, but all of your posts were delivered."
+        if "Refunded " in message or "Already refunded" in message:
+            return REFUNDED_COPY
+        return "This run stopped without a result and was closed."
+    return None
+
+
 def public_run_error(message: Optional[str]) -> Optional[str]:
     """Return the run error text that is safe to show a user.
 
@@ -32,6 +77,9 @@ def public_run_error(message: Optional[str]) -> Optional[str]:
     """
     if message == RUN_OUTCOME_PENDING_MESSAGE:
         return message
+    mapped = _refund_outcome_copy(message)
+    if mapped is not None:
+        return mapped
     return public_error_message(message)
 
 

@@ -154,3 +154,59 @@ def test_media_assemble_not_implemented_hides_text(client, test_user_headers):
     assert r.status_code == 501, r.text
     assert "SECRET-INTERNAL" not in r.text
     assert r.json()["detail"] == "This media type isn't supported yet."
+
+
+_RAW = "psycopg2.OperationalError: SECRET-INTERNAL host=db.internal"
+
+
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        (
+            f"{_RAW} \u26a0\ufe0f REFUND FAILED: 30 credits are owed for this failed run; "
+            "credit the user manually",
+            "This run failed and we couldn't refund your credits automatically. "
+            "Contact support and we'll fix it.",
+        ),
+        (
+            f"{_RAW} \u26a0\ufe0f REFUND UNCERTAIN: a refund of 30 credits may be owed; check "
+            "the ledger for this run before crediting the user",
+            "This run failed. We couldn't confirm the refund yet \u2014 check your credit "
+            "balance, or contact support.",
+        ),
+        (
+            "Reconciled: no result after 60 minutes (the worker stopped). "
+            "Refunded 30 credits for 30 undelivered post(s)",
+            "This run failed. Your credits were refunded.",
+        ),
+        (
+            "Reconciled: no result after 60 minutes (the worker stopped). Already refunded",
+            "This run failed. Your credits were refunded.",
+        ),
+        (
+            "Reconciled: no result after 60 minutes (the worker stopped). "
+            "\u26a0\ufe0f REFUND NEEDS REVIEW: 30 credits were charged",
+            "This run failed. We couldn't confirm the refund yet \u2014 check your credit "
+            "balance, or contact support.",
+        ),
+        (
+            "Reconciled: no result after 60 minutes (the worker stopped). "
+            "No charge was recorded, so nothing was refunded",
+            "This run stopped without a result. You were not charged.",
+        ),
+        (
+            "Reconciled: settlement in progress (stalled)",
+            "This run stopped without a result. Its credit refund is being confirmed.",
+        ),
+        (
+            "Superseded: no result after 60 minutes; a new generation started",
+            "This run was replaced by a newer run.",
+        ),
+        (_RAW, "This run failed. Please try again."),
+    ],
+)
+def test_run_error_maps_refund_outcome_without_raw_text(stored, expected):
+    out = _run(stored)["errorMessage"]
+    assert out == expected
+    assert "SECRET-INTERNAL" not in out and "psycopg2" not in out
+    assert "credit the user manually" not in out
