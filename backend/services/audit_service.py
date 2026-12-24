@@ -30,6 +30,19 @@ def get_client_ip(request: Request) -> str:
     return get_real_ip(request)
 
 
+def mask_email(address: str) -> str:
+    """Mask an address for an audit row: first character, ``***``, then ``@domain``.
+
+    ``jane@example.com`` becomes ``j***@example.com``. Anything that is not a usable
+    ``local@domain`` (blank, no ``@``, empty local part or domain) becomes ``***`` so a
+    malformed value is never echoed back.
+    """
+    local, sep, domain = (address or "").strip().partition("@")
+    if not sep or not local or not domain:
+        return "***"
+    return f"{local[0]}***@{domain}"
+
+
 def _is_duplicate(
     db: Session,
     user_id: Optional[str],

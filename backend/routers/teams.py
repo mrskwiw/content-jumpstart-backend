@@ -127,6 +127,7 @@ def get_my_team(db: Session = Depends(get_db), current_user: User = Depends(get_
 @router.post("", response_model=TeamResponse, status_code=status.HTTP_201_CREATED)
 def create_team_endpoint(
     body: CreateTeamRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -146,6 +147,7 @@ def create_team_endpoint(
         resource_type="team",
         resource_id=team.id,
         resource_name=team.name,
+        request=request,
     )
     membership = team_service.get_membership(db, current_user.id)
     return _members_response(db, team.id, membership.role, team.name)
@@ -335,7 +337,7 @@ def _create_invite(
             )
         except Exception:  # noqa: BLE001 - the email must never change the answer
             logger.exception("Could not queue the team invite email")
-    # The typed address stays out of the audit trail (it may be anyone's).
+    # Only a masked form of the typed address reaches the audit trail (it may be anyone's).
     audit_service.record(
         db,
         current_user,
@@ -344,7 +346,7 @@ def _create_invite(
         resource_type="team_invite",
         resource_id=invite.id,
         resource_name=team_name,
-        details=f"role={invite.role}",
+        details=f"role={invite.role} invitee={audit_service.mask_email(str(invite.email))}",
         request=request,
     )
     return InviteCreatedResponse(invite=_invite_out(db, invite))
@@ -441,7 +443,7 @@ def revoke_invite(
         action_type="delete",
         resource_type="team_invite",
         resource_id=invite.id,
-        details=f"team={team_id}",
+        details=f"team={team_id} invitee={audit_service.mask_email(str(invite.email))}",
         request=request,
     )
     return {"status": "success", "message": "Invite revoked"}
@@ -530,7 +532,7 @@ def decline_invite(
         action_type="update",
         resource_type="team_invite",
         resource_id=invite.id,
-        details=f"team={invite.team_id}",
+        details=f"team={invite.team_id} invitee={audit_service.mask_email(str(invite.email))}",
         request=request,
     )
     return {"status": "success", "message": "Invite declined"}
@@ -557,6 +559,7 @@ def change_member_role(
 @router.delete("/members/{user_id}", status_code=status.HTTP_200_OK)
 def remove_member(
     user_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -580,6 +583,17 @@ def remove_member(
         team_service.remove_member(db, team_id, user_id)
     except team_service.TeamError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    is_leaving = user_id == current_user.id
+    audit_service.record(
+        db,
+        current_user,
+        action="Left team" if is_leaving else "Removed team member",
+        action_type="delete",
+        resource_type="team",
+        resource_id=team_id,
+        details=None if is_leaving else f"member={user_id}",
+        request=request,
+    )
     return {"status": "success", "message": "Member removed"}
 
 
@@ -609,6 +623,7 @@ def transfer_ownership_endpoint(
     },
 )
 def delete_team_endpoint(
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -633,6 +648,7 @@ def delete_team_endpoint(
         resource_type="team",
         resource_id=team_id,
         resource_name=team_name,
+        request=request,
     )
     return {"status": "success", "message": "Team deleted"}
 

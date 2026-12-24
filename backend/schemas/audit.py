@@ -39,7 +39,7 @@ class AuditLogResponse(BaseModel):
         if ts and ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
 
-        resource_label = entry.resource_type.capitalize()
+        resource_label = entry.resource_type.replace("_", " ").capitalize()
         resource_name = entry.resource_name or ""
         resource = f"{resource_label}: {resource_name}" if resource_name else resource_label
 
