@@ -9,6 +9,9 @@ import { Alert, AlertDescription } from '@/components/ui/Alert';
 import { distributionApi, PlatformCredential } from '@/api/distribution';
 import { clientsApi } from '@/api/clients';
 import { getApiErrorMessage } from '@/utils/apiError';
+import { toast } from 'sonner';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -301,7 +304,10 @@ function BlueskyConnect({ clientId, clientLabel }: { clientId: string; clientLab
       setHandle('');
       setAppPassword('');
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't connect Bluesky", error)),
   });
+  // Synchronous guard: isPending flips a tick after the click.
+  const connectOnce = useSingleFlight(() => connect.mutateAsync());
 
   // Handle + app password are both required; the app password must be an app-specific
   // password (Settings → App passwords in Bluesky), never the account password.
@@ -350,7 +356,7 @@ function BlueskyConnect({ clientId, clientLabel }: { clientId: string; clientLab
             size="sm"
             disabled={!canSubmit}
             loading={connect.isPending}
-            onClick={() => connect.mutate()}
+            onClick={connectOnce}
           >
             Connect
           </Button>

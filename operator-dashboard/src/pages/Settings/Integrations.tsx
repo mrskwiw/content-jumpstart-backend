@@ -4,7 +4,11 @@
  * Configure third-party integrations like web search APIs.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { getHttpStatus } from '@/api/errors';
+import { failureMessage } from '@/utils/mutationError';
 import { useQueryClient } from '@tanstack/react-query';
 import { Search, Check, X, AlertCircle, Loader2, ExternalLink, Trash2 } from 'lucide-react';
 import { settingsApi, WebSearchConfig, IntegrationStatus } from '../../api/settings';
@@ -16,6 +20,11 @@ export default function Integrations() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  // Synchronous double-click guards (state flips a tick after the click).
+  const saveInFlight = useRef(false);
+  const deleteInFlight = useRef(false);
+  const [deleteTarget, setDeleteTarget] = useState<'brave' | 'tavily' | 'serpapi' | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [testResult, setTestResult] = useState<{
     provider: string;
     success: boolean;
@@ -81,6 +90,8 @@ export default function Integrations() {
   };
 
   const handleSave = async () => {
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
     setSaving(true);
     setTestResult(null);
 
@@ -117,7 +128,7 @@ export default function Integrations() {
               success: false,
               message: result.message,
             });
-            alert(`${testProvider.charAt(0).toUpperCase() + testProvider.slice(1)} connection test failed: ${result.message}`);
+            toast.error(`${testProvider.charAt(0).toUpperCase() + testProvider.slice(1)} connection test failed: ${result.message}`);
             break;
           }
         } catch (error) {
@@ -125,9 +136,9 @@ export default function Integrations() {
           setTestResult({
             provider: testProvider,
             success: false,
-            message: `Connection test failed: ${(error as Error).message}`,
+            message: failureMessage('Connection test failed', error),
           });
-          alert(`${testProvider.charAt(0).toUpperCase() + testProvider.slice(1)} connection test failed: ${(error as Error).message}`);
+          toast.error(failureMessage(`${testProvider.charAt(0).toUpperCase() + testProvider.slice(1)} connection test failed`, error));
           break;
         }
       }
@@ -142,14 +153,15 @@ export default function Integrations() {
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
 
       if (allTestsPassed && keysToTest.length > 0) {
-        alert('Settings saved and connection verified successfully!');
+        toast.success('Settings saved and connection verified.');
       } else if (keysToTest.length === 0) {
-        alert('Settings saved successfully!');
+        toast.success('Settings saved.');
       }
     } catch (error) {
       console.error('Failed to save:', error);
-      alert('Failed to save settings. Please try again.');
+      toast.error(failureMessage("Couldn't save the settings", error));
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   };
@@ -158,7 +170,7 @@ export default function Integrations() {
     const apiKey = testProvider === 'brave' ? braveApiKey : testProvider === 'tavily' ? tavilyApiKey : serpapiApiKey;
 
     if (!apiKey) {
-      alert('Please enter an API key to test');
+      toast.error('Enter an API key to test first.');
       return;
     }
 
@@ -180,30 +192,40 @@ export default function Integrations() {
       setTestResult({
         provider: testProvider,
         success: false,
-        message: 'Connection test failed: ' + (error as Error).message,
+        message: failureMessage('Connection test failed', error),
       });
     } finally {
       setTesting(false);
     }
   };
 
-  const handleDelete = async (deleteProvider: 'brave' | 'tavily' | 'serpapi') => {
-    if (!confirm(`Delete ${deleteProvider} API key?`)) {
-      return;
-    }
-
+  /** Deletes the confirmed key. The status badge comes from the same per-user source the delete acts on. */
+  const performDelete = async () => {
+    const deleteProvider = deleteTarget;
+    if (!deleteProvider || deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setDeleting(true);
     try {
       await settingsApi.deleteApiKey(deleteProvider);
+      setDeleteTarget(null);
       await loadConfig();
 
       // Invalidate integrations cache to update status badges in Settings.tsx
       queryClient.invalidateQueries({ queryKey: ['settings', 'web-search'] });
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
 
-      alert('API key deleted successfully');
+      toast.success('API key deleted.');
     } catch (error) {
       console.error('Failed to delete key:', error);
-      alert('Failed to delete API key');
+      setDeleteTarget(null);
+      toast.error(
+        getHttpStatus(error) === 404
+          ? "That key isn't saved on your account, so there is nothing to delete. Reload the page to see the current status."
+          : failureMessage("Couldn't delete the API key", error),
+      );
+    } finally {
+      deleteInFlight.current = false;
+      setDeleting(false);
     }
   };
 
@@ -331,7 +353,7 @@ export default function Integrations() {
               </h3>
               {config?.brave_api_key_configured && (
                 <button
-                  onClick={() => handleDelete('brave')}
+                  onClick={() => setDeleteTarget('brave')}
                   className="text-sm text-red-600 hover:text-red-700 flex items-center gap-1"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -390,7 +412,7 @@ export default function Integrations() {
               </h3>
               {config?.tavily_api_key_configured && (
                 <button
-                  onClick={() => handleDelete('tavily')}
+                  onClick={() => setDeleteTarget('tavily')}
                   className="text-sm text-red-600 hover:text-red-700 flex items-center gap-1"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -449,7 +471,7 @@ export default function Integrations() {
               </h3>
               {config?.serpapi_api_key_configured && (
                 <button
-                  onClick={() => handleDelete('serpapi')}
+                  onClick={() => setDeleteTarget('serpapi')}
                   className="text-sm text-red-600 hover:text-red-700 flex items-center gap-1"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -611,6 +633,17 @@ DATAFORSEO_PASSWORD=your_password`}
       </div>
       </>
       )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={`Delete the ${deleteTarget ?? ''} API key?`}
+        description="Research tools will stop using this key until you save a new one."
+        confirmLabel="Delete key"
+        destructive
+        busy={deleting}
+        onConfirm={() => void performDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       {/* Info Section */}
       <div className="mt-6 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">

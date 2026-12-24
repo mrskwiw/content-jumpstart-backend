@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Users, UserPlus, Shield, Crown, Trash2, LogOut, FolderInput, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,8 +28,10 @@ function roleBadgeClass(role: TeamRole): string {
 }
 
 function errorDetail(err: unknown, fallback: string): string {
-  const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-  return typeof detail === 'string' ? detail : fallback;
+  const response = (err as { response?: { status?: number; data?: { detail?: string } } })?.response;
+  const detail = response?.data?.detail;
+  // A 5xx detail can carry exception text: only 4xx details are written for the user.
+  return typeof detail === 'string' && (response?.status ?? 0) < 500 ? detail : fallback;
 }
 
 export default function Team() {
@@ -58,6 +61,8 @@ export default function Team() {
     mutationFn: (name: string) => teamsApi.createTeam(name),
     ...mutationOpts('Team created', 'Failed to create team'),
   });
+  // Synchronous double-click / double-Enter guard: isPending flips a tick after the submit.
+  const createTeamOnce = useSingleFlight((name: string) => createTeam.mutateAsync(name));
   // BUGS #320: inviting adds nobody — it stores a pending invite the person accepts
   // in-app. The answer is the same whoever the address belongs to.
   const inviteMember = useMutation({
@@ -130,7 +135,7 @@ export default function Team() {
             className="mt-5 flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (newTeamName.trim()) createTeam.mutate(newTeamName.trim());
+              if (newTeamName.trim()) createTeamOnce(newTeamName.trim());
             }}
           >
             <input

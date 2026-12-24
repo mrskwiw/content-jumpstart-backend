@@ -14,6 +14,7 @@ jest.mock('@/api/distribution', () => ({
     connect: jest.fn(),
   },
 }));
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('@/api/clients', () => ({ clientsApi: { list: jest.fn() } }));
 
 const dist = distributionApi as jest.Mocked<typeof distributionApi>;
@@ -172,5 +173,40 @@ describe('Distribution Connections — per-client OAuth (MULTICLIENT-01)', () =>
     await waitFor(() => expect(screen.getByText('LinkedIn — Acme')).toBeInTheDocument());
     // "Acme" appears both as a client option and as the credential's client badge.
     expect(screen.getAllByText('Acme').length).toBeGreaterThan(1);
+  });
+});
+
+describe('Bluesky Connect (#341)', () => {
+  const { toast } = jest.requireMock('sonner') as { toast: { error: jest.Mock } };
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.oauthStatus.mockResolvedValue({ all: ['bluesky'], configured: [] });
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([]);
+  });
+
+  async function fill() {
+    const { wrapper } = renderWithProviders();
+    render(<Connections />, { wrapper });
+    fireEvent.change(await screen.findByLabelText('Handle'), { target: { value: 'me.bsky.social' } });
+    fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'xxxx-xxxx-xxxx-xxxx' } });
+    const btns = screen.getAllByRole('button', { name: 'Connect' });
+    return btns[btns.length - 1];
+  }
+
+  it('double-click connects once', async () => {
+    dist.connect.mockImplementation(() => new Promise((r) => setTimeout(() => r({} as never), 50)));
+    const btn = await fill();
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await waitFor(() => expect(dist.connect).toHaveBeenCalledTimes(1));
+  });
+
+  it('a 500 toasts a friendly error and Connect is usable again', async () => {
+    dist.connect.mockRejectedValue({ response: { status: 500, data: {} } });
+    const btn = await fill();
+    fireEvent.click(btn);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(btn).toBeEnabled());
   });
 });

@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { failureMessage } from '@/utils/mutationError';
 import { X, Send, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { clientsApi, type SendEmailInput } from '@/api/clients';
 import type { Client } from '@/types/domain';
@@ -168,7 +171,11 @@ export function SendEmailDialog({ client, onClose, onSuccess }: SendEmailDialogP
     onSuccess: () => {
       onSuccess();
     },
+    onError: (error: unknown) => toast.error(failureMessage("Couldn't send the email", error)),
   });
+  // Synchronous guard: isPending flips a tick after the click, so a fast double click
+  // would otherwise send the email twice.
+  const sendOnce = useSingleFlight(() => sendMutation.mutateAsync());
 
   const hasRequiredVariables = config.variables
     .filter((v) => v.required)
@@ -320,7 +327,7 @@ export function SendEmailDialog({ client, onClose, onSuccess }: SendEmailDialogP
                 Cancel
               </button>
               <button
-                onClick={() => sendMutation.mutate()}
+                onClick={sendOnce}
                 disabled={!canSend || !client.email}
                 className="inline-flex items-center gap-2 rounded-lg bg-primary-600 dark:bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 dark:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed"
               >
