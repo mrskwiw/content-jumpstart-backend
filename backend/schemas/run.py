@@ -7,7 +7,32 @@ from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, AliasChoices, field_validator, field_serializer
 
+from backend.schemas.research_schemas import public_error_message
 from backend.utils.logger import logger
+
+#: Service-authored text shown while a regeneration's outcome is still being confirmed.
+RUN_OUTCOME_PENDING_MESSAGE = (
+    "The outcome of this regeneration is being confirmed. Check the posts "
+    "before regenerating them again."
+)
+
+
+def public_run_error(message: Optional[str]) -> Optional[str]:
+    """Return the run error text that is safe to show a user.
+
+    Curated texts (``public_error_message`` rules plus ``RUN_OUTCOME_PENDING_MESSAGE``)
+    pass; anything else (stored raw exception text, tracebacks, URLs with tokens)
+    becomes ``GENERIC_RUN_FAILURE_MESSAGE``. The stored value is left untouched for logs.
+
+    Args:
+        message: The stored ``Run.error_message``.
+
+    Returns:
+        None for an empty message, otherwise a user-safe string.
+    """
+    if message == RUN_OUTCOME_PENDING_MESSAGE:
+        return message
+    return public_error_message(message)
 
 
 class LogEntry(BaseModel):
@@ -95,6 +120,11 @@ class RunResponse(BaseModel):
         from_attributes=True,
         populate_by_name=True,  # Allow both snake_case and camelCase
     )
+
+    @field_serializer("error_message")
+    def serialize_error_message(self, value: Optional[str], _info) -> Optional[str]:
+        """Never expose raw exception text (see ``public_run_error``)."""
+        return public_run_error(value)
 
     @field_validator("logs", mode="before")
     @classmethod

@@ -12,6 +12,7 @@ from backend.services import audit_service, data_privacy_service, workspace_wipe
 from backend.middleware.auth_dependency import get_current_user, require_superuser
 from backend.models import Client
 from backend.utils.auth import verify_password
+from backend.utils.logger import logger
 from backend.utils.http_rate_limiter import standard_limiter
 
 router = APIRouter(prefix="/api/privacy", tags=["privacy"])
@@ -93,8 +94,11 @@ def export_instance_files(
 
     try:
         path, export_id, manifest = workspace_wipe.build_files_archive(db)
-    except StorageError as e:
-        raise HTTPException(status_code=502, detail=f"Could not read the media files: {e}")
+    except StorageError:
+        logger.exception("Instance files export: storage could not be read")
+        raise HTTPException(
+            status_code=502, detail="Could not read the media files. Please try again."
+        )
     background.add_task(path.unlink, missing_ok=True)
     workspace_wipe.record_full_export(
         db, actor_id=str(current_user.id), export_id=export_id, kind="files"

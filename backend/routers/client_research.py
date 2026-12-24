@@ -404,6 +404,28 @@ class BriefDownloadRequest(BaseModel):
     company_name: Optional[str] = None  # used to name the downloaded file
 
 
+def _brief_error_fields(exc: Exception) -> list[str]:
+    """Return the field names a pydantic validation error points at (never the values).
+
+    Args:
+        exc: The exception raised while converting the brief.
+
+    Returns:
+        De-duplicated dotted field names; empty when ``exc`` is not a validation error
+        (or, for a wrapped one, carries no usable locations).
+    """
+    from pydantic import ValidationError
+
+    if not isinstance(exc, ValidationError):
+        return []
+    names: list[str] = []
+    for err in exc.errors():
+        name = ".".join(str(part) for part in err.get("loc", ()))
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 _DOWNLOAD_MEDIA_TYPES = {
     "md": "text/markdown",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -437,7 +459,14 @@ async def download_brief(
     try:
         brief = parser._convert_to_client_brief(clean)
     except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid brief data: {exc}")
+        logger.exception("Brief download: invalid brief data")
+        fields = _brief_error_fields(exc)
+        detail = "Invalid brief data. Check the brief fields and try again."
+        if fields:
+            detail = (
+                f"Invalid brief data in: {', '.join(fields)}. Check those fields and try again."
+            )
+        raise HTTPException(status_code=422, detail=detail)
 
     fmt = body.format
     try:
@@ -450,9 +479,9 @@ async def download_brief(
         else:
             # reportlab is CPU-bound — offload to thread
             data = await asyncio.to_thread(generate_pdf, brief, body.confidence)
-    except Exception as exc:
-        logger.error(f"Brief document generation failed ({fmt}): {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Document generation failed: {exc}")
+    except Exception:
+        logger.exception(f"Brief document generation failed ({fmt})")
+        raise HTTPException(status_code=500, detail="Document generation failed. Please try again.")
 
     safe_name = (body.company_name or brief.company_name or "client-brief").replace(" ", "_")
     filename = f"{safe_name}_brief.{fmt}"

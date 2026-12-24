@@ -610,8 +610,9 @@ def assemble(
         asset = orchestrator.assemble(db, current_user.id, body.asset_ids, mux_audio=body.mux_audio)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except NotImplementedError as e:
-        raise HTTPException(status_code=501, detail=str(e))
+    except NotImplementedError:
+        logger.exception("Media assemble: not implemented for this configuration")
+        raise HTTPException(status_code=501, detail="This media type isn't supported yet.")
     return asset
 
 

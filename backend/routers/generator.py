@@ -23,7 +23,7 @@ from backend.models.credit import CreditTransaction
 from backend.models.post import Post
 from backend.models.run import Run
 from backend.models.research_result import ResearchResult
-from backend.schemas.run import RunResponse, LogEntry
+from backend.schemas.run import RunResponse, LogEntry, RUN_OUTCOME_PENDING_MESSAGE
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from backend.schemas.deliverable import DeliverableResponse
@@ -2129,10 +2129,7 @@ def _pending_regeneration_response(run_id: str, project_id: str, started_at: Any
         is_batch=False,
         started_at=started_at or datetime.now(timezone.utc),
         status="running",
-        error_message=(
-            "The outcome of this regeneration is being confirmed. Check the posts "
-            "before regenerating them again."
-        ),
+        error_message=RUN_OUTCOME_PENDING_MESSAGE,
     )
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,

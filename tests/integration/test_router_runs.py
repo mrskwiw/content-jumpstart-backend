@@ -506,10 +506,9 @@ class TestRunStatusPolling:
         data = response.json()
         assert data["status"] == "failed"
 
-        # Verify error info is in response (logs field or error_message)
-        error_msg = data.get("error_message") or data.get("errorMessage")
-        if error_msg:
-            assert "rate limit" in error_msg.lower()
+        # Raw stored error text is never returned (QA-1223 #342): a fixed message instead.
+        assert data["errorMessage"] == "This run failed. Please try again."
+        assert "rate limit" not in data["errorMessage"].lower()
 
         # Logs might be included in the run response directly
         logs = data.get("logs")
