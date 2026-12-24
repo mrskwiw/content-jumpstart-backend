@@ -65,6 +65,8 @@ export default function Clients() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
+      queryClient.invalidateQueries({ queryKey: ['posts'] });
+      queryClient.invalidateQueries({ queryKey: ['deliverables'] });
       toast.success('Client restored');
     },
     onError: (error: unknown) => {
@@ -72,7 +74,9 @@ export default function Clients() {
       toast.error(
         status === 403
           ? "You don't have permission to restore this client."
-          : 'Failed to restore client',
+          : status === 409
+            ? 'This client can no longer be restored: its recovery window has passed.'
+            : 'Failed to restore client',
       );
     },
   });
