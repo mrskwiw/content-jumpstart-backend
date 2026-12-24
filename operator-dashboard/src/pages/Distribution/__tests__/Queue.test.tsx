@@ -692,3 +692,36 @@ describe('Distribution Queue: times use the preferred timezone (final review F4)
     );
   });
 });
+
+describe('Distribution Queue: honest wording and wrapping (QA-1223 issue-015, issue-042)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([] as never);
+  });
+
+  it('wraps a 300-char unbroken token instead of widening the page (issue-015)', async () => {
+    const token = 'x'.repeat(300);
+    dist.queue.mockResolvedValue([pendingPost({ content: token })] as never);
+    renderWithProviders(<Queue />);
+    const body = await screen.findByText(token);
+    expect(body).toHaveClass('break-words');
+    expect(body.className).toMatch(/overflow-wrap:anywhere/);
+    expect(body).not.toHaveClass('truncate');
+    // The flex column holding the text must be allowed to shrink below its content width.
+    expect(body.parentElement).toHaveClass('min-w-0');
+  });
+
+  it('toasts "Post updated" when an existing pending post is edited (issue-042)', async () => {
+    const { toast } = jest.requireMock('sonner') as { toast: { success: jest.Mock } };
+    dist.queue.mockResolvedValue([pendingPost()] as never);
+    dist.updateScheduled.mockResolvedValue(pendingPost({ content: 'new text' }) as never);
+    renderWithProviders(<Queue />);
+    fireEvent.click(await screen.findByRole('button', { name: /^edit$/i }));
+    const form = screen.getByRole('form', { name: /edit post sp1/i });
+    fireEvent.change(form.querySelector('textarea') as HTMLElement, { target: { value: 'new text' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Post updated'));
+    expect(toast.success).not.toHaveBeenCalledWith('Post queued');
+  });
+});
