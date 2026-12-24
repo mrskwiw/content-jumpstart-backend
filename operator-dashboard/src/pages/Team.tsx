@@ -6,6 +6,7 @@ import { TEAM_KEYS, teamsApi } from '@/api/teams';
 import { useAuth } from '@/contexts/AuthContext';
 import PendingInvites from '@/components/team/PendingInvites';
 import YourInvitations from '@/components/team/YourInvitations';
+import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { getApiErrorMessage } from '@/utils/apiError';
 import type { InviteRole, TeamRole } from '@/types/team';
 
@@ -74,6 +75,9 @@ export default function Team() {
       teamsApi.changeRole(input.userId, input.role),
     ...mutationOpts('Role updated', 'Failed to update role'),
   });
+  // Leave is confirmed in an in-page dialog (a native confirm is inconsistent with the
+  // Accept dialog and is suppressed by some browsers and automation).
+  const [leaving, setLeaving] = useState(false);
   const removeMember = useMutation({
     mutationFn: (userId: string) => teamsApi.removeMember(userId),
     ...mutationOpts('Member removed', 'Failed to remove member'),
@@ -314,9 +318,7 @@ export default function Team() {
                       {isSelf && m.role !== 'owner' && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm('Leave this team?')) removeMember.mutate(m.user_id);
-                          }}
+                          onClick={() => setLeaving(true)}
                           disabled={removeMember.isPending}
                           className="inline-flex items-center gap-1 text-xs text-neutral-600 hover:underline disabled:opacity-50 dark:text-neutral-300"
                         >
@@ -373,6 +375,42 @@ export default function Team() {
           </div>
         </div>
       )}
+
+      <AccessibleOverlay
+        open={leaving}
+        onClose={() => setLeaving(false)}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      >
+        <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-neutral-900">
+          <OverlayTitle className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+            Leave {team.name}?
+          </OverlayTitle>
+          <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300">
+            You will lose access to this team&apos;s clients and projects. Your own private work
+            stays yours.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setLeaving(false)}
+              className="rounded-md border border-neutral-300 px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-50 dark:border-neutral-600 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLeaving(false);
+                if (user?.id) removeMember.mutate(user.id);
+              }}
+              disabled={removeMember.isPending}
+              className="rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              Leave team
+            </button>
+          </div>
+        </div>
+      </AccessibleOverlay>
     </div>
   );
 }

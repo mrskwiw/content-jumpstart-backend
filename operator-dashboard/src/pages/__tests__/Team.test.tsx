@@ -407,7 +407,7 @@ describe('fix round 1', () => {
     api.acceptInvite.mockResolvedValue({ status: 'success', team_id: 't2', role: 'viewer' });
     renderTeam();
     const dialog = await openAccept();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and switch teams' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept and join' }));
     await waitFor(() => expect(api.acceptInvite).toHaveBeenCalledWith('tinv-9', 'viewer', null, false));
   });
 
