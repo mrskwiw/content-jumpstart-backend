@@ -405,3 +405,26 @@ def test_add_member_rejects_user_already_on_a_team(db_session):
     assert team_service.user_team_id(db_session, other_owner.id) != team_service.user_team_id(
         db_session, owner.id
     )
+
+
+def test_create_team_concurrent_requests_one_succeeds(db_session, monkeypatch):
+    """QA #341: a double-click races two creates past the membership pre-check.
+
+    The loser must get a clean 409 (unique violation caught), never a 500 carrying
+    exception text, and the winner's team must be untouched.
+    """
+    client = TestClient(app)
+    user = _mk_user(db_session, "cb-race", "cbrace@example.com")
+    first = client.post("/api/teams", json={"name": "Acme"}, headers=_hdr(user.id))
+    assert first.status_code == 201, first.text
+
+    # Simulate the race: the second request's pre-check ran before the first committed.
+    monkeypatch.setattr(team_service, "get_membership", lambda db, uid: None)
+    second = TestClient(app, raise_server_exceptions=False).post(
+        "/api/teams", json={"name": "Acme"}, headers=_hdr(user.id)
+    )
+    assert second.status_code == 409, second.text
+    detail = second.json()["detail"]
+    assert "IntegrityError" not in detail and "UNIQUE" not in detail.upper()
+    monkeypatch.undo()
+    assert client.get("/api/teams/me", headers=_hdr(user.id)).json()["team"]["name"] == "Acme"

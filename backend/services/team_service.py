@@ -6,9 +6,11 @@ solo (team-less) until they create or join a team. Access-control decisions in
 ``backend/middleware/authorization.py`` read from here.
 """
 
+import logging
 from typing import List, Optional
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.models import Client, Project, Team, TeamMember, User
@@ -22,8 +24,15 @@ from backend.models.team import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 class TeamError(Exception):
     """A team operation was not permitted or was invalid (surfaced as 4xx)."""
+
+
+class TeamConflictError(TeamError):
+    """A concurrent request won the race (e.g. a double-submitted create) — surfaced as 409."""
 
 
 def lock_team(db: Session, team_id: str) -> None:
@@ -99,13 +108,20 @@ def create_team(db: Session, owner: User, name: str, *, commit: bool = True) -> 
     if get_membership(db, owner.id) is not None:
         raise TeamError("you already belong to a team")
     team = Team(name=name, owner_user_id=owner.id)
-    db.add(team)
-    db.flush()  # assign team.id
-    db.add(TeamMember(team_id=team.id, user_id=owner.id, role=ROLE_OWNER))
-    _stamp_user_resources(db, owner.id, team.id)
-    if commit:
-        db.commit()
-        invalidate_resource_caches()
+    try:
+        db.add(team)
+        db.flush()  # assign team.id
+        db.add(TeamMember(team_id=team.id, user_id=owner.id, role=ROLE_OWNER))
+        _stamp_user_resources(db, owner.id, team.id)
+        if commit:
+            db.commit()
+            invalidate_resource_caches()
+    except IntegrityError as exc:
+        # Two creates raced past the membership check; the unique user_id constraint
+        # let exactly one through. Never leak the driver text to the caller.
+        db.rollback()
+        logger.info("team create lost a race for user %s: %s", owner.id, exc.orig)
+        raise TeamConflictError("a team was just created for this account") from exc
     return team
 
 

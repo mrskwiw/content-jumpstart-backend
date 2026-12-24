@@ -137,6 +137,8 @@ def create_team_endpoint(
     """
     try:
         team = team_service.create_team(db, current_user, body.name)
+    except team_service.TeamConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except team_service.TeamError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     audit_service.record(
