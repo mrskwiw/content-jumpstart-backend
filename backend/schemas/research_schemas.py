@@ -598,6 +598,34 @@ class BusinessReportInput(BaseModel):
 
 # ==================== Research Result Response Schemas ====================
 
+#: Prefix every user-visible failure text for a persisted research run starts with.
+FAILED_RUN_PREFIX = "This run failed"
+
+#: Generic failure text stored for (and shown instead of) any raw/unknown error text.
+GENERIC_RUN_FAILURE_MESSAGE = f"{FAILED_RUN_PREFIX}. Please try again."
+
+
+def public_error_message(message: Optional[str]) -> Optional[str]:
+    """Return the text of a failed run that is safe to show a user.
+
+    Rule: only messages authored by the service for users (they start with
+    ``FAILED_RUN_PREFIX``) pass through. Anything else - raw exception text stored by
+    older runs, tool errors - is replaced by ``GENERIC_RUN_FAILURE_MESSAGE``, so a Python
+    exception string can never reach the UI via the results history.
+
+    Args:
+        message: The stored ``error_message`` (may be None/empty for completed runs).
+
+    Returns:
+        None for an empty message, the message itself when service-authored, else the
+        generic failure text.
+    """
+    if not message:
+        return None
+    if message.startswith(FAILED_RUN_PREFIX):
+        return message
+    return GENERIC_RUN_FAILURE_MESSAGE
+
 
 class ResearchResultResponse(BaseModel):
     """Response schema for research result."""
@@ -634,6 +662,11 @@ class ResearchResultResponse(BaseModel):
         from_attributes=True,
         populate_by_name=True,  # Allow both snake_case and camelCase
     )
+
+    @field_serializer("error_message")
+    def serialize_error_message(self, value: Optional[str], _info) -> Optional[str]:
+        """Never expose raw exception text (see ``public_error_message``)."""
+        return public_error_message(value)
 
     @field_serializer("created_at")
     def serialize_datetime(self, value: Optional[datetime], _info) -> Optional[str]:

@@ -79,6 +79,11 @@ from backend.services.research_context_builder import invalidate_cache  # noqa: 
 # Absolute imports (backend.models) cause circular dependencies in production
 from backend.models import Project, Client  # noqa: E402
 from backend.services import crud  # noqa: E402
+from backend.schemas.research_schemas import (  # noqa: E402
+    FAILED_RUN_PREFIX,
+    GENERIC_RUN_FAILURE_MESSAGE,
+    public_error_message,
+)
 
 # Logger import with fallback
 try:
@@ -778,9 +783,16 @@ class ResearchService:
                 logger.error(f"Research tool {tool_name} reported success with empty output")
                 result.success = False
                 result.error = (
-                    f"{tool_name.replace('_', ' ').title()} finished without producing any "
-                    "output (empty result). Credits are refunded - please re-run."
+                    f"{FAILED_RUN_PREFIX}: {tool_name.replace('_', ' ').title()} finished "
+                    "without producing any output. Please try again."
                 )
+
+            # User-visible failure text: only service-authored messages are kept; whatever
+            # the tool reported (often str(exception)) goes to the log only.
+            failure_message: Optional[str] = None
+            if not result.success:
+                logger.error(f"Research tool {tool_name} failed: {result.error}")
+                failure_message = public_error_message(result.error) or GENERIC_RUN_FAILURE_MESSAGE
 
             research_result = ResearchResult(
                 id=f"res-{uuid.uuid4().hex[:12]}",
@@ -794,7 +806,7 @@ class ResearchService:
                 outputs=serializable_outputs,
                 data=result.metadata.get("data"),  # Tool-specific structured data
                 status="completed" if result.success else "failed",
-                error_message=result.error,
+                error_message=failure_message,
                 duration_seconds=result.metadata.get("duration_seconds"),
                 created_at=datetime.utcnow(),
             )
@@ -992,7 +1004,7 @@ class ResearchService:
                     "tool_name": result.tool_name,
                     "result_id": research_result.id,  # Add database ID for cache storage
                 },
-                "error": result.error,
+                "error": failure_message,
             }
 
         except Exception as e:
@@ -1004,7 +1016,7 @@ class ResearchService:
                     "tool_name": tool_name,
                     "project_id": project_id,
                 },
-                "error": str(e),
+                "error": GENERIC_RUN_FAILURE_MESSAGE,
             }
 
     async def execute_research_tools_batch(
@@ -1099,7 +1111,7 @@ class ResearchService:
                 logger.error(f"Error executing {tool_name}: {e}")
                 results[tool_name] = {
                     "success": False,
-                    "error": str(e),
+                    "error": GENERIC_RUN_FAILURE_MESSAGE,
                 }
                 failures += 1
 

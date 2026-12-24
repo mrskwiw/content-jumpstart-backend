@@ -54,17 +54,61 @@ import hashlib
 import json
 
 
-def _friendly_failure_detail(label: str, credit_cost: int) -> str:
+def _friendly_failure_detail(label: str, credit_cost: int, refund: str = "refunded") -> str:
     """Build the user-facing message for a failed research run (never exposes exception text).
 
     Args:
         label: Display name of the tool (or its id as a fallback).
-        credit_cost: Credits that were refunded for the run.
+        credit_cost: Credits the run cost.
+        refund: Outcome from ``_refund_failed_run``: ``"refunded"``, ``"not_charged"`` (cache
+            hit, nothing was deducted) or ``"refund_failed"``.
 
     Returns:
-        A short sentence telling the user the run failed and credits were refunded.
+        A short sentence telling the user the run failed and what happened to their credits.
     """
+    if refund == "not_charged":
+        return f"{label} failed. No credits were charged. Please try again."
+    if refund == "refund_failed":
+        return (
+            f"{label} failed. We could not refund your {credit_cost} credits automatically - "
+            "please contact support."
+        )
     return f"{label} failed. Your {credit_cost} credits were refunded. Please try again."
+
+
+def _refund_failed_run(
+    db: Session, user_id: str, tool_id: str, label: str, project_id: str, charged: bool
+) -> str:
+    """Refund the credits of a failed run, if any were deducted.
+
+    Args:
+        db: Database session.
+        user_id: Owner of the credits.
+        tool_id: Research tool id (prices the refund).
+        label: Tool display name for the ledger description.
+        project_id: Reference id for the ledger entry.
+        charged: False on a cache hit (credits are only deducted on a miss).
+
+    Returns:
+        ``"not_charged"``, ``"refunded"`` or ``"refund_failed"`` (error is logged, not raised).
+    """
+    if not charged:
+        return "not_charged"
+    try:
+        credit_cost = get_research_tool_cost(tool_id)
+        credit_service.refund_credits(
+            db=db,
+            user_id=user_id,
+            amount=credit_cost,
+            description=f"Refund for failed research: {label}",
+            reference_id=project_id,
+            reference_type="research_refund",
+        )
+        logger.info(f"Refunded {credit_cost} credits for failed {tool_id} (user {user_id})")
+        return "refunded"
+    except Exception as refund_err:
+        logger.error(f"Failed to refund credits for failed {tool_id}: {refund_err}")
+        return "refund_failed"
 
 
 router = APIRouter()
@@ -863,6 +907,7 @@ async def run_research(
                 )
 
     cached_result = None  # Track whether we got a cache hit (for credit refund logic)
+    credits_deducted = False  # True only once deduct_credits succeeded (refund guard)
     try:
         # PERFORMANCE: Check cache before executing expensive research ($300-600 per call)
         # Cache key includes tool name, client ID, and param hash for uniqueness
@@ -898,6 +943,7 @@ async def run_research(
                     reference_id=input.project_id,
                     reference_type="research",
                 )
+                credits_deducted = True
                 logger.info(
                     f"Deducted {credit_cost} credits from user {current_user.id} for {input.tool}"
                 )
@@ -957,46 +1003,32 @@ async def run_research(
             # refunding, so a tool that *returns* success=False (rather than raising) would
             # otherwise silently charge the customer 50-300 credits for a failed run
             # (AUDIT-01 finding #7 / Bug #245). Credits are only deducted on a cache MISS.
-            if not cached_result:
-                try:
-                    credit_cost = get_research_tool_cost(input.tool)
-                    credit_service.refund_credits(
-                        db=db,
-                        user_id=current_user.id,
-                        amount=credit_cost,
-                        description=f"Refund for failed research: {tool.label}",
-                        reference_id=input.project_id,
-                        reference_type="research_refund",
-                    )
-                    logger.info(
-                        f"Refunded {credit_cost} credits for failed {input.tool} "
-                        f"(user {current_user.id})"
-                    )
-                except Exception as refund_err:
-                    logger.error(f"Failed to refund credits for failed {input.tool}: {refund_err}")
+            refund = _refund_failed_run(
+                db,
+                str(current_user.id),
+                input.tool,
+                tool.label,
+                input.project_id,
+                charged=credits_deducted,
+            )
 
             # Classify the failure into the right status code (refund already done above).
-            # Prerequisite / validation errors are the caller's to fix → 400; anything else is
-            # a server-side execution failure → 500.
-            if (
-                metadata.get("blocked")
-                or "missing" in error_msg.lower()
-                or "prerequisite" in error_msg.lower()
-                or "validation" in error_msg.lower()
-                or "invalid" in error_msg.lower()
-                or "required" in error_msg.lower()
-                or "coming soon" in error_msg.lower()
-                or "not available" in error_msg.lower()
-            ):
+            # Only a service-authored validation/prerequisite block (explicit
+            # ``metadata["blocked"]``) is the caller's to fix -> 400 with its message, which is
+            # written for users. The classification never inspects the error text: anything
+            # else is a server-side execution failure -> 500 with friendly copy, because
+            # ``error_msg`` can be raw exception text.
+            if metadata.get("blocked"):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=error_msg,
                 )
 
-            # Otherwise it's a server error (500)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=_friendly_failure_detail(tool.label, get_research_tool_cost(input.tool)),
+                detail=_friendly_failure_detail(
+                    tool.label, get_research_tool_cost(input.tool), refund
+                ),
             )
 
         # Auto-save competitors to client profile if determine_competitors tool was run
@@ -1047,34 +1079,40 @@ async def run_research(
         # Re-raise HTTPException without modification (preserves status codes like 402, 404, etc.)
         raise
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        # execute_research_tool raises ValueError for a missing project/client/tool, i.e.
+        # AFTER credits were deducted: refund and show friendly copy (the text is logged only).
+        logger.warning(f"Research run rejected for {input.tool}: {e}")
+        refund = _refund_failed_run(
+            db,
+            str(current_user.id),
+            input.tool,
+            tool.label,
+            input.project_id,
+            charged=credits_deducted,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_friendly_failure_detail(tool.label, get_research_tool_cost(input.tool), refund),
+        )
     except Exception as e:
         logger.error(f"Research execution failed: {str(e)}", exc_info=True)
 
-        # CREDIT REFUND: Refund credits if research execution failed (only if credits were deducted)
-        # Credits are only deducted on cache MISS, so check if we had a cache MISS
-        if not cached_result:
-            try:
-                credit_cost = get_research_tool_cost(input.tool)
-                credit_service.refund_credits(
-                    db=db,
-                    user_id=current_user.id,
-                    amount=credit_cost,
-                    description=f"Refund for failed research: {tool.label}",
-                    reference_id=input.project_id,
-                    reference_type="research_refund",
-                )
-                logger.info(
-                    f"Refunded {credit_cost} credits to user {current_user.id} for failed {input.tool}"
-                )
-            except Exception as refund_err:
-                logger.error(f"Failed to refund credits for {input.tool}: {refund_err}")
+        # CREDIT REFUND: only if credits were actually deducted (never on a cache hit).
+        refund = _refund_failed_run(
+            db,
+            str(current_user.id),
+            input.tool,
+            tool.label if tool is not None else input.tool,
+            input.project_id,
+            charged=credits_deducted,
+        )
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=_friendly_failure_detail(
                 tool.label if tool is not None else input.tool,
                 get_research_tool_cost(input.tool),
+                refund,
             ),
         )
 
