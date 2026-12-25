@@ -850,6 +850,26 @@ describe('Distribution Queue: failed rows never show raw server errors (#341)', 
     expect(await screen.findByText(/Publishing failed on LinkedIn/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/SECRET|access_token|Unauthorized/);
   });
+
+  it('a pending or posted post with a stale error_message shows no failure line', async () => {
+    dist.listCredentials.mockResolvedValue([] as never);
+    clients.list.mockResolvedValue([] as never);
+    dist.queue.mockResolvedValue([
+      {
+        id: 'p10', platform: 'linkedin', content: 'retry me', status: 'pending',
+        scheduled_for: '2030-01-01T10:00:00Z', will_disclose: false,
+        error_message: 'previous attempt timed out',
+      },
+      {
+        id: 'p11', platform: 'linkedin', content: 'went out', status: 'posted',
+        scheduled_for: '2030-01-01T10:00:00Z', posted_at: '2030-01-01T10:00:05Z',
+        will_disclose: false, error_message: 'outcome unknown, later confirmed',
+      },
+    ] as never);
+    renderWithProviders(<Queue />);
+    expect(await screen.findByText('retry me')).toBeInTheDocument();
+    expect(screen.queryByText(/Publishing failed on/)).not.toBeInTheDocument();
+  });
 });
 
 describe('Distribution Queue: cancel confirmation focus (QA-1223)', () => {

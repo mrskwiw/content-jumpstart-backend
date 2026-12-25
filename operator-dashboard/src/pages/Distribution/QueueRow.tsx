@@ -184,7 +184,7 @@ export function QueueRow({
           <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm text-slate-700 dark:text-slate-300">
             {post.content}
           </p>
-          {(post.status === 'failed' || post.error_message) && (
+          {post.status === 'failed' && (
             <p className="mt-1 text-xs text-red-600 dark:text-red-400">{publishFailureText(post.platform)}</p>
           )}
           {publishError && (
