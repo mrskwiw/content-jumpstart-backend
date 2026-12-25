@@ -3,7 +3,6 @@ Authentication router - login, refresh token, user creation.
 """
 
 import os
-from collections.abc import Callable, Coroutine
 from typing import Any, Optional
 
 from fastapi import (
@@ -16,9 +15,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 from pydantic import ValidationError
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -76,34 +73,9 @@ from backend.utils.auth_cookies import (
 )
 from backend.config import settings
 from backend.utils.logger import logger
+from backend.utils.no_store_route import NoStoreRoute
 
-_NO_STORE = "no-store"
-
-
-class _NoStoreRoute(APIRoute):
-    """Route class that sends ``Cache-Control: no-store`` on every auth response.
-
-    Covers both returned responses and ``HTTPException`` errors (AUTH-COOKIES §7.3), so
-    no proxy or browser cache keeps a session-bearing or user-describing response.
-    """
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """Wrap the default handler to stamp ``Cache-Control: no-store``."""
-        original = super().get_route_handler()
-
-        async def handler(request: Request) -> Response:
-            try:
-                response = await original(request)
-            except StarletteHTTPException as exc:
-                exc.headers = {**(exc.headers or {}), "Cache-Control": _NO_STORE}
-                raise
-            response.headers["Cache-Control"] = _NO_STORE
-            return response
-
-        return handler
-
-
-router = APIRouter(route_class=_NoStoreRoute)
+router = APIRouter(route_class=NoStoreRoute)
 
 
 def _user_response(user: User) -> UserResponse:
@@ -707,7 +679,7 @@ async def _bearer_logout_session(
     """
     if "authorization" not in request.headers:
         return None
-    token = await get_request_token(request)
+    token = await get_request_token(request, None)
     if getattr(request.state, "auth_source", None) != "header":
         # An Authorization header that isn't a usable Bearer: reject as before rather
         # than silently falling back to the cookie.

@@ -14,7 +14,7 @@ host-only (no ``Domain``).
 import logging
 import os
 import secrets
-from typing import Literal
+from typing import Literal, Optional
 
 from starlette.responses import Response
 
@@ -34,6 +34,19 @@ _CSRF_PATH = "/"
 _MFA_PATH = "/api/mfa"
 _MFA_MAX_AGE = 900
 _SAMESITE: Literal["lax"] = "lax"
+
+
+def bearer_token_from_header(header: Optional[str]) -> Optional[str]:
+    """Return the token of a well-formed ``Authorization: Bearer <token>`` value.
+
+    The single parse rule shared by authentication (``auth_dependency._bearer_token``)
+    and the CSRF middleware's "a header is present" skip, so the two can never disagree:
+    a malformed or non-Bearer header yields ``None`` in both places.
+    """
+    scheme, _, token = (header or "").partition(" ")
+    if scheme.lower() == "bearer" and token.strip():
+        return token.strip()
+    return None
 
 
 def cookie_secure() -> bool:

@@ -3,11 +3,17 @@ CSRF Protection Middleware (TR-009)
 
 Provides Cross-Site Request Forgery protection for state-changing operations.
 
-Current auth model uses JWT tokens in Authorization headers, which provides
-implicit CSRF protection. This middleware adds additional protection via
-Origin/Referer validation for defense in depth.
+Two checks run for every POST, PUT, PATCH and DELETE:
 
-For cookie-based auth migration, enable CSRF_TOKEN_REQUIRED in settings.
+1. Origin/Referer validation (defense in depth), for every non-exempt path.
+2. Double-submit token (AUTH-COOKIES spec §7.4): when the request carries no well-formed
+   ``Authorization: Bearer`` header and does carry a session cookie (``cj_at`` or
+   ``cj_rt``), the ``X-CSRF-Token`` header must equal the ``cj_csrf`` cookie. There is
+   no feature flag: the rule is on whenever session cookies are present. Login, register
+   and logout skip the token (they start or end a session; logout must always work so a
+   browser with stale cookies can recover, §7.5) but keep the Origin check.
+
+The middleware runs before routing, so it reads headers and cookies itself.
 """
 
 import logging
@@ -20,6 +26,13 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from backend.config import settings
+from backend.utils.auth_cookies import (
+    ACCESS_COOKIE,
+    CSRF_COOKIE,
+    CSRF_HEADER,
+    REFRESH_COOKIE,
+    bearer_token_from_header,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +43,6 @@ STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 CSRF_EXEMPT_PATHS = {
     "/api/auth/login",
     "/api/auth/register",
-    "/api/auth/refresh",
     "/api/stripe/webhook",
     "/api/ops/render-webhook",  # Render webhook — Standard Webhooks signature is the auth (BUGS #239)
     "/health",
@@ -38,6 +50,37 @@ CSRF_EXEMPT_PATHS = {
     "/redoc",
     "/openapi.json",
 }
+
+# Paths that skip only the double-submit token (still Origin-checked). Exact matches:
+# a prefix match on "/api/auth/logout" would also exempt "/api/auth/logout-all".
+CSRF_TOKEN_EXEMPT_PATHS = {
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/logout",
+}
+
+CSRF_FAILED_DETAIL = "Your session security check failed. Refresh the page and try again."
+CSRF_FAILED_CODE = "csrf_failed"
+
+
+def csrf_token_valid(request: Request) -> bool:
+    """Whether the request passes the double-submit token rule (spec §7.4).
+
+    Passes when the rule doesn't apply: a well-formed Bearer header is present (same
+    parse as authentication, so header junk can't skip the check) or neither ``cj_at``
+    nor ``cj_rt`` is sent. Otherwise ``X-CSRF-Token`` must equal ``cj_csrf``
+    (constant-time); a missing or empty value on either side fails.
+    """
+    if bearer_token_from_header(request.headers.get("authorization")):
+        return True
+    cookies = request.cookies
+    if not (cookies.get(ACCESS_COOKIE) or cookies.get(REFRESH_COOKIE)):
+        return True
+    header = request.headers.get(CSRF_HEADER, "")
+    expected = cookies.get(CSRF_COOKIE, "")
+    if not header or not expected:
+        return False
+    return verify_csrf_token(header, expected)
 
 
 def is_same_origin(request_origin: str, allowed_origins: Set[str]) -> bool:
@@ -116,8 +159,8 @@ class CSRFProtectionMiddleware(BaseHTTPMiddleware):
     """
     CSRF Protection Middleware.
 
-    Validates Origin/Referer headers for state-changing requests.
-    Provides defense in depth alongside JWT authentication.
+    For state-changing requests: validates Origin/Referer, then applies the
+    double-submit token rule to cookie-authenticated writes (spec §7.4).
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -152,6 +195,13 @@ class CSRFProtectionMiddleware(BaseHTTPMiddleware):
                 },
             )
 
+        if path not in CSRF_TOKEN_EXEMPT_PATHS and not csrf_token_valid(request):
+            logger.warning(f"CSRF token check failed: {request.method} {path}")
+            return JSONResponse(
+                status_code=403,
+                content={"detail": CSRF_FAILED_DETAIL, "code": CSRF_FAILED_CODE},
+            )
+
         return await call_next(request)
 
 
@@ -176,4 +226,4 @@ def verify_csrf_token(token: str, expected: str) -> bool:
     Returns:
         True if tokens match
     """
-    return secrets.compare_digest(token, expected)
+    return secrets.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))

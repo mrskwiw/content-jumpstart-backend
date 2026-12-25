@@ -139,7 +139,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/auth/forgot-password": {
@@ -413,7 +418,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/auth/me": {
@@ -435,7 +445,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/auth/register": {
@@ -498,7 +513,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/mfa/verify": {
@@ -537,7 +557,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/mfa/disable": {
@@ -577,7 +602,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/mfa/backup-codes/regenerate": {
@@ -619,7 +649,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/mfa/status": {
@@ -640,7 +675,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/account/status": {
@@ -663,7 +703,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/admin/users/{user_id}/activate": {
@@ -674,6 +719,11 @@
         "summary": "Activate User",
         "description": "Admin endpoint to activate a user account (TR-023).\n\nSets is_active=True, allowing the user to authenticate.\n\nArgs:\n    user_id: User ID to activate\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    Updated user data\n\nRaises:\n    404: User not found\n    403: Not an admin",
         "operationId": "activate_user_api_admin_users__user_id__activate_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -717,6 +767,11 @@
         "summary": "Deactivate User",
         "description": "Admin endpoint to deactivate a user account (TR-023).\n\nSets is_active=False, preventing the user from authenticating.\n\nArgs:\n    user_id: User ID to deactivate\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    Updated user data\n\nRaises:\n    404: User not found\n    403: Not an admin\n    400: Cannot deactivate yourself",
         "operationId": "deactivate_user_api_admin_users__user_id__deactivate_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -760,6 +815,11 @@
         "summary": "Promote To Admin",
         "description": "Admin endpoint to promote a user to admin (superuser) status (TR-023).\n\nSets is_superuser=True, granting admin privileges.\n\nIMPORTANT: Use this with caution. Admins have full access to all resources.\n\nArgs:\n    user_id: User ID to promote\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    Updated user data\n\nRaises:\n    404: User not found\n    403: Not an admin\n    400: User is already an admin",
         "operationId": "promote_to_admin_api_admin_users__user_id__promote_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -803,6 +863,11 @@
         "summary": "Demote From Admin",
         "description": "Admin endpoint to demote a user from admin (superuser) status (TR-023).\n\nSets is_superuser=False, revoking admin privileges.\n\nArgs:\n    user_id: User ID to demote\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    Updated user data\n\nRaises:\n    404: User not found\n    403: Not an admin\n    400: Cannot demote yourself or user is not an admin",
         "operationId": "demote_from_admin_api_admin_users__user_id__demote_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -846,6 +911,11 @@
         "summary": "Reset User Password",
         "description": "Admin endpoint to reset a user's password (TR-023).\n\nAllows administrators to reset any user's password. The new password\nmust meet the same strength requirements as during registration.\n\nArgs:\n    user_id: ID of the user whose password will be reset\n    request: PasswordResetRequest containing new_password\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    UserResponse: Updated user information\n\nRaises:\n    HTTPException 404: User not found\n    HTTPException 400: Password validation failed",
         "operationId": "reset_user_password_api_admin_users__user_id__reset_password_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -899,6 +969,11 @@
         "summary": "Revoke User Sessions Endpoint",
         "description": "Admin: kill ALL of a user's active sessions on demand (GAP-AUTH-03).\n\nUnlike an admin password reset, this revokes sessions without changing the\ntarget's password \u2014 a per-user cutoff over token issue time. Audit-logged.",
         "operationId": "revoke_user_sessions_endpoint_api_admin_users__user_id__revoke_sessions_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -940,6 +1015,11 @@
         "summary": "Set Mfa Policy",
         "description": "Admin: lock (or release) an account's MFA, i.e. set `users.mfa_enforced` (BUGS #172).\n\nThis is the only writer of that flag. Enrollment used to set it implicitly for\nsuperusers, which punished anyone who volunteered for MFA by making it permanent;\nthe policy is an operator decision, so an operator makes it.\n\nWhat the flag means today: a locked account cannot turn MFA off (`/api/mfa/disable`\nreturns 403). It does NOT force an un-enrolled account to enroll \u2014 login-time\nenforcement (`should_enforce_mfa`) is still off and needs a forced-enrollment UI\nbefore it can be turned on. Audit-logged.",
         "operationId": "set_mfa_policy_api_admin_users__user_id__mfa_policy_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1020,7 +1100,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/admin/users": {
@@ -1031,6 +1116,11 @@
         "summary": "List All Users",
         "description": "Admin endpoint to list all users (TR-023).\n\nArgs:\n    skip: Number of records to skip (pagination)\n    limit: Maximum number of records to return\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    List of all users\n\nRaises:\n    403: Not an admin",
         "operationId": "list_all_users_api_admin_users_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -1087,6 +1177,11 @@
         "summary": "Create User",
         "description": "Admin endpoint to create a new user.\n\nCreates a user with the specified email, password, name, and optionally\ngrants admin privileges.\n\nArgs:\n    user_data: User creation data (email, password, full_name, is_superuser)\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    Created user data\n\nRaises:\n    403: Not an admin\n    400: Email already registered",
         "operationId": "create_user_api_admin_users_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1129,6 +1224,11 @@
         "summary": "List Inactive Users",
         "description": "Admin endpoint to list inactive users awaiting activation (TR-023).\n\nUseful for reviewing pending user registrations.\n\nArgs:\n    skip: Number of records to skip (pagination)\n    limit: Maximum number of records to return\n    admin: Current admin user (verified by require_admin dependency)\n\nReturns:\n    List of inactive users\n\nRaises:\n    403: Not an admin",
         "operationId": "list_inactive_users_api_admin_users_inactive_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -1198,7 +1298,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/admin/credits/grant": {
@@ -1240,7 +1345,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams/me": {
@@ -1262,7 +1372,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams": {
@@ -1304,7 +1419,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -1325,7 +1445,12 @@
           "409": {
             "description": "Sustained concurrent activity prevented a clean teardown; retry (the underlying error is logged server-side \u2014 Decision #214)."
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams/invites": {
@@ -1347,7 +1472,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -1387,7 +1517,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams/members": {
@@ -1429,7 +1564,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams/invites/mine": {
@@ -1451,7 +1591,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams/invites/{invite_id}": {
@@ -1462,6 +1607,11 @@
         "summary": "Revoke Invite",
         "description": "Revoke one of the caller's team's pending invites (owner/admin). 404 otherwise.",
         "operationId": "revoke_invite_api_teams_invites__invite_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "invite_id",
@@ -1503,6 +1653,11 @@
         "summary": "Accept Invite",
         "description": "Accept an invite addressed to the caller and move into that team.\n\n404 unless it is the caller's pending, unexpired invite; 403 when the caller's\nemail address is unverified (always, whatever REQUIRE_EMAIL_VERIFICATION says); 409\nwhen the caller owns a team that still has other members, is already on the team,\nor sent an ``expected_role`` / ``expected_team_id`` / ``expected_disband`` that no\nlonger matches. Old solo\nwork stays private to the caller (Decision #213). A disbanded solo team is audited.",
         "operationId": "accept_invite_api_teams_invites__invite_id__accept_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "invite_id",
@@ -1561,6 +1716,11 @@
         "summary": "Decline Invite",
         "description": "Decline an invite addressed to the caller (same 404 rules as accept).",
         "operationId": "decline_invite_api_teams_invites__invite_id__decline_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "invite_id",
@@ -1602,6 +1762,11 @@
         "summary": "Change Member Role",
         "description": "Change a member's role (owner/admin only). The owner's role is immutable here.",
         "operationId": "change_member_role_api_teams_members__user_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1653,6 +1818,11 @@
         "summary": "Remove Member",
         "description": "Remove a member (owner/admin), or leave the team yourself. Owner can't be removed.",
         "operationId": "remove_member_api_teams_members__user_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1723,7 +1893,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/teams/adopt-resources": {
@@ -1743,7 +1918,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/posts/{post_id}/comments": {
@@ -1754,6 +1934,11 @@
         "summary": "List Post Comments",
         "description": "List a post's comments (any member of the post's team).",
         "operationId": "list_post_comments_api_posts__post_id__comments_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -1799,6 +1984,11 @@
         "summary": "Add Post Comment",
         "description": "Add a comment to a post (any member of the post's team).",
         "operationId": "add_post_comment_api_posts__post_id__comments_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -1852,6 +2042,11 @@
         "summary": "Delete Comment",
         "description": "Delete a comment (its author, a team manager, or a superuser).",
         "operationId": "delete_comment_api_comments__comment_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "comment_id",
@@ -1893,6 +2088,11 @@
         "summary": "Get Post Approval",
         "description": "The post's approval state (null if never submitted). Any team member.",
         "operationId": "get_post_approval_api_posts__post_id__approval_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -1944,6 +2144,11 @@
         "summary": "Submit Post For Approval",
         "description": "Submit a post for team review (editor+; sets it pending).",
         "operationId": "submit_post_for_approval_api_posts__post_id__approval_submit_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -1987,6 +2192,11 @@
         "summary": "Approve Post",
         "description": "Approve a pending post (owner/admin only).",
         "operationId": "approve_post_api_posts__post_id__approval_approve_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -2040,6 +2250,11 @@
         "summary": "Reject Post",
         "description": "Reject a pending post (owner/admin only).",
         "operationId": "reject_post_api_posts__post_id__approval_reject_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -2178,7 +2393,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/health/database": {
@@ -2202,7 +2422,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/health/database/events": {
@@ -2226,7 +2451,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/health/cache": {
@@ -2238,6 +2468,11 @@
         "summary": "Cache Health",
         "description": "Return cache statistics for one tier or all tiers.",
         "operationId": "cache_health_api_health_cache_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "tier",
@@ -2290,6 +2525,11 @@
         "summary": "Clear Cache Health",
         "description": "Clear cache entries and return before/after statistics.",
         "operationId": "clear_cache_health_api_health_cache_clear_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "tier",
@@ -2370,7 +2610,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/health/full": {
@@ -2394,7 +2639,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/health/profiling": {
@@ -2418,7 +2668,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/health/profiling/queries": {
@@ -2430,6 +2685,11 @@
         "summary": "Profiling Queries",
         "description": "Return aggregated query statistics.",
         "operationId": "profiling_queries_api_health_profiling_queries_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "min_execution_count",
@@ -2498,6 +2758,11 @@
         "summary": "Profiling Slow Queries",
         "description": "Return the recent slow query buffer.",
         "operationId": "profiling_slow_queries_api_health_profiling_slow_queries_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "since_minutes",
@@ -2578,7 +2843,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/clients/": {
@@ -2589,6 +2859,11 @@
         "summary": "List Clients",
         "description": "List all clients.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - Users see only their own clients",
         "operationId": "list_clients_api_clients__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -2660,6 +2935,11 @@
         "summary": "Create Client",
         "description": "Create a new client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - Client owned by creating user",
         "operationId": "create_client_api_clients__post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2702,6 +2982,11 @@
         "summary": "Get Client",
         "description": "Get client by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own client",
         "operationId": "get_client_api_clients__client_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -2743,6 +3028,11 @@
         "summary": "Update Client",
         "description": "Update client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client",
         "operationId": "update_client_api_clients__client_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -2794,6 +3084,11 @@
         "summary": "Delete Client",
         "description": "Delete client.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client\n\nArgs:\n    client_id: Client ID to delete\n    force: If True, cascade delete all associated projects. If False, fail if projects exist.\n\nReturns:\n    204 No Content on success\n    400 Bad Request if client has projects and force=False",
         "operationId": "delete_client_api_clients__client_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -2842,6 +3137,11 @@
         "summary": "Archive Client",
         "description": "Archive a client together with its projects, posts and research (BUGS #329).\n\nSame path as ``DELETE /api/privacy/clients/{id}?cascade=true``: both call\n``data_privacy_service.soft_delete_client`` so an archived client never leaves\nlive projects behind.",
         "operationId": "archive_client_api_clients__client_id__archive_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -2885,6 +3185,11 @@
         "summary": "Unarchive Client",
         "description": "Restore an archived client and the projects its archive cascaded to (BUGS #327).\n\nAuthorized with the same team-aware write rule as ``verify_client_ownership``:\na teammate with a write role may restore; a caller who can read the client but\nnot write it (a view-only teammate, who already sees it under ``?archived=true``)\ngets 403; anyone else gets 404, so an archived client's existence is not\nrevealed to outsiders. Restoring a client that is not archived is a no-op that\nreturns it.\n\nThe response counts the scheduled posts the archive cancelled: re-queued (still\nin the future) and not re-queued (their time passed while archived; BUGS #343).",
         "operationId": "unarchive_client_api_clients__client_id__unarchive_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -2928,6 +3233,11 @@
         "summary": "Export Client Profile",
         "description": "Export client profile as a standalone markdown document.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own client\n\nReturns a downloadable markdown file containing:\n- Company information\n- Business description\n- Ideal customer profile\n- Pain points\n- Customer questions\n- Tone preferences\n- Platform preferences\n\nThis export does NOT include project-specific data.",
         "operationId": "export_client_profile_api_clients__client_id__export_profile_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -2969,6 +3279,11 @@
         "summary": "List Keywords",
         "description": "Return all active keywords for a client, grouped by type.",
         "operationId": "list_keywords_api_clients__client_id__keywords_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -3028,6 +3343,11 @@
         "summary": "Add Keyword",
         "description": "Add a single keyword to a client's keyword list.",
         "operationId": "add_keyword_api_clients__client_id__keywords_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -3081,6 +3401,11 @@
         "summary": "Update Keyword",
         "description": "Update an existing keyword.",
         "operationId": "update_keyword_api_clients__client_id__keywords__keyword_id__put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "keyword_id",
@@ -3141,6 +3466,11 @@
         "summary": "Delete Keyword",
         "description": "Soft-delete a keyword (sets is_active=False).",
         "operationId": "delete_keyword_api_clients__client_id__keywords__keyword_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "keyword_id",
@@ -3186,6 +3516,11 @@
         "summary": "Bulk Upsert Keywords",
         "description": "Bulk-upsert keywords. Merges with existing \u2014 does not delete.",
         "operationId": "bulk_upsert_keywords_api_clients__client_id__keywords_bulk_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -3239,6 +3574,11 @@
         "summary": "Import From Research",
         "description": "Seed keyword list from an existing SEO research result.",
         "operationId": "import_from_research_api_clients__client_id__keywords_import__result_id__post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "result_id",
@@ -3291,6 +3631,11 @@
         "summary": "Get Client Communications",
         "description": "Get all communications for a client",
         "operationId": "get_client_communications_api_clients__client_id__communications_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -3369,7 +3714,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/clients/{client_id}/send-email": {
@@ -3380,6 +3730,11 @@
         "summary": "Send Client Email",
         "description": "Send an email to a client and record it in the communication log.\n\nIn production (SMTP configured): delivers via SMTP.\nIn development (no SMTP): writes to data/email_logs/ and marks status as 'logged'.\nEither way, a Communication record is created for the audit trail.",
         "operationId": "send_client_email_api_clients__client_id__send_email_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -3433,6 +3788,11 @@
         "summary": "Delete Communication",
         "description": "Delete a communication",
         "operationId": "delete_communication_api_communications__communication_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "communication_id",
@@ -3469,6 +3829,11 @@
         "summary": "List Projects",
         "description": "List all projects with optional filters.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/projects?page=1&page_size=20\n    GET /api/projects?cursor=2025-12-15T10:30:00:proj-abc123&page_size=20",
         "operationId": "list_projects_api_projects__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "page",
@@ -3649,6 +4014,11 @@
         "summary": "Create Project",
         "description": "Create a new project.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "create_project_api_projects__post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -3691,6 +4061,11 @@
         "summary": "Get Project",
         "description": "Get project by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own project",
         "operationId": "get_project_api_projects__project_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3730,6 +4105,11 @@
         "summary": "Update Project",
         "description": "Update project (supports both PUT and PATCH).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "update_project_api_projects__project_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3781,6 +4161,11 @@
         "summary": "Update Project",
         "description": "Update project (supports both PUT and PATCH).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "update_project_api_projects__project_id__put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3832,6 +4217,11 @@
         "summary": "Delete Project",
         "description": "Delete project.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own project\n\nCache invalidation: Signals clients to invalidate projects cache.",
         "operationId": "delete_project_api_projects__project_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3899,7 +4289,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/briefs/upload": {
@@ -3910,6 +4305,11 @@
         "summary": "Upload Brief File",
         "description": "Upload brief file.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own the project",
         "operationId": "upload_brief_file_api_briefs_upload_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -3963,6 +4363,11 @@
         "summary": "Get Brief",
         "description": "Get brief by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own brief's project",
         "operationId": "get_brief_api_briefs__brief_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "brief_id",
@@ -4066,6 +4471,11 @@
         "summary": "List Runs",
         "description": "List all runs with optional filters.\n\nAuthorization: TR-021 - Users can only see runs from their own projects\n\n``project_id`` is the filter (snake_case, like every other list endpoint).\n``projectId`` is still accepted: the filter used to read only that spelling, so\n``?project_id=`` silently returned every project's runs (BUGS #278).",
         "operationId": "list_runs_api_runs__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -4157,6 +4567,11 @@
         "summary": "Create Run",
         "description": "Create a new run.\n\nAuthorization: TR-021 - User must own the project",
         "operationId": "create_run_api_runs__post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -4199,6 +4614,11 @@
         "summary": "Get Run",
         "description": "Get run by ID.\n\nAuthorization: TR-021 - User must own run's project",
         "operationId": "get_run_api_runs__run_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -4240,6 +4660,11 @@
         "summary": "Update Run",
         "description": "Update run.\n\nAuthorization: superusers only. A run's status and error message decide\nwhether the reconciler refunds it (BUGS #286), so a project owner must not\nbe able to edit them (Codex review of 9138460). The dashboard never calls\nthis endpoint; the generator writes runs directly.",
         "operationId": "update_run_api_runs__run_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -4293,6 +4718,11 @@
         "summary": "Get Run Logs",
         "description": "Get logs for a specific run.\n\nAuthorization: TR-021 - User must own run's project\n\nReturns structured log entries with timestamps and messages.",
         "operationId": "get_run_logs_api_runs__run_id__logs_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -4340,6 +4770,11 @@
         "summary": "List Deliverables",
         "description": "List deliverables with optional filters.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User can only see deliverables from their own projects",
         "operationId": "list_deliverables_api_deliverables__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -4449,6 +4884,11 @@
         "summary": "Get Deliverable",
         "description": "Get deliverable by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own deliverable's project",
         "operationId": "get_deliverable_api_deliverables__deliverable_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "deliverable_id",
@@ -4492,6 +4932,11 @@
         "summary": "Mark Delivered",
         "description": "Mark deliverable as delivered.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own deliverable's project",
         "operationId": "mark_delivered_api_deliverables__deliverable_id__mark_delivered_patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "deliverable_id",
@@ -4545,6 +4990,11 @@
         "summary": "Download Deliverable",
         "description": "Download deliverable file.\n\nRate limit: 100/hour per IP+user (standard operation)\nAuthorization: TR-021 - User must own deliverable's project\n\nReturns the stored file as an attachment, byte-for-byte as it was delivered.\nValidates path security. Never regenerates or rewrites the stored file\n(BUGS #336): if it is gone, responds 404 \"This file is no longer available\".",
         "operationId": "download_deliverable_api_deliverables__deliverable_id__download_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "deliverable_id",
@@ -4586,6 +5036,11 @@
         "summary": "Get Deliverable Details Endpoint",
         "description": "Get deliverable with extended details including:\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own deliverable's project\n\n- File preview (first 5000 characters)\n- Related posts from the same run\n- QA summary statistics\n- File modification timestamp\n\nThis endpoint is used by the enhanced deliverable drawer\nto display comprehensive information about a deliverable.",
         "operationId": "get_deliverable_details_endpoint_api_deliverables__deliverable_id__details_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "deliverable_id",
@@ -4629,6 +5084,11 @@
         "summary": "Generate Research Report",
         "description": "Generate standalone research report from completed research tools.\n\nQueries ResearchResult for specified client's completed tools,\nformats them into a deliverable report, and returns download URL.\n\nRate limit: 10/hour per IP+user (expensive report generation)\nAuthorization: TR-021 - User must own the client",
         "operationId": "generate_research_report_api_deliverables_from_research_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -4721,7 +5181,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/posts/": {
@@ -4732,6 +5197,11 @@
         "summary": "List Posts",
         "description": "List posts with comprehensive filtering options.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\n\nPagination:\n- Hybrid approach: offset pagination for first 5 pages, cursor for deeper pagination\n- Use 'page' parameter for traditional pagination (e.g., page=1, page=2)\n- Use 'cursor' parameter for efficient deep pagination (get cursor from previous response)\n- Automatically switches to cursor pagination when page >= 6\n\nSupports filtering by:\n- Project, run, status\n- Platform (linkedin, twitter, facebook, blog)\n- CTA presence\n- Template name (partial match)\n- Review flags (needs_review=true for flagged posts)\n- Content search\n- Word count range\n- Readability score range\n\nCaching:\n- max-age: 300 seconds (5 minutes)\n- stale-while-revalidate: 600 seconds (10 minutes)\n- ETag support for 304 Not Modified responses\n\nExample:\n    GET /api/posts?page=1&page_size=20&project_id=proj-123\n    GET /api/posts?cursor=2025-12-15T10:30:00:post-abc123&page_size=20",
         "operationId": "list_posts_api_posts__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "page",
@@ -5076,6 +5546,11 @@
         "summary": "Get Post",
         "description": "Get post by ID.\n\nRate limit: READ_LIMIT (600/minute per user; cheap read)\nAuthorization: TR-021 - User must own post's project",
         "operationId": "get_post_api_posts__post_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -5115,6 +5590,11 @@
         "summary": "Update Post",
         "description": "Update a post's content.\n\nRate limit: 1000/hour (cheap operation)\nAuthorization: TR-021 - User must own post's project\n\nUpdates the content field and recalculates:\n- word_count\n- readability_score\n- has_cta\n\nReturns the updated post.",
         "operationId": "update_post_api_posts__post_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -5168,6 +5648,11 @@
         "summary": "Set Post Visual",
         "description": "Set or clear a post's visual (MEDIA-WIZARD-01).\n\nThe asset must be the caller's own (404 otherwise), an image, and generated\nfor this post's project (400 otherwise).",
         "operationId": "set_post_visual_api_posts__post_id__visual_put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_id",
@@ -5229,7 +5714,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/privacy/instance/files": {
@@ -5250,7 +5740,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/privacy/instance/close": {
@@ -5271,7 +5766,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -5310,7 +5810,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/privacy/account/export": {
@@ -5331,7 +5836,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/privacy/account": {
@@ -5372,7 +5882,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/privacy/users/{user_id}/restore": {
@@ -5384,6 +5899,11 @@
         "summary": "Restore User",
         "description": "Restore a soft-deleted user account (superuser only).",
         "operationId": "restore_user_api_privacy_users__user_id__restore_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -5425,6 +5945,11 @@
         ],
         "summary": "Delete Client",
         "operationId": "delete_client_api_privacy_clients__client_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -5476,6 +6001,11 @@
         ],
         "summary": "Anonymize Client",
         "operationId": "anonymize_client_api_privacy_clients__client_id__anonymize_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -5517,6 +6047,11 @@
         ],
         "summary": "Export Client",
         "operationId": "export_client_api_privacy_clients__client_id__export_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -5558,6 +6093,11 @@
         ],
         "summary": "Restore Client",
         "operationId": "restore_client_api_privacy_clients__client_id__restore_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -5609,7 +6149,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/distribution/credentials": {
@@ -5635,7 +6180,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -5675,7 +6225,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/distribution/credentials/{credential_id}": {
@@ -5686,6 +6241,11 @@
         ],
         "summary": "Delete Credential",
         "operationId": "delete_credential_api_distribution_credentials__credential_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "credential_id",
@@ -5726,6 +6286,11 @@
         "summary": "Update Credential",
         "description": "Set the account reference (FB Page id / IG user id / LinkedIn org id),\ndisplay name, or active flag on a connected account.",
         "operationId": "update_credential_api_distribution_credentials__credential_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "credential_id",
@@ -5789,7 +6354,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/distribution/oauth/{platform}/start": {
@@ -5801,6 +6371,11 @@
         "summary": "Oauth Start",
         "description": "Return the provider authorize URL to redirect the user to. The signed\n`state` binds this consent to the current user (+ PKCE verifier if required).",
         "operationId": "oauth_start_api_distribution_oauth__platform__start_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "platform",
@@ -5980,7 +6555,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/distribution/scheduled/{scheduled_post_id}": {
@@ -5992,6 +6572,11 @@
         "summary": "Update Scheduled",
         "description": "Edit or reschedule a pending or draft post, or queue a draft (404 / 409 / 422 / 400).",
         "operationId": "update_scheduled_api_distribution_scheduled__scheduled_post_id__patch",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "scheduled_post_id",
@@ -6046,6 +6631,11 @@
         "summary": "Cancel Scheduled",
         "description": "Cancel a pending, draft or failed post so the scheduler skips it (404 / 409).",
         "operationId": "cancel_scheduled_api_distribution_scheduled__scheduled_post_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "scheduled_post_id",
@@ -6089,6 +6679,11 @@
         ],
         "summary": "List Queue",
         "operationId": "list_queue_api_distribution_queue_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "status",
@@ -6160,6 +6755,11 @@
         "summary": "Publish Now",
         "description": "Publish one of the caller's scheduled posts now.\n\n409 when it can't be published: already posted, already being published (including\nwhen another worker claims it first), or not pending/failed. A post stranded in\npublishing is marked failed instead, with a 409 saying to check the platform first.",
         "operationId": "publish_now_api_distribution_publish__scheduled_post_id__post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "scheduled_post_id",
@@ -6204,6 +6804,11 @@
         "summary": "Attach Media",
         "description": "Attach or remove the image on a pending scheduled post (404 / 409 / 400 per the rules).",
         "operationId": "attach_media_api_distribution_scheduled__scheduled_post_id__media_put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "scheduled_post_id",
@@ -6258,6 +6863,11 @@
         "summary": "Process Due",
         "description": "Publish due posts + retry recent failures. Call ~every minute from a\nscheduled worker (Render Cron Job) authenticated as an admin.",
         "operationId": "process_due_api_distribution_process_due_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -6310,7 +6920,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/business-summary": {
@@ -6322,6 +6937,11 @@
         "summary": "Business Summary",
         "description": "Real project/post/client/template activity for the internal-ops Analytics page\n(GAP-UI-01). Scoped to the user's own resources; revenue/quality are intentionally\nabsent (not tracked). ``days`` is clamped to [1, 366].",
         "operationId": "business_summary_api_analytics_business_summary_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "days",
@@ -6373,7 +6993,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/by-platform": {
@@ -6393,7 +7018,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/by-template": {
@@ -6413,7 +7043,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/top-posts": {
@@ -6424,6 +7059,11 @@
         ],
         "summary": "Top Posts",
         "operationId": "top_posts_api_analytics_top_posts_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -6476,7 +7116,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/daily": {
@@ -6488,6 +7133,11 @@
         "summary": "Daily",
         "description": "Engagement time series, one point per collection day.",
         "operationId": "daily_api_analytics_daily_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "days",
@@ -6540,7 +7190,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/insights": {
@@ -6561,7 +7216,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/analytics/report.pdf": {
@@ -6573,6 +7233,11 @@
         "summary": "Report Pdf",
         "description": "Download a one-page PDF engagement report (dated in ``tz``, else labelled UTC).",
         "operationId": "report_pdf_api_analytics_report_pdf_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "tz",
@@ -6634,7 +7299,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/media/generate": {
@@ -6675,7 +7345,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/media/visuals/prompts": {
@@ -6716,7 +7391,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/media/visuals": {
@@ -6728,6 +7408,11 @@
         "summary": "Create Visuals",
         "description": "Estimate (confirm=false) or charge and start (confirm=true) one image per post.\n\n402 when credits or the media budget fall short; nothing is created then.",
         "operationId": "create_visuals_api_media_visuals_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6767,6 +7452,11 @@
         "summary": "Get Visuals",
         "description": "Per post: the chosen visual and the caller's image jobs with thumbnails.\n\n``post_ids`` is comma-separated (at most MAX_BATCH).",
         "operationId": "get_visuals_api_media_visuals_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "post_ids",
@@ -6838,7 +7528,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/media/jobs": {
@@ -6849,6 +7544,11 @@
         ],
         "summary": "List Jobs",
         "operationId": "list_jobs_api_media_jobs_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "status",
@@ -6935,6 +7635,11 @@
         ],
         "summary": "Get Job",
         "operationId": "get_job_api_media_jobs__job_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "job_id",
@@ -6979,6 +7684,11 @@
         "summary": "Cancel Job",
         "description": "Cancel one stage + its downstream dependents. To stop a whole cinematic run\n(its parallel clip/VO roots), use POST /runs/{run_id}/cancel.",
         "operationId": "cancel_job_api_media_jobs__job_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "job_id",
@@ -7023,6 +7733,11 @@
         "summary": "Cancel Run",
         "description": "Cancel every non-terminal stage of a pipeline run (the explicit stop-the-run\naction). Owner-scoped; 404 if the run has no jobs owned by the caller.",
         "operationId": "cancel_run_api_media_runs__run_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -7065,6 +7780,11 @@
         "summary": "Retry Run",
         "description": "Re-run the failed or canceled stages of a pipeline run (owner only).\n\nStages that finished are kept. 404 for an unknown/foreign run, 409 while any stage is\nstill active (so a double click can't start a second copy), 400 for runs that charged\ncredits (images) or have nothing to retry, 402 when over budget.",
         "operationId": "retry_run_api_media_runs__run_id__retry_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -7107,6 +7827,11 @@
         "summary": "Download Asset",
         "description": "Redirect to a short-lived signed URL for a produced asset (owner only).\n\nAssets live in object storage under a durable key; we never expose a permanent\npublic link \u2014 each download mints a fresh time-limited signed URL.",
         "operationId": "download_asset_api_media_assets__asset_id__download_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "asset_id",
@@ -7149,6 +7874,11 @@
         "summary": "Asset Signed Url",
         "description": "Return a fresh signed URL as JSON (owner only). For SPA/browser use, where an\n`<a href>` to the 302 /download endpoint can't carry the auth header.",
         "operationId": "asset_signed_url_api_media_assets__asset_id__url_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "asset_id",
@@ -7221,7 +7951,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/media/webhooks/{provider}": {
@@ -7275,6 +8010,11 @@
         "summary": "Process Due",
         "description": "Advance in-flight media jobs + retry recent failures. Call ~every minute\nfrom a scheduled worker (Render Cron Job) authenticated as an admin.",
         "operationId": "process_due_api_media_process_due_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -7348,7 +8088,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stories/{story_id}": {
@@ -7359,6 +8104,11 @@
         "summary": "Get Story",
         "description": "Get a story by ID.\n\n**Authentication required.**\n\nReturns:\n    Story with usage stats\n\nRaises:\n    HTTPException 404: Story not found\n    HTTPException 403: User doesn't own the story",
         "operationId": "get_story_api_stories__story_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "story_id",
@@ -7400,6 +8150,11 @@
         "summary": "Update Story",
         "description": "Update a story.\n\n**Authentication required.**\n\nRaises:\n    HTTPException 404: Story not found\n    HTTPException 403: User doesn't own the story",
         "operationId": "update_story_api_stories__story_id__put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "story_id",
@@ -7451,6 +8206,11 @@
         "summary": "Delete Story",
         "description": "Delete a story.\n\n**Authentication required.**\n\nRaises:\n    HTTPException 404: Story not found\n    HTTPException 403: User doesn't own the story",
         "operationId": "delete_story_api_stories__story_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "story_id",
@@ -7487,6 +8247,11 @@
         "summary": "Get Client Stories",
         "description": "Get all stories for a client.\n\n**Authentication required.**\n\nArgs:\n    client_id: Client ID\n    story_type: Optional filter by story type\n    limit: Max stories to return (default: 100)\n\nReturns:\n    List of stories with usage stats\n\nRaises:\n    HTTPException 403: User doesn't own the client\n    HTTPException 404: Client not found",
         "operationId": "get_client_stories_api_stories_client__client_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -7587,7 +8352,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stories/available": {
@@ -7629,7 +8399,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stories/{story_id}/analytics": {
@@ -7640,6 +8415,11 @@
         "summary": "Get Story Analytics",
         "description": "Get analytics for a story.\n\n**Authentication required.**\n\nShows usage stats, platforms used, templates used, etc.\n\nRaises:\n    HTTPException 404: Story not found\n    HTTPException 403: User doesn't own the story",
         "operationId": "get_story_analytics_api_stories__story_id__analytics_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "story_id",
@@ -7683,6 +8463,11 @@
         "summary": "Get Client Story Analytics",
         "description": "Get analytics for all stories for a client.\n\n**Authentication required.**\n\nUseful for understanding which stories are most effective.\n\nRaises:\n    HTTPException 403: User doesn't own the client\n    HTTPException 404: Client not found",
         "operationId": "get_client_story_analytics_api_stories_client__client_id__analytics_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -7730,6 +8515,11 @@
         "summary": "Get Template Dependencies",
         "description": "Get research dependencies for a specific template.\n\nReturns the required and recommended research tools for a given template,\nhelping users understand what research to run before generating content.\n\nArgs:\n    template_number: Template number (1-15)\n\nReturns:\n    Dict with template info and research dependencies:\n    {\n        \"template_number\": 1,\n        \"template_title\": \"The Problem-Recognition Post\",\n        \"research_dependencies\": {\n            \"required\": [\"audience_research\"],\n            \"recommended\": [\"icp_workshop\", \"seo_keyword_research\"]\n        }\n    }\n\nRaises:\n    HTTPException 404: Template not found",
         "operationId": "get_template_dependencies_api_generator_template_dependencies__template_number__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "template_number",
@@ -7820,7 +8610,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/generator/generate-all": {
@@ -7862,7 +8657,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/generator/regenerate": {
@@ -7904,7 +8704,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/generator/export": {
@@ -7946,7 +8751,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/tools": {
@@ -7972,7 +8782,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/project/{client_id}": {
@@ -7983,6 +8798,11 @@
         "summary": "Get Research Project",
         "description": "Get or create a research project for a client.\n\nUsed by the Tools Library to get the project ID for running research tools.\nIf a research project doesn't exist for this client, one is created automatically.\n\nAuthorization: TR-021 - User must own the client\n\nReturns:\n    { \"project_id\": \"proj-xxx\" }",
         "operationId": "get_research_project_api_research_project__client_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -8055,7 +8875,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/run": {
@@ -8097,7 +8922,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/results/": {
@@ -8108,6 +8938,11 @@
         "summary": "Get All Research Results",
         "description": "Get all research results for the current user, across all clients/projects.\nSupports filtering by tool_name, client_id, and date range (days back from now).",
         "operationId": "get_all_research_results_api_research_results__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "tool_name",
@@ -8192,6 +9027,11 @@
         "summary": "Get Project Research Results",
         "description": "Get all research results for a project.\n\nTR-021: User must own project to access research results.\n\nArgs:\n    project_id: Project ID\n    tool_name: Optional filter by tool name\n\nReturns:\n    List of research results for the project",
         "operationId": "get_project_research_results_api_research_results_project__project_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -8251,6 +9091,11 @@
         "summary": "Get Client Research Results",
         "description": "Get all research results for a client.\n\nTR-021: User must own client to access research results.\n\nArgs:\n    client_id: Client ID\n    tool_name: Optional filter by tool name\n\nReturns:\n    List of research results for the client",
         "operationId": "get_client_research_results_api_research_results_client__client_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -8310,6 +9155,11 @@
         "summary": "Delete Research Result",
         "description": "Delete research result.\n\nTR-021: User must own the result to delete it.\n\nArgs:\n    result_id: Research result ID",
         "operationId": "delete_research_result_api_research_results__result_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "result_id",
@@ -8346,6 +9196,11 @@
         "summary": "Get Research Output Content",
         "description": "Get the content of a research result output file.\n\nTR-021: User must own the result to access output files.\n\nArgs:\n    result_id: Research result ID\n    output_format: Format of output file (e.g., 'markdown', 'json')\n\nReturns:\n    File content as JSON object with 'content' field for text files,\n    or parsed JSON for JSON files",
         "operationId": "get_research_output_content_api_research_results__result_id__output__output_format__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "result_id",
@@ -8427,7 +9282,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/prerequisites/client/{client_id}": {
@@ -8438,6 +9298,11 @@
         "summary": "Get Client Prerequisites",
         "description": "Get prerequisite status for tools based on a specific client's completed research.\n\nThis endpoint enables client-specific dependency tracking in the Tool Library page.\nReturns which tools have been completed for this client and what prerequisites\nare missing for tools that haven't been run yet.\n\nArgs:\n    client_id: Client ID to check research completion status\n    tool_names: Optional comma-separated list of tools to check. If not provided,\n               checks all available tools.\n\nReturns:\n    Status for each tool including whether it's been completed for this client\n    and what prerequisites are missing.\n\nAuthorization: TR-021 - User must own the client",
         "operationId": "get_client_prerequisites_api_research_prerequisites_client__client_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -8530,7 +9395,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/batch": {
@@ -8550,7 +9420,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/research/pricing-preview": {
@@ -8561,6 +9436,11 @@
         "summary": "Get Pricing Preview",
         "description": "Calculate dollar cost for selected research tools with bundle detection.\n\nQuery params:\n- tool_ids: Comma-separated tool IDs (e.g. \"voice_analysis,brand_archetype\")",
         "operationId": "get_pricing_preview_api_research_pricing_preview_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "tool_ids",
@@ -8606,6 +9486,11 @@
         "summary": "Get Research Analytics",
         "description": "Aggregate analytics across all research tools.\n\nReturns:\n- Credits spent (net research debits in the instance-wide credit ledger,\n  including client-brief research, with refunds netted out)\n- Total revenue (sum of tool_price)\n- Total API costs (sum of actual_cost_usd)\n- Profit margin percentage\n- Total executions\n- Cache hit rate\n- Top tools by execution count\n- Cost efficiency metrics\n\nTR-021: Only returns data for current user's research results",
         "operationId": "get_research_analytics_api_research_analytics_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "days",
@@ -8685,7 +9570,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/client-research/clients/{client_id}/apply": {
@@ -8696,6 +9586,11 @@
         "summary": "Research And Apply",
         "description": "Research an existing client by name + location and patch their record with\nall discovered non-null fields. Costs 200 credits.",
         "operationId": "research_and_apply_api_client_research_clients__client_id__apply_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -8739,6 +9634,11 @@
         "summary": "Save Client Research Result",
         "description": "Save an already-paid research brief (from POST /brief) against a client created after the\nresearch ran, so it appears in Research Results. No credits charged; saving the same brief\nagain returns the existing row. An oversized brief is refused with 413 (ownership is\nchecked first, by the dependency).",
         "operationId": "save_client_research_result_api_client_research_clients__client_id__result_post",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -8821,7 +9721,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/trends/search/interest": {
@@ -8863,7 +9768,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/trends/search/related": {
@@ -8905,7 +9815,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/trends/insights/compute": {
@@ -8947,7 +9862,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/trends/history": {
@@ -8958,6 +9878,11 @@
         "summary": "Get Search History",
         "description": "Get trends search history.\n\nReturns previous searches with optional filtering by client or project.",
         "operationId": "get_search_history_api_trends_history_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -9034,6 +9959,11 @@
         "summary": "Get Keyword Insights",
         "description": "Get all keyword insights.\n\nReturns computed insights with optional filtering and minimum priority threshold.",
         "operationId": "get_keyword_insights_api_trends_insights_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -9390,7 +10320,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/credits/transactions": {
@@ -9402,6 +10337,11 @@
         "summary": "Get Transactions",
         "description": "Get user's transaction history.",
         "operationId": "get_transactions_api_credits_transactions_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -9505,7 +10445,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/credits/packages": {
@@ -9577,7 +10522,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/credits/estimate": {
@@ -9663,7 +10613,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/costs/project/{project_id}": {
@@ -9675,6 +10630,11 @@
         "summary": "Get Project Costs",
         "description": "Get cost summary for a specific project\n\nReturns aggregated token usage and costs across all runs for the project.",
         "operationId": "get_project_costs_api_costs_project__project_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "project_id",
@@ -9719,6 +10679,11 @@
         "summary": "Get Run Costs",
         "description": "Get detailed cost breakdown for a specific run\n\nReturns run-level token usage and per-post cost estimates.",
         "operationId": "get_run_costs_api_costs_run__run_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "run_id",
@@ -9763,6 +10728,11 @@
         "summary": "Get User Cost Summary",
         "description": "Get cost summary across all user's projects\n\nReturns aggregated costs, trends, and top spending projects.",
         "operationId": "get_user_cost_summary_api_costs_summary_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "days",
@@ -9812,6 +10782,11 @@
         "summary": "Get Research Costs",
         "description": "Get research cost summary for a client\n\nShows all research tools executed and their actual API costs vs business pricing.",
         "operationId": "get_research_costs_api_costs_research__client_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "client_id",
@@ -9886,7 +10861,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/assistant/context": {
@@ -9928,7 +10908,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/assistant/reset": {
@@ -9948,7 +10933,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/assistant/chat/stream": {
@@ -9988,7 +10978,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/assistant/conversations": {
@@ -9999,6 +10994,11 @@
         "summary": "List Conversations",
         "description": "List the current user's assistant conversations (most recent first).",
         "operationId": "list_conversations_api_assistant_conversations_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -10056,6 +11056,11 @@
         "summary": "Get Conversation",
         "description": "Get one conversation and its messages (ownership-checked).",
         "operationId": "get_conversation_api_assistant_conversations__conversation_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "conversation_id",
@@ -10097,6 +11102,11 @@
         "summary": "Delete Conversation",
         "description": "Soft-delete a conversation the current user owns.",
         "operationId": "delete_conversation_api_assistant_conversations__conversation_id__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "conversation_id",
@@ -10150,7 +11160,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -10194,7 +11209,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/settings/web-search/test": {
@@ -10240,7 +11260,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/settings/web-search/keys/{provider}": {
@@ -10252,6 +11277,11 @@
         "summary": "Delete Web Search Key",
         "description": "Delete the instance's stored API key for a provider (admins only).\n\nA deploy-time env key is not stored, so it is not deleted here; after the stored key\nis removed it applies again (shown as configured from the environment).\n\nArgs:\n    provider: \"brave\", \"tavily\" or \"serpapi\"",
         "operationId": "delete_web_search_key_api_settings_web_search_keys__provider__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "provider",
@@ -10311,7 +11341,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/database/status": {
@@ -10335,7 +11370,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/database/backup": {
@@ -10359,7 +11399,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/database/restore": {
@@ -10383,7 +11428,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/database/merge": {
@@ -10407,7 +11457,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/database/cleanup-backups": {
@@ -10431,7 +11486,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/cache/cache/stats": {
@@ -10454,7 +11514,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/cache/cache/clear": {
@@ -10475,7 +11540,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/cache/cache/pattern/{pattern}": {
@@ -10487,6 +11557,11 @@
         "summary": "Invalidate Cache Pattern",
         "description": "Invalidate cache entries matching a pattern (admin only).\n\nArgs:\n    pattern: Pattern to match (supports * wildcard)\n\nExample:\n    DELETE /api/cache/pattern/research_results:*",
         "operationId": "invalidate_cache_pattern_api_cache_cache_pattern__pattern__delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "pattern",
@@ -10540,7 +11615,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/metrics/metrics/endpoints": {
@@ -10561,7 +11641,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/metrics/metrics": {
@@ -10584,7 +11669,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/metrics/metrics/prometheus": {
@@ -10605,7 +11695,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stripe/config": {
@@ -10627,7 +11722,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stripe/checkout": {
@@ -10669,7 +11769,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stripe/payment-status/{session_id}": {
@@ -10680,6 +11785,11 @@
         "summary": "Get Payment Status",
         "description": "Poll payment status for a checkout session. Used by success page.",
         "operationId": "get_payment_status_api_stripe_payment_status__session_id__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -10758,7 +11868,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/stripe/portal": {
@@ -10800,7 +11915,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
       }
     },
     "/api/ops/render-webhook": {
@@ -10837,6 +11957,11 @@
         "summary": "Get Audit Stats",
         "description": "Return compliance dashboard aggregate stats.\n\nSuperusers see platform-wide totals. Regular users see only their own.\n``tz_offset_minutes`` is the caller's UTC offset so \"today\" is their local day.",
         "operationId": "get_audit_stats_api_audit_stats_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "tz_offset_minutes",
@@ -10884,6 +12009,11 @@
         "summary": "Export Audit Csv",
         "description": "Export filtered audit log as CSV for compliance reporting.",
         "operationId": "export_audit_csv_api_audit_export_csv_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "action_type",
@@ -11030,6 +12160,11 @@
         "summary": "Export Audit Json",
         "description": "Export filtered audit log as JSON for compliance reporting.",
         "operationId": "export_audit_json_api_audit_export_json_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "action_type",
@@ -11176,6 +12311,11 @@
         "summary": "List Audit Logs",
         "description": "Return paginated audit log entries for the current user.\n\nFilters: action_type, resource_type, status, date_from (ISO), date_to (ISO).\nAuthorization: Users see only their own entries.",
         "operationId": "list_audit_logs_api_audit__get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -21618,6 +22758,12 @@
         ],
         "title": "Platform",
         "description": "Social media and publishing platforms"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearerWith401": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   }

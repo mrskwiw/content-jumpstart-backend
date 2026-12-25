@@ -15,7 +15,7 @@ from backend.services.account_state import AccountExpiredError, require_access
 from backend.services.session_revocation_service import is_token_revoked
 from backend.services.verification_gate import email_verification_enforced
 from backend.utils.auth import decode_token, password_fingerprint
-from backend.utils.auth_cookies import ACCESS_COOKIE, MFA_COOKIE
+from backend.utils.auth_cookies import ACCESS_COOKIE, MFA_COOKIE, bearer_token_from_header
 
 
 class HTTPBearerWith401(HTTPBearer):
@@ -45,12 +45,18 @@ class HTTPBearerWith401(HTTPBearer):
 
 
 def _bearer_token(request: Request) -> Optional[str]:
-    """Return the Bearer token from the Authorization header, if any."""
-    header = request.headers.get("Authorization", "")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() == "bearer" and token.strip():
-        return token.strip()
-    return None
+    """Return the Bearer token from the Authorization header, if any.
+
+    Delegates to ``bearer_token_from_header``, the one parse rule the CSRF middleware
+    also uses for its "Authorization header present" skip.
+    """
+    return bearer_token_from_header(request.headers.get("Authorization"))
+
+
+# Declares the bearer security scheme in OpenAPI (so protected operations carry
+# ``security``). ``auto_error=False``: it never rejects; ``_bearer_token`` decides.
+# The scheme name matches the pre-AUTH-COOKIES contract, so openapi.json is unchanged.
+_bearer_scheme = HTTPBearer(auto_error=False, scheme_name="HTTPBearerWith401")
 
 
 def _not_authenticated() -> HTTPException:
@@ -61,11 +67,16 @@ def _not_authenticated() -> HTTPException:
     )
 
 
-async def get_request_token(request: Request) -> str:
+async def get_request_token(
+    request: Request,
+    _credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+) -> str:
     """Token source: Bearer header first, else the ``cj_at`` cookie.
 
-    Records ``request.state.auth_source`` (``"header"`` or ``"cookie"``) for the CSRF
-    check. Raises 401 ``Not authenticated`` when neither is present.
+    ``_credentials`` exists only to put the bearer scheme in OpenAPI; the header is
+    parsed by ``_bearer_token`` so a malformed one falls through to the cookie as before.
+    Records ``request.state.auth_source`` (``"header"`` or ``"cookie"``). Raises 401
+    ``Not authenticated`` when neither is present.
     """
     token = _bearer_token(request)
     if token:
@@ -78,8 +89,14 @@ async def get_request_token(request: Request) -> str:
     raise _not_authenticated()
 
 
-async def get_mfa_setup_token(request: Request) -> str:
-    """Token source for MFA enrolment: Bearer header, else ``cj_mfa``, else ``cj_at``."""
+async def get_mfa_setup_token(
+    request: Request,
+    _credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+) -> str:
+    """Token source for MFA enrolment: Bearer header, else ``cj_mfa``, else ``cj_at``.
+
+    ``_credentials`` only declares the bearer scheme in OpenAPI (see ``get_request_token``).
+    """
     token = _bearer_token(request)
     if token:
         request.state.auth_source = "header"

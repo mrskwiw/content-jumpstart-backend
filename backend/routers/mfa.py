@@ -18,6 +18,7 @@ from backend.services.mfa_service import mfa_service
 from backend.utils.auth import verify_password
 from backend.utils.auth_cookies import clear_mfa_cookie
 from backend.utils.logger import logger
+from backend.utils.no_store_route import NoStoreRoute
 from backend.utils.http_rate_limiter import (
     READ_LIMIT,
     get_user_id_or_ip,
@@ -25,7 +26,8 @@ from backend.utils.http_rate_limiter import (
     strict_limiter,
 )
 
-router = APIRouter()
+# AUTH-COOKIES R6: /enroll returns the TOTP secret; nothing here may be cached.
+router = APIRouter(route_class=NoStoreRoute)
 
 
 class MFAEnrollRequest(BaseModel):
