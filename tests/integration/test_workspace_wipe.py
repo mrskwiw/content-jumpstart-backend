@@ -39,6 +39,7 @@ from backend.models import (
 )
 from backend.services import data_privacy_service, workspace_wipe
 from backend.utils.auth import create_access_token, get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
 PHRASE = workspace_wipe.CONFIRM_PHRASE
@@ -910,7 +911,7 @@ class TestRestoreKeepsOldSessionsDead:
             },
         )
         assert login.status_code == 200, login.text
-        hdr = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        hdr = {"Authorization": f"Bearer {access_token_from_login(login)}"}
         assert client.get("/api/privacy/account/export", headers=hdr).status_code == 200
 
         now = datetime.now(timezone.utc) + timedelta(seconds=1)
