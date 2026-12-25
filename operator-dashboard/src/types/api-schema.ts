@@ -81,7 +81,9 @@ export interface paths {
         /**
          * Login
          * @description Login with email and password.
-         *     Returns access and refresh tokens.
+         *
+         *     Sets the session cookies (``cj_at``, ``cj_rt``, ``cj_csrf``) and returns
+         *     ``LoginResponse`` with no tokens in the body (AUTH-COOKIES).
          *
          *     Rate limits: 10/hour per (submitted email, client IP), 50/hour per submitted email
          *     across all IPs, and 30/hour per client IP across all emails. Second-factor code
@@ -233,8 +235,12 @@ export interface paths {
         put?: never;
         /**
          * Refresh Token
-         * @description Refresh access token using refresh token.
-         *     Returns new access and refresh tokens (without user data).
+         * @description Rotate the session: new access and refresh tokens into the cookies, 204 no body.
+         *
+         *     The refresh token comes from the ``cj_rt`` cookie, else from a body
+         *     ``refresh_token`` (the one-time upgrade of a legacy stored token). The old refresh
+         *     token is not revoked, as before. Any failure is 401 with the same details as
+         *     before, and clears the session cookies.
          *
          *     Rate limit: 100/hour per IP+user (normal operation)
          */
@@ -258,11 +264,15 @@ export interface paths {
          * Logout
          * @description Precise single-device logout (GAP-AUTH-03) — revokes exactly this session.
          *
-         *     This endpoint is **precise-only and never performs an account-wide cutoff**, so an
-         *     access bearer alone can't wipe every session here — that capability lives solely in
-         *     the explicit ``/logout-all``. It revokes the caller's current access token AND the
-         *     supplied ``refresh_token`` by jti, ending just this device while other devices keep
-         *     working. Both are required:
+         *     **Cookie callers** (no ``Authorization`` header): revoke the ``cj_at`` jti if valid
+         *     and the ``cj_rt`` jti if valid and for the same user, swallow every token error,
+         *     clear all four cookies and return 200.
+         *
+         *     **Bearer callers** keep the contract below. This endpoint is **precise-only and never
+         *     performs an account-wide cutoff**, so an access bearer alone can't wipe every session
+         *     here — that capability lives solely in the explicit ``/logout-all``. It revokes the
+         *     caller's current access token AND the supplied ``refresh_token`` by jti, ending just
+         *     this device while other devices keep working. Both are required:
          *
          *     * ``refresh_token`` must be supplied and belong to the caller (else 400) — otherwise
          *       the long-lived refresh credential would outlive logout.
@@ -300,6 +310,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Me
+         * @description Return the signed-in user (cookie or Bearer); 401 when not signed in.
+         *
+         *     The browser can no longer see its token, so the frontend asks here on load whether
+         *     it has a session (AUTH-COOKIES §7.3).
+         */
+        get: operations["read_me_api_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/register": {
         parameters: {
             query?: never;
@@ -311,7 +344,10 @@ export interface paths {
         put?: never;
         /**
          * Register User
-         * @description Register a new user and return authentication tokens.
+         * @description Register a new user and return ``LoginResponse`` (no tokens in the body).
+         *
+         *     Session cookies are set only when the new account is active: an inactive one
+         *     (TR-023) would get a session every request rejects.
          *
          *     SECURITY (TR-023): Admin-only registration recommended for internal tools.
          *     To enable admin-only mode, uncomment the admin authentication check below.
@@ -7556,6 +7592,21 @@ export interface components {
             totp_code?: string | null;
         };
         /**
+         * LoginResponse
+         * @description Body of login and register (AUTH-COOKIES, spec §7.3).
+         *
+         *     Tokens never appear in the body: the session travels in the httpOnly ``cj_at`` /
+         *     ``cj_rt`` cookies (and ``cj_mfa`` for an MFA setup), with ``cj_csrf`` readable by JS.
+         */
+        LoginResponse: {
+            user: components["schemas"]["UserResponse"];
+            /**
+             * Mfa Setup Required
+             * @default false
+             */
+            mfa_setup_required: boolean;
+        };
+        /**
          * LogoutRequest
          * @description Schema for server-side logout (GAP-AUTH-03).
          *
@@ -8257,26 +8308,13 @@ export interface components {
         };
         /**
          * RefreshTokenRequest
-         * @description Schema for refresh token request
+         * @description Body of ``/refresh`` for the one-time upgrade of a legacy stored refresh token.
+         *
+         *     Browsers normally send no body: the refresh token comes from the ``cj_rt`` cookie.
          */
         RefreshTokenRequest: {
             /** Refresh Token */
             refresh_token: string;
-        };
-        /**
-         * RefreshTokenResponse
-         * @description Schema for refresh token response (does not include user)
-         */
-        RefreshTokenResponse: {
-            /** Access Token */
-            access_token: string;
-            /** Refresh Token */
-            refresh_token: string;
-            /**
-             * Token Type
-             * @default bearer
-             */
-            token_type: string;
         };
         /**
          * RegenerateInput
@@ -9215,29 +9253,6 @@ export interface components {
             results_count?: number | null;
         };
         /**
-         * TokenResponse
-         * @description Schema for token response
-         */
-        TokenResponse: {
-            /** Access Token */
-            access_token: string;
-            /** Refresh Token */
-            refresh_token: string;
-            /**
-             * Token Type
-             * @default bearer
-             */
-            token_type: string;
-            user: components["schemas"]["UserResponse"];
-            /**
-             * Mfa Setup Required
-             * @default false
-             */
-            mfa_setup_required: boolean;
-            /** Mfa Setup Token */
-            mfa_setup_token?: string | null;
-        };
-        /**
          * ToolPrerequisiteStatus
          * @description Prerequisite status for a single tool
          */
@@ -9696,7 +9711,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenResponse"];
+                    "application/json": components["schemas"]["LoginResponse"];
                 };
             };
             /** @description Validation Error */
@@ -9882,20 +9897,25 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["RefreshTokenRequest"];
+                "application/json": components["schemas"]["RefreshTokenRequest"] | null;
             };
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["RefreshTokenResponse"];
+                content?: never;
+            };
+            /** @description Missing or invalid refresh token; cookies cleared */
+            401: {
+                headers: {
+                    [name: string]: unknown;
                 };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -9915,9 +9935,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["LogoutRequest"];
+                "application/json": components["schemas"]["LogoutRequest"] | null;
             };
         };
         responses: {
@@ -9961,6 +9981,26 @@ export interface operations {
             };
         };
     };
+    read_me_api_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+        };
+    };
     register_user_api_auth_register_post: {
         parameters: {
             query?: never;
@@ -9980,7 +10020,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenResponse"];
+                    "application/json": components["schemas"]["LoginResponse"];
                 };
             };
             /** @description Validation Error */

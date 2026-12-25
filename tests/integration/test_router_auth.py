@@ -77,9 +77,10 @@ class TestLoginEndpoint:
 
         assert response.status_code == 200
         data = response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
-        assert data["token_type"] == "bearer"
+        # AUTH-COOKIES: tokens are cookies only; the body is LoginResponse.
+        assert set(data) == {"user", "mfa_setup_required"}
+        assert access_token_from_login(response)
+        assert refresh_token_from_login(response)
         assert "user" in data
         assert data["user"]["email"] == "test@example.com"
 
@@ -199,11 +200,11 @@ class TestRefreshTokenEndpoint:
             json={"refresh_token": refresh_token},
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
-        assert data["token_type"] == "bearer"
+        # AUTH-COOKIES: 204 with an empty body; the new pair is in the cookies.
+        assert response.status_code == 204
+        assert response.content == b""
+        assert access_token_from_login(response)
+        assert refresh_token_from_login(response)
 
     def test_refresh_token_invalid(self, client):
         """Test refreshing with invalid token"""

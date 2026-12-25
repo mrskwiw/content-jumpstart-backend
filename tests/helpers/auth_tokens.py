@@ -1,8 +1,8 @@
-"""Cookie-aware readers for login tokens (AUTH-COOKIES).
+"""Readers for login tokens (AUTH-COOKIES).
 
-Login tokens move from the JSON body into ``cj_at`` / ``cj_rt`` cookies. These helpers
-read the cookie when present and fall back to the body, so tests work before and after
-the server stops returning tokens in the body. The body fallback is removed in Task 3.
+Login, register and refresh return their tokens only in the ``cj_at`` / ``cj_rt``
+cookies, never in the JSON body. These helpers read them from a response's cookies
+(raising ``KeyError`` when absent) so tests can still call the API with a Bearer header.
 """
 
 from typing import Protocol
@@ -18,27 +18,27 @@ class _Poster(Protocol):
     def post(self, url: str, **kwargs: object) -> httpx.Response: ...
 
 
-def _token_from_login(response: httpx.Response, cookie: str, body_key: str) -> str:
+def _token_from_login(response: httpx.Response, cookie: str) -> str:
     value = response.cookies.get(cookie)
-    if value:
-        return value
-    return str(response.json()[body_key])
+    if not value:
+        raise KeyError(f"response set no {cookie} cookie (status {response.status_code})")
+    return value
 
 
 def access_token_from_login(response: httpx.Response) -> str:
     """Return the access token of a login/register/refresh response.
 
-    Reads the ``cj_at`` cookie, else ``response.json()["access_token"]``.
+    Reads the ``cj_at`` cookie; raises ``KeyError`` when the response set none.
     """
-    return _token_from_login(response, ACCESS_COOKIE, "access_token")
+    return _token_from_login(response, ACCESS_COOKIE)
 
 
 def refresh_token_from_login(response: httpx.Response) -> str:
     """Return the refresh token of a login/register/refresh response.
 
-    Reads the ``cj_rt`` cookie, else ``response.json()["refresh_token"]``.
+    Reads the ``cj_rt`` cookie; raises ``KeyError`` when the response set none.
     """
-    return _token_from_login(response, REFRESH_COOKIE, "refresh_token")
+    return _token_from_login(response, REFRESH_COOKIE)
 
 
 def bearer(token: str) -> dict[str, str]:

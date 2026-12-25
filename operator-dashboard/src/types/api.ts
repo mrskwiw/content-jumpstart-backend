@@ -8,35 +8,23 @@ export interface User {
   updatedAt?: string;
 }
 
-export interface AuthTokens {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-}
-
 export interface LoginRequest {
   email: string;
   password: string;
   totp_code?: string;
 }
 
+/**
+ * Body of `POST /api/auth/login` and `/register` (backend `LoginResponse`).
+ * Tokens are never in the body: the session lives in httpOnly cookies (AUTH-COOKIES).
+ */
 export interface LoginResponse {
   user: User;
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
   mfa_setup_required?: boolean;
-  mfa_setup_token?: string;
 }
 
 export interface RefreshTokenRequest {
   refresh_token: string;
-}
-
-export interface RefreshTokenResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
 }
 
 export interface ApiError {

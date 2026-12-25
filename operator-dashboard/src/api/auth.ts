@@ -1,13 +1,10 @@
 import apiClient from './client';
-import type { User, LoginRequest, LoginResponse, RefreshTokenResponse } from '@/types/api';
+import type { User, LoginRequest, LoginResponse } from '@/types/api';
 
 // Backend response type — backend UserResponse uses alias_generator (camelCase)
+// Tokens are not in the body: the session is set as httpOnly cookies (AUTH-COOKIES).
 interface BackendLoginResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
   mfa_setup_required?: boolean;
-  mfa_setup_token?: string;
   user: {
     id: string;
     email: string;
@@ -24,12 +21,9 @@ export const authApi = {
     const { data, status, headers } = await apiClient.post<BackendLoginResponse>('/api/auth/login', credentials);
 
     const contentType = headers['content-type'] || headers['Content-Type'] || '';
-    const hasTokens =
-      typeof data?.access_token === 'string' &&
-      typeof data?.refresh_token === 'string' &&
-      typeof data?.user === 'object';
+    const hasUser = typeof data?.user === 'object' && data.user !== null;
 
-    if (!hasTokens) {
+    if (!hasUser) {
       const snippet = JSON.stringify(data ?? {}, null, 0).slice(0, 120);
       throw new Error(
         `Login failed: unexpected response (status ${status}, content-type ${contentType}). Payload preview: ${snippet}`
@@ -48,20 +42,20 @@ export const authApi = {
     };
 
     return {
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      token_type: data.token_type,
       mfa_setup_required: data.mfa_setup_required,
-      mfa_setup_token: data.mfa_setup_token,
       user,
     };
   },
 
-  refresh: async (refreshToken: string): Promise<RefreshTokenResponse> => {
-    const { data } = await apiClient.post<RefreshTokenResponse>('/api/auth/refresh', {
+  /**
+   * Rotate the session. The server answers 204 and sets the new tokens as cookies.
+   *
+   * @param refreshToken - a legacy stored refresh token, sent in the body.
+   */
+  refresh: async (refreshToken: string): Promise<void> => {
+    await apiClient.post('/api/auth/refresh', {
       refresh_token: refreshToken,
     });
-    return data;
   },
 
   changePassword: async (

@@ -67,8 +67,9 @@ class TestAuthenticationWorkflow:
 
         assert response.status_code == 200
         data = response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
+        assert "access_token" not in data  # AUTH-COOKIES: tokens are cookies only
+        assert access_token_from_login(response)
+        assert refresh_token_from_login(response)
         assert data["user"]["email"] == "e2e@example.com"
 
     def test_login_invalid_credentials(self, client, test_user):
@@ -113,10 +114,9 @@ class TestAuthenticationWorkflow:
             json={"refresh_token": refresh_token},
         )
 
-        assert refresh_response.status_code == 200
-        data = refresh_response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
+        assert refresh_response.status_code == 204
+        assert access_token_from_login(refresh_response)
+        assert refresh_token_from_login(refresh_response)
 
 
 class TestClientManagementWorkflow:

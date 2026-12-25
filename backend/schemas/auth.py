@@ -167,22 +167,24 @@ class UserResponse(BaseModel):
         return value.isoformat()
 
 
-class TokenResponse(BaseModel):
-    """Schema for token response"""
+class LoginResponse(BaseModel):
+    """Body of login and register (AUTH-COOKIES, spec §7.3).
 
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
-    user: UserResponse  # Include user data in login response
-    # Set when a policy-required account has not yet configured MFA.
-    # mfa_setup_token is a 15-min limited token accepted ONLY by /mfa/enroll.
-    # access_token and refresh_token will be empty strings in this case.
+    Tokens never appear in the body: the session travels in the httpOnly ``cj_at`` /
+    ``cj_rt`` cookies (and ``cj_mfa`` for an MFA setup), with ``cj_csrf`` readable by JS.
+    """
+
+    user: UserResponse
+    # Set when a policy-required account has not yet configured MFA; the limited
+    # setup token is then in the ``cj_mfa`` cookie, accepted only by /mfa/enroll.
     mfa_setup_required: bool = False
-    mfa_setup_token: Optional[str] = None
 
 
 class RefreshTokenRequest(BaseModel):
-    """Schema for refresh token request"""
+    """Body of ``/refresh`` for the one-time upgrade of a legacy stored refresh token.
+
+    Browsers normally send no body: the refresh token comes from the ``cj_rt`` cookie.
+    """
 
     refresh_token: str
 
@@ -207,14 +209,6 @@ class ResendVerificationRequest(BaseModel):
     """Schema for requesting a fresh email-verification link (GAP-AUTH-02)."""
 
     email: EmailStr
-
-
-class RefreshTokenResponse(BaseModel):
-    """Schema for refresh token response (does not include user)"""
-
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
 
 
 class UserStatsResponse(BaseModel):

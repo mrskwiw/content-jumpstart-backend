@@ -44,9 +44,6 @@ class HTTPBearerWith401(HTTPBearer):
         return result
 
 
-security = HTTPBearerWith401()
-
-
 def _bearer_token(request: Request) -> Optional[str]:
     """Return the Bearer token from the Authorization header, if any."""
     header = request.headers.get("Authorization", "")

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, HTTPException, Response
 
 from backend.models import User
 from backend.routers.auth import register_user, resend_verification, verify_email
@@ -63,6 +63,7 @@ async def test_register_schedules_verification_email():
     ):
         resp = await _register(
             MagicMock(),
+            Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
             UserCreate(email="user@example.com", password=STRONG, full_name="Test User"),
             bg,
             MagicMock(),
@@ -77,9 +78,15 @@ async def test_register_schedules_verification_email():
 @pytest.mark.asyncio
 async def test_resend_schedules_for_unverified():
     bg = BackgroundTasks()
-    with patch("backend.routers.auth.crud.get_user_by_email", return_value=_user(verified=False)):
+    with patch(
+        "backend.routers.auth.crud.get_user_by_email",
+        return_value=_user(verified=False),
+    ):
         resp = await _resend(
-            MagicMock(), ResendVerificationRequest(email="user@example.com"), bg, MagicMock()
+            MagicMock(),
+            ResendVerificationRequest(email="user@example.com"),
+            bg,
+            MagicMock(),
         )
     assert resp["status"] == "success"
     assert len(bg.tasks) == 1
@@ -90,7 +97,10 @@ async def test_resend_no_email_for_already_verified():
     bg = BackgroundTasks()
     with patch("backend.routers.auth.crud.get_user_by_email", return_value=_user(verified=True)):
         await _resend(
-            MagicMock(), ResendVerificationRequest(email="user@example.com"), bg, MagicMock()
+            MagicMock(),
+            ResendVerificationRequest(email="user@example.com"),
+            bg,
+            MagicMock(),
         )
     assert len(bg.tasks) == 0  # nothing to verify → no send
 
@@ -100,7 +110,10 @@ async def test_resend_no_email_for_unknown():
     bg = BackgroundTasks()
     with patch("backend.routers.auth.crud.get_user_by_email", return_value=None):
         resp = await _resend(
-            MagicMock(), ResendVerificationRequest(email="nobody@example.com"), bg, MagicMock()
+            MagicMock(),
+            ResendVerificationRequest(email="nobody@example.com"),
+            bg,
+            MagicMock(),
         )
     assert resp["status"] == "success"  # generic (no enumeration)
     assert len(bg.tasks) == 0

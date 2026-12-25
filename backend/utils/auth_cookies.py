@@ -14,6 +14,7 @@ host-only (no ``Domain``).
 import logging
 import os
 import secrets
+from typing import Literal
 
 from starlette.responses import Response
 
@@ -32,7 +33,7 @@ _REFRESH_PATH = "/api/auth"
 _CSRF_PATH = "/"
 _MFA_PATH = "/api/mfa"
 _MFA_MAX_AGE = 900
-_SAMESITE = "lax"
+_SAMESITE: Literal["lax"] = "lax"
 
 
 def cookie_secure() -> bool:
@@ -97,15 +98,37 @@ def set_mfa_cookie(response: Response, token: str) -> None:
     )
 
 
-def clear_auth_cookies(response: Response) -> None:
-    """Expire all four auth cookies, each with the path it was set with."""
+def clear_mfa_cookie(response: Response) -> None:
+    """Expire only ``cj_mfa`` (after enrolment, or when a full session replaces it)."""
+    response.delete_cookie(
+        MFA_COOKIE,
+        path=_MFA_PATH,
+        secure=cookie_secure(),
+        httponly=True,
+        samesite=_SAMESITE,
+    )
+
+
+def _expire(response: Response, cookies: tuple[tuple[str, str, bool], ...]) -> None:
     secure = cookie_secure()
-    for name, path, httponly in (
-        (ACCESS_COOKIE, _ACCESS_PATH, True),
-        (REFRESH_COOKIE, _REFRESH_PATH, True),
-        (CSRF_COOKIE, _CSRF_PATH, False),
-        (MFA_COOKIE, _MFA_PATH, True),
-    ):
+    for name, path, httponly in cookies:
         response.delete_cookie(
             name, path=path, secure=secure, httponly=httponly, samesite=_SAMESITE
         )
+
+
+_SESSION_COOKIES: tuple[tuple[str, str, bool], ...] = (
+    (ACCESS_COOKIE, _ACCESS_PATH, True),
+    (REFRESH_COOKIE, _REFRESH_PATH, True),
+    (CSRF_COOKIE, _CSRF_PATH, False),
+)
+
+
+def clear_session_cookies(response: Response) -> None:
+    """Expire ``cj_at``, ``cj_rt`` and ``cj_csrf`` (a failed refresh), leaving ``cj_mfa``."""
+    _expire(response, _SESSION_COOKIES)
+
+
+def clear_auth_cookies(response: Response) -> None:
+    """Expire all four auth cookies, each with the path it was set with."""
+    _expire(response, _SESSION_COOKIES + ((MFA_COOKIE, _MFA_PATH, True),))

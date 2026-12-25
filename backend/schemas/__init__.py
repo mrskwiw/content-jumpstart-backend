@@ -5,7 +5,7 @@ Pydantic schemas for API validation.
 from .auth import (
     LoginRequest,
     RefreshTokenRequest,
-    TokenResponse,
+    LoginResponse,
     UserCreate,
     UserUpdate,
     UserResponse,
@@ -69,7 +69,7 @@ __all__ = [
     "BriefUpdate",
     "BriefResponse",
     "LoginRequest",
-    "TokenResponse",
+    "LoginResponse",
     "RefreshTokenRequest",
     "UserCreate",
     "UserUpdate",

@@ -4,7 +4,7 @@ MFA (Multi-Factor Authentication) Router - TR-008
 Endpoints for MFA enrollment, verification, and management.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from backend.middleware.auth_dependency import (
 from backend.models import User
 from backend.services.mfa_service import mfa_service
 from backend.utils.auth import verify_password
+from backend.utils.auth_cookies import clear_mfa_cookie
 from backend.utils.logger import logger
 from backend.utils.http_rate_limiter import (
     READ_LIMIT,
@@ -63,6 +64,7 @@ class MFAStatusResponse(BaseModel):
 @standard_limiter.limit("5/hour")
 async def enroll_mfa(
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user_for_mfa_setup),
 ):
@@ -86,6 +88,8 @@ async def enroll_mfa(
     db.commit()
 
     logger.info(f"MFA enrollment started for user {current_user.email}")
+    # AUTH-COOKIES §7.3: the one-shot setup cookie is spent once enrolment succeeds.
+    clear_mfa_cookie(response)
 
     return MFAEnrollResponse(
         secret=secret,

@@ -10,6 +10,8 @@ import pytest
 from pathlib import Path
 import sys
 
+from tests.helpers.auth_tokens import access_token_from_login
+
 # Add project root to path
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
@@ -25,8 +27,9 @@ class TestAuthenticationFlow:
         )
         assert response.status_code == 200
         data = response.json()
-        assert "access_token" in data
-        assert data["token_type"] == "bearer"
+        assert "access_token" not in data  # AUTH-COOKIES: the token is a cookie
+        assert "token_type" not in data
+        assert access_token_from_login(response)
 
     def test_login_invalid_password(self, client, test_user):
         """Test login with wrong password"""

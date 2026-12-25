@@ -15,7 +15,7 @@ single-use ``pv`` mechanism is genuinely verified.
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, HTTPException, Response
 
 from backend.routers.auth import forgot_password, reset_password
 from backend.schemas.auth import ForgotPasswordRequest, ResetPasswordRequest
@@ -110,6 +110,7 @@ async def test_reset_password_happy_path():
     with patch("backend.routers.auth.crud.get_user", return_value=user):
         resp = await _reset(
             MagicMock(),
+            Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
             ResetPasswordRequest(token=token, new_password=NEW_PASSWORD),
             db,
         )
@@ -129,6 +130,7 @@ async def test_reset_password_is_single_use():
     with patch("backend.routers.auth.crud.get_user", return_value=user):
         await _reset(
             MagicMock(),
+            Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
             ResetPasswordRequest(token=token, new_password=NEW_PASSWORD),
             db,
         )
@@ -137,6 +139,7 @@ async def test_reset_password_is_single_use():
         with pytest.raises(HTTPException) as ei:
             await _reset(
                 MagicMock(),
+                Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
                 ResetPasswordRequest(
                     token=token, new_password="ThirdPass789"  # pragma: allowlist secret
                 ),
@@ -153,6 +156,7 @@ async def test_reset_password_rejects_malformed_token():
         with pytest.raises(HTTPException) as ei:
             await _reset(
                 MagicMock(),
+                Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
                 ResetPasswordRequest(token="not-a-jwt", new_password=NEW_PASSWORD),
                 db,
             )
@@ -170,6 +174,7 @@ async def test_reset_password_rejects_wrong_token_type():
         with pytest.raises(HTTPException) as ei:
             await _reset(
                 MagicMock(),
+                Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
                 ResetPasswordRequest(token=access, new_password=NEW_PASSWORD),
                 db,
             )
@@ -185,6 +190,7 @@ async def test_reset_password_rejects_inactive_user():
         with pytest.raises(HTTPException) as ei:
             await _reset(
                 MagicMock(),
+                Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
                 ResetPasswordRequest(token=token, new_password=NEW_PASSWORD),
                 db,
             )
@@ -200,6 +206,7 @@ async def test_reset_password_rejects_reuse_of_current_password():
         with pytest.raises(HTTPException) as ei:
             await _reset(
                 MagicMock(),
+                Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
                 ResetPasswordRequest(token=token, new_password=OLD_PASSWORD),
                 db,
             )
@@ -223,6 +230,7 @@ async def test_reset_password_enforces_password_policy():
         with pytest.raises(HTTPException) as ei:
             await _reset(
                 MagicMock(),
+                Response(),  # AUTH-COOKIES: the route sets/clears cookies on it
                 ResetPasswordRequest(token=token, new_password=NEW_PASSWORD),
                 db,
             )

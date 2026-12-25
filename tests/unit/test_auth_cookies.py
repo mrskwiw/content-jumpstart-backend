@@ -29,6 +29,8 @@ from backend.utils.auth_cookies import (
     MFA_COOKIE,
     REFRESH_COOKIE,
     clear_auth_cookies,
+    clear_mfa_cookie,
+    clear_session_cookies,
     cookie_secure,
     set_mfa_cookie,
     set_session_cookies,
@@ -121,6 +123,16 @@ def test_clear_auth_cookies_all_four() -> None:
     assert cookies["cj_rt"]["path"] == "/api/auth"
     assert cookies["cj_csrf"]["path"] == "/"
     assert cookies["cj_mfa"]["path"] == "/api/mfa"
+
+
+def test_clear_mfa_cookie_only_mfa() -> None:
+    resp = Response()
+    clear_mfa_cookie(resp)
+    cookies = _parse(resp)
+    assert set(cookies) == {"cj_mfa"}
+    assert cookies["cj_mfa"]["max-age"] == "0"
+    assert cookies["cj_mfa"]["path"] == "/api/mfa"
+    assert {"httponly", "secure"} <= set(cookies["cj_mfa"])
 
 
 def test_cookie_secure_cannot_be_disabled_on_render(
@@ -249,3 +261,13 @@ def test_mfa_setup_neither_is_401(app_client) -> None:
     r = app_client.get("/mfa-who")
     assert r.status_code == 401
     assert r.json()["detail"] == NO_AUTH_DETAIL
+
+
+def test_clear_session_cookies_leaves_mfa() -> None:
+    resp = Response()
+    clear_session_cookies(resp)
+    cookies = _parse(resp)
+    assert set(cookies) == {"cj_at", "cj_rt", "cj_csrf"}
+    assert all(c["max-age"] == "0" for c in cookies.values())
+    assert cookies["cj_rt"]["path"] == "/api/auth"
+    assert "httponly" not in cookies["cj_csrf"]

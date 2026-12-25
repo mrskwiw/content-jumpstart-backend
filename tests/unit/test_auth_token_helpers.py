@@ -1,4 +1,4 @@
-"""Tests for the cookie-aware login-token helpers (AUTH-COOKIES Task 2)."""
+"""Tests for the cookie login-token helpers (AUTH-COOKIES Tasks 2-3)."""
 
 import httpx
 import pytest
@@ -26,8 +26,10 @@ def test_access_token_prefers_cookie() -> None:
     assert access_token_from_login(resp) == "cookie-at"
 
 
-def test_access_token_falls_back_to_body() -> None:
-    assert access_token_from_login(_response({"access_token": "body-at"})) == "body-at"
+def test_access_token_ignores_body() -> None:
+    # Task 3: no body fallback — tokens only ever come from the cookies now.
+    with pytest.raises(KeyError):
+        access_token_from_login(_response({"access_token": "body-at"}))
 
 
 def test_refresh_token_prefers_cookie() -> None:
@@ -35,8 +37,9 @@ def test_refresh_token_prefers_cookie() -> None:
     assert refresh_token_from_login(resp) == "cookie-rt"
 
 
-def test_refresh_token_falls_back_to_body() -> None:
-    assert refresh_token_from_login(_response({"refresh_token": "body-rt"})) == "body-rt"
+def test_refresh_token_ignores_body() -> None:
+    with pytest.raises(KeyError):
+        refresh_token_from_login(_response({"refresh_token": "body-rt"}))
 
 
 def test_missing_token_raises() -> None:
@@ -55,7 +58,7 @@ def test_login_bearer_posts_login_and_returns_header() -> None:
         def post(self, url: str, **kwargs: object) -> httpx.Response:
             seen["url"] = url
             seen["kwargs"] = kwargs
-            return _response({"access_token": "tok"})
+            return _response({}, {"cj_at": "tok"})
 
     headers = login_bearer(FakeClient(), "a@b.com", "pw")  # type: ignore[arg-type]
     assert headers == {"Authorization": "Bearer tok"}

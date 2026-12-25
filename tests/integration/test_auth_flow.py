@@ -103,19 +103,21 @@ class TestUserRegistration:
 
     def test_register_new_user(self, client, db_session, valid_registration_payload):
         """
-        Registering with a valid payload should succeed and return token + user info.
+        Registering with a valid payload should succeed and return the user info.
 
-        The endpoint returns 201 with access_token, refresh_token, and a user object
-        containing id, email, full_name, and is_active.
+        AUTH-COOKIES: the endpoint returns 201 with a user object (id, email,
+        full_name, is_active) and no tokens in the body; an active account gets its
+        tokens in the cj_at / cj_rt cookies.
         """
         response = client.post("/api/auth/register", json=valid_registration_payload)
 
         assert response.status_code == 201
         data = response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
-        assert isinstance(data["access_token"], str)
-        assert len(data["access_token"]) > 0
+        assert "access_token" not in data
+        assert "refresh_token" not in data
+        if data["user"].get("isActive", data["user"].get("is_active")):
+            assert access_token_from_login(response)
+            assert refresh_token_from_login(response)
 
         # User object may use camelCase due to alias_generator
         user = data.get("user", {})
@@ -206,8 +208,8 @@ class TestUserLogin:
 
     def test_login_valid_credentials(self, client, test_user):
         """
-        Logging in with correct email and password should return 200 and
-        include both access_token and refresh_token in the response body.
+        Logging in with correct email and password should return 200 and set
+        both tokens as cookies (AUTH-COOKIES), never in the response body.
         """
         response = client.post(
             "/api/auth/login",
@@ -219,8 +221,10 @@ class TestUserLogin:
 
         assert response.status_code == 200
         data = response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
+        assert "access_token" not in data
+        assert "refresh_token" not in data
+        assert access_token_from_login(response)
+        assert refresh_token_from_login(response)
 
     def test_login_invalid_password_returns_401(self, client, test_user):
         """
@@ -344,11 +348,10 @@ class TestTokenRefresh:
             json={"refresh_token": refresh_token},
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert "access_token" in data
-        assert isinstance(data["access_token"], str)
-        assert len(data["access_token"]) > 0
+        # AUTH-COOKIES: 204, empty body, new tokens in the cookies.
+        assert response.status_code == 204
+        assert response.content == b""
+        assert access_token_from_login(response)
 
     def test_refresh_invalid_token_returns_401(self, client, db_session):
         """
@@ -371,8 +374,8 @@ class TestTokenRefresh:
 
     def test_refresh_returns_new_token_pair(self, client, test_user):
         """
-        The refresh response should contain both access_token and refresh_token,
-        allowing clients to replace their stored token pair atomically.
+        The refresh response should set both new tokens as cookies (AUTH-COOKIES),
+        so the browser replaces its token pair atomically.
         """
         login_resp = client.post(
             "/api/auth/login",
@@ -388,10 +391,9 @@ class TestTokenRefresh:
             json={"refresh_token": original_refresh},
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert "access_token" in data
-        assert "refresh_token" in data
+        assert response.status_code == 204
+        assert access_token_from_login(response)
+        assert refresh_token_from_login(response) != original_refresh
 
     def test_refresh_using_access_token_returns_401(self, client, test_user):
         """

@@ -8,6 +8,7 @@ import pytest
 from backend.models import User
 from backend.services.mfa_service import MFAService
 from backend.utils.auth import create_access_token, get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 _PW = "StrongPassw0rd!"  # pragma: allowlist secret
 
@@ -117,7 +118,7 @@ def test_login_requires_a_code_once_enrolled(db_session, client):
 
     ok = _login(client, "mfa4@example.com", pyotp.TOTP(secret).now())
     assert ok.status_code == 200, ok.text
-    assert ok.json()["access_token"]
+    assert access_token_from_login(ok)
 
 
 def test_login_accepts_a_backup_code_exactly_once(db_session, client):

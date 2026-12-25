@@ -22,9 +22,6 @@ describe('AuthContext', () => {
   };
 
   const mockLoginResponse: LoginResponse = {
-    access_token: 'test_access_token',
-    refresh_token: 'test_refresh_token',
-    token_type: 'bearer',
     user: mockUser,
   };
 
@@ -100,7 +97,7 @@ describe('AuthContext', () => {
   });
 
   describe('login', () => {
-    it('should login successfully and store tokens', async () => {
+    it('should login successfully and store only the user (tokens are cookies)', async () => {
       mockedAuthApi.login.mockResolvedValue(mockLoginResponse);
 
       const { result } = renderHook(() => useAuth(), {
@@ -123,8 +120,8 @@ describe('AuthContext', () => {
       expect(mockedAuthApi.login).toHaveBeenCalledWith(credentials);
       expect(result.current.user).toEqual(mockUser);
       expect(result.current.isAuthenticated).toBe(true);
-      expect(localStorage.getItem('access_token')).toBe('test_access_token');
-      expect(localStorage.getItem('refresh_token')).toBe('test_refresh_token');
+      expect(localStorage.getItem('access_token')).toBeNull();
+      expect(localStorage.getItem('refresh_token')).toBeNull();
       expect(localStorage.getItem('user')).toBe(JSON.stringify(mockUser));
     });
 
@@ -143,10 +140,10 @@ describe('AuthContext', () => {
       expect(queryClient.getQueryData(['projects'])).toBeUndefined();
     });
 
-    it('should throw error if login response is missing access_token', async () => {
+    it('should throw error if login response is missing the user', async () => {
       mockedAuthApi.login.mockResolvedValue({
         ...mockLoginResponse,
-        access_token: undefined as unknown as string,
+        user: undefined as unknown as User,
       });
 
       const { result } = renderHook(() => useAuth(), {

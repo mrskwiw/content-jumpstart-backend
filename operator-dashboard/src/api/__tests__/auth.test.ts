@@ -20,9 +20,8 @@ describe('Auth API', () => {
     it('should login successfully', async () => {
       const mockResponse = {
         data: {
-          access_token: 'token',
-          refresh_token: 'refresh',
-          token_type: 'bearer',
+          // AUTH-COOKIES: the tokens are httpOnly cookies, never in the body.
+          mfa_setup_required: false,
           user: {
             id: 'user-1',
             email: 'test@example.com',
@@ -48,8 +47,8 @@ describe('Auth API', () => {
         password: 'password123',
       });
 
-      expect(result.access_token).toBe('token');
-      expect(result.refresh_token).toBe('refresh');
+      expect(result).not.toHaveProperty('access_token');
+      expect(result).not.toHaveProperty('refresh_token');
       expect(result.user.email).toBe('test@example.com');
     });
   });
@@ -117,12 +116,8 @@ describe('Auth API', () => {
 
   describe('refresh', () => {
     it('should refresh access token', async () => {
-      const mockResponse = {
-        data: {
-          access_token: 'new-token',
-          token_type: 'bearer',
-        },
-      };
+      // AUTH-COOKIES: 204 with an empty body; the new tokens are cookies.
+      const mockResponse = { data: '', status: 204 };
 
       mockedApiClient.post.mockResolvedValue(mockResponse as unknown as AxiosResponse);
 
@@ -132,7 +127,7 @@ describe('Auth API', () => {
         refresh_token: 'old-refresh-token',
       });
 
-      expect(result.access_token).toBe('new-token');
+      expect(result).toBeUndefined();
     });
   });
 });

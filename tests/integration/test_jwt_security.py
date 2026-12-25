@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login, refresh_token_from_login
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +198,7 @@ class TestLoginSecurity:
     def test_valid_login_returns_access_and_refresh_tokens(
         self, http_client, db_session, registered_user
     ):
-        """Baseline: a valid login should return access_token and refresh_token."""
+        """Baseline: a valid login sets the access and refresh cookies (AUTH-COOKIES)."""
         resp = http_client.post(
             "/api/auth/login",
             json={
@@ -209,9 +210,10 @@ class TestLoginSecurity:
             resp.status_code == 200
         ), f"Expected 200 for valid login, got {resp.status_code}: {resp.text}"
         data = resp.json()
-        assert "access_token" in data, "Response must include access_token"
-        assert "refresh_token" in data, "Response must include refresh_token"
-        assert data["access_token"], "access_token must not be empty"
+        assert "access_token" not in data, "Tokens must not appear in the body"
+        assert "refresh_token" not in data, "Tokens must not appear in the body"
+        assert access_token_from_login(resp), "cj_at must not be empty"
+        assert refresh_token_from_login(resp), "cj_rt must not be empty"
 
 
 if __name__ == "__main__":

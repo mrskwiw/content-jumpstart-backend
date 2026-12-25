@@ -55,11 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!refreshToken) return;
 
       try {
-        const data = await authApi.refresh(refreshToken);
-        localStorage.setItem('access_token', data.access_token);
-        if (data.refresh_token) {
-          localStorage.setItem('refresh_token', data.refresh_token);
-        }
+        await authApi.refresh(refreshToken);
         lastRefreshRef.current = now;
       } catch {
         // Refresh failed silently — the 401 interceptor in client.ts will handle
@@ -85,13 +81,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         );
       }
 
-      if (!response?.access_token || !response?.refresh_token || !response?.user) {
-        throw new Error('Login failed: response missing credentials or user data.');
+      if (!response?.user) {
+        throw new Error('Login failed: response missing user data.');
       }
 
-      // Store tokens and user
-      localStorage.setItem('access_token', response.access_token);
-      localStorage.setItem('refresh_token', response.refresh_token);
+      // The tokens are httpOnly cookies now; only the user is stored.
       localStorage.setItem('user', JSON.stringify(response.user));
 
       // Drop any cached query data from a prior session before the new user's

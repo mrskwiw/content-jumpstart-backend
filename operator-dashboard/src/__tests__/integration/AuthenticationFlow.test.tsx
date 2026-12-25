@@ -32,9 +32,6 @@ describe('Authentication Flow Integration', () => {
 
     // Mock successful login
     mockAuthApi.login.mockResolvedValue({
-      access_token: 'test-token',
-      refresh_token: 'refresh-token',
-      token_type: 'bearer',
       user: {
         id: 'user-1',
         email: 'test@example.com',
@@ -83,11 +80,12 @@ describe('Authentication Flow Integration', () => {
       });
     });
 
-    // Should store tokens in localStorage
+    // AUTH-COOKIES: tokens are httpOnly cookies, never in localStorage
     await waitFor(() => {
-      expect(localStorage.getItem('access_token')).toBe('test-token');
-      expect(localStorage.getItem('refresh_token')).toBe('refresh-token');
+      expect(localStorage.getItem('user')).toBeTruthy();
     });
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(localStorage.getItem('refresh_token')).toBeNull();
 
     // Should store user data
     const storedUser = localStorage.getItem('user');
