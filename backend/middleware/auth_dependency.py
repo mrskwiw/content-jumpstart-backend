@@ -2,6 +2,8 @@
 Authentication dependency for protected routes.
 """
 
+from typing import Optional
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from backend.services import crud
@@ -13,6 +15,7 @@ from backend.services.account_state import AccountExpiredError, require_access
 from backend.services.session_revocation_service import is_token_revoked
 from backend.services.verification_gate import email_verification_enforced
 from backend.utils.auth import decode_token, password_fingerprint
+from backend.utils.auth_cookies import ACCESS_COOKIE, MFA_COOKIE
 
 
 class HTTPBearerWith401(HTTPBearer):
@@ -44,9 +47,57 @@ class HTTPBearerWith401(HTTPBearer):
 security = HTTPBearerWith401()
 
 
+def _bearer_token(request: Request) -> Optional[str]:
+    """Return the Bearer token from the Authorization header, if any."""
+    header = request.headers.get("Authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() == "bearer" and token.strip():
+        return token.strip()
+    return None
+
+
+def _not_authenticated() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def get_request_token(request: Request) -> str:
+    """Token source: Bearer header first, else the ``cj_at`` cookie.
+
+    Records ``request.state.auth_source`` (``"header"`` or ``"cookie"``) for the CSRF
+    check. Raises 401 ``Not authenticated`` when neither is present.
+    """
+    token = _bearer_token(request)
+    if token:
+        request.state.auth_source = "header"
+        return token
+    cookie = request.cookies.get(ACCESS_COOKIE)
+    if cookie:
+        request.state.auth_source = "cookie"
+        return cookie
+    raise _not_authenticated()
+
+
+async def get_mfa_setup_token(request: Request) -> str:
+    """Token source for MFA enrolment: Bearer header, else ``cj_mfa``, else ``cj_at``."""
+    token = _bearer_token(request)
+    if token:
+        request.state.auth_source = "header"
+        return token
+    for name in (MFA_COOKIE, ACCESS_COOKIE):
+        cookie = request.cookies.get(name)
+        if cookie:
+            request.state.auth_source = "cookie"
+            return cookie
+    raise _not_authenticated()
+
+
 async def get_current_user(
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    token: str = Depends(get_request_token),
     db: Session = Depends(get_db),
 ) -> User:
     """
@@ -61,7 +112,6 @@ async def get_current_user(
 
     logger = logging.getLogger(__name__)
 
-    token = credentials.credentials
     logger.debug(f"AUTH: Received token (first 20 chars): {token[:20]}...")
 
     payload = decode_token(token)
@@ -202,7 +252,7 @@ async def require_superuser(
 
 async def get_current_user_for_mfa_setup(
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    token: str = Depends(get_mfa_setup_token),
     db: Session = Depends(get_db),
 ) -> User:
     """
@@ -218,7 +268,6 @@ async def get_current_user_for_mfa_setup(
 
     _logger = _logging.getLogger(__name__)
 
-    token = credentials.credentials
     payload = decode_token(token)
 
     if not payload:

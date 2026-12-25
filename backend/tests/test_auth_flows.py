@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 from jose import jwt
 from fastapi import HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials
 from starlette.requests import Request
 
 from backend.config import settings
@@ -141,7 +140,6 @@ class TestAuthDependency:
             password_changed_at=None,
             email_verified=True,
         )
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
 
         monkeypatch.setattr(
             "backend.middleware.auth_dependency.decode_token",
@@ -157,9 +155,7 @@ class TestAuthDependency:
         )
 
         # Real is_token_revoked, answering "no cutoff for this subject".
-        result = await get_current_user(
-            _request(), credentials=credentials, db=_no_revocations_db()
-        )
+        result = await get_current_user(_request(), token="token", db=_no_revocations_db())
 
         assert result is user
 
@@ -193,7 +189,7 @@ class TestAuthDependency:
 
         await get_current_user(
             request,
-            credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials="token"),
+            token="token",
             db=_no_revocations_db(),
         )
 
@@ -211,7 +207,6 @@ class TestAuthDependency:
             password_changed_at=None,
             email_verified=True,
         )
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
 
         monkeypatch.setattr(
             "backend.middleware.auth_dependency.decode_token",
@@ -229,7 +224,7 @@ class TestAuthDependency:
         )
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=_no_revocations_db())
+            await get_current_user(_request(), token="token", db=_no_revocations_db())
 
         assert exc.value.status_code == status.HTTP_401_UNAUTHORIZED
 
@@ -245,7 +240,6 @@ class TestAuthDependency:
             password_changed_at=datetime.now(timezone.utc),
             email_verified=True,
         )
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
 
         monkeypatch.setattr(
             "backend.middleware.auth_dependency.decode_token",
@@ -257,26 +251,24 @@ class TestAuthDependency:
         )
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=SimpleNamespace())
+            await get_current_user(_request(), token="token", db=SimpleNamespace())
 
         assert exc.value.status_code == status.HTTP_401_UNAUTHORIZED
 
     @pytest.mark.asyncio
     async def test_get_current_user_invalid_token(self, monkeypatch):
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
         db = SimpleNamespace()
 
         monkeypatch.setattr("backend.middleware.auth_dependency.decode_token", lambda token: None)
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=db)
+            await get_current_user(_request(), token="token", db=db)
 
         assert exc.value.status_code == status.HTTP_401_UNAUTHORIZED
         assert exc.value.detail == "Invalid authentication credentials"
 
     @pytest.mark.asyncio
     async def test_get_current_user_rejects_refresh_token(self, monkeypatch):
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
         db = SimpleNamespace()
 
         monkeypatch.setattr(
@@ -285,13 +277,12 @@ class TestAuthDependency:
         )
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=db)
+            await get_current_user(_request(), token="token", db=db)
 
         assert exc.value.detail == "Invalid token type"
 
     @pytest.mark.asyncio
     async def test_get_current_user_requires_user(self, monkeypatch):
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
         db = SimpleNamespace()
 
         monkeypatch.setattr(
@@ -300,13 +291,12 @@ class TestAuthDependency:
         )
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=db)
+            await get_current_user(_request(), token="token", db=db)
 
         assert exc.value.detail == "Invalid token payload"
 
     @pytest.mark.asyncio
     async def test_get_current_user_rejects_missing_user(self, monkeypatch):
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
         db = SimpleNamespace()
 
         monkeypatch.setattr(
@@ -319,13 +309,12 @@ class TestAuthDependency:
         )
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=db)
+            await get_current_user(_request(), token="token", db=db)
 
         assert exc.value.detail == "User not found"
 
     @pytest.mark.asyncio
     async def test_get_current_user_rejects_inactive_user(self, monkeypatch):
-        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
         db = SimpleNamespace()
         user = SimpleNamespace(email="user@example.com", is_active=False)
 
@@ -339,6 +328,6 @@ class TestAuthDependency:
         )
 
         with pytest.raises(HTTPException) as exc:
-            await get_current_user(_request(), credentials=credentials, db=db)
+            await get_current_user(_request(), token="token", db=db)
 
         assert exc.value.detail == "Inactive user"
