@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login, refresh_token_from_login
 
 
 @pytest.fixture
@@ -190,7 +191,7 @@ class TestRefreshTokenEndpoint:
             },  # pragma: allowlist secret
         )
         assert login_response.status_code == 200
-        refresh_token = login_response.json()["refresh_token"]
+        refresh_token = refresh_token_from_login(login_response)
 
         # Use refresh token to get new access token
         response = client.post(
@@ -223,7 +224,7 @@ class TestRefreshTokenEndpoint:
                 "password": "testpass123",
             },  # pragma: allowlist secret
         )
-        access_token = login_response.json()["access_token"]
+        access_token = access_token_from_login(login_response)
 
         # Try to use access token as refresh token
         response = client.post(
@@ -330,7 +331,7 @@ class TestAuthenticationHeaders:
                 "password": "testpass123",
             },  # pragma: allowlist secret
         )
-        access_token = login_response.json()["access_token"]
+        access_token = access_token_from_login(login_response)
 
         # Access protected endpoint
         response = client.get(

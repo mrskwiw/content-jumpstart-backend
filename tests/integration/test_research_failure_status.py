@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.models import Client, Project, User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 LEAK = "can't multiply sequence"
 
@@ -57,7 +58,7 @@ def setup(db_session, api) -> Dict[str, Any]:
             "password": "testpass123",  # pragma: allowlist secret
         },
     )
-    headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    headers = {"Authorization": f"Bearer {access_token_from_login(resp)}"}
     return {"user": user, "client": client_obj, "project": project, "headers": headers}
 
 

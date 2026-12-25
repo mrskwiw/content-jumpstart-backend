@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 # ============================================================================
@@ -88,10 +89,10 @@ def admin_headers(admin_user, client, db_session):
         print(f"[DEBUG] Admin login failed: {response.status_code}, {response.json()}")
 
     data = response.json()
-    if "access_token" not in data:
+    if response.status_code != 200:
         raise ValueError(f"Admin login failed: {data}")
 
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
 
 @pytest.fixture
@@ -111,10 +112,10 @@ def regular_headers(regular_user, client, db_session):
         print(f"[DEBUG] User login failed: {response.status_code}, {response.json()}")
 
     data = response.json()
-    if "access_token" not in data:
+    if response.status_code != 200:
         raise ValueError(f"User login failed: {data}")
 
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
 
 # ============================================================================

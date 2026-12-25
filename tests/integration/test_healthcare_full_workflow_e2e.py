@@ -22,6 +22,7 @@ import pytest
 from pathlib import Path
 from fastapi.testclient import TestClient
 from backend.main import app
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 class TestHealthcareFullWorkflow:
@@ -54,7 +55,7 @@ class TestHealthcareFullWorkflow:
             "/api/auth/login", json={"email": test_user.email, "password": "testpass123"}
         )
         assert response.status_code == 200
-        token = response.json()["access_token"]
+        token = access_token_from_login(response)
         self.headers = {"Authorization": f"Bearer {token}"}
 
         # Store created resources for cleanup

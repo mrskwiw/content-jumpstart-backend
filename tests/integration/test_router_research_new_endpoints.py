@@ -10,6 +10,7 @@ from backend.main import app
 from backend.database import get_db
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -40,7 +41,7 @@ def auth_headers(client, db_session):
     response = client.post(
         "/api/auth/login", json={"email": "test@example.com", "password": "password123"}
     )
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 

@@ -27,6 +27,7 @@ from backend.models import User, Client, Project
 
 # Import routers
 from backend.routers import auth, projects
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 # Create a minimal app for testing
@@ -109,7 +110,7 @@ def auth_headers(db_session, client):
         "/api/auth/login", json={"email": "test-e2e@example.com", "password": "Test1234!"}
     )
     assert response.status_code == 200
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
 
     return {"Authorization": f"Bearer {token}"}
 

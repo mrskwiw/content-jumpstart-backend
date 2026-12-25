@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -38,7 +39,7 @@ def client_login(db_session):
             "password": "testpass123",  # pragma: allowlist secret
         },
     )
-    return r.json()["access_token"]
+    return access_token_from_login(r)
 
 
 _LONG = (

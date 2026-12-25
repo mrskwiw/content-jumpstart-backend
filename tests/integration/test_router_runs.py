@@ -17,6 +17,7 @@ from backend.main import app
 from backend.models import User, Client, Project, Run
 from backend.utils.auth import get_password_hash
 from tests.fixtures.model_factories import create_test_client, create_test_project
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -69,7 +70,7 @@ def auth_headers_user_a(test_user_a, client):
         "/api/auth/login",
         json={"email": "usera@example.com", "password": "testpass123"},  # pragma: allowlist secret
     )
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -80,7 +81,7 @@ def auth_headers_user_b(test_user_b, client):
         "/api/auth/login",
         json={"email": "userb@example.com", "password": "testpass123"},  # pragma: allowlist secret
     )
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 

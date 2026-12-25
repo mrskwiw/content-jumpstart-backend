@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User, Client, Project, Brief, Run
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ def auth_headers(client, test_user):
         "/api/auth/login",
         json={"email": "wizard@example.com", "password": "testpass123"},  # pragma: allowlist secret
     )
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -399,7 +400,7 @@ Main Problem Solved: Test problem
                 "password": "testpass123",  # pragma: allowlist secret
             },
         )
-        user_b_headers = {"Authorization": f"Bearer {login_response.json()['access_token']}"}
+        user_b_headers = {"Authorization": f"Bearer {access_token_from_login(login_response)}"}
 
         # User A creates client
         client_response = client.post(

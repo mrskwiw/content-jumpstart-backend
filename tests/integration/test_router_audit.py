@@ -8,6 +8,7 @@ from backend.main import app
 from backend.models import User
 from backend.models.audit_log import AuditLog
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -58,9 +59,9 @@ def auth_headers(test_user, client, db_session):
         },  # pragma: allowlist secret
     )
     data = response.json()
-    if "access_token" not in data:
+    if response.status_code != 200:
         raise ValueError(f"Login failed: {data}")
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
 
 @pytest.fixture
@@ -266,9 +267,9 @@ class TestSuperuserVisibility:
             },  # pragma: allowlist secret
         )
         data = response.json()
-        if "access_token" not in data:
+        if response.status_code != 200:
             raise ValueError(f"Admin login failed: {data}")
-        return {"Authorization": f"Bearer {data['access_token']}"}
+        return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
     def test_superuser_sees_all_entries(self, client, admin_headers, sample_entries):
         response = client.get("/api/audit/", headers=admin_headers)

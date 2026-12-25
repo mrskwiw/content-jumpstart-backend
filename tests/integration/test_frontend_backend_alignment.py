@@ -10,6 +10,7 @@ from datetime import datetime
 from backend.main import app
 from backend.models import User, Client, Project
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -46,7 +47,7 @@ def auth_headers(test_user, client_app, db_session):
     )
 
     assert response.status_code == 200, f"Login failed: {response.json()}"
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 

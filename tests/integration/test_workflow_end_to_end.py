@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User, Client, Project, Run, Post, Deliverable
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login, refresh_token_from_login
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def auth_headers(client, test_user):
         json={"email": "e2e@example.com", "password": "testpass123"},  # pragma: allowlist secret
     )
     assert response.status_code == 200
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -104,7 +105,7 @@ class TestAuthenticationWorkflow:
                 "password": "testpass123",
             },  # pragma: allowlist secret
         )
-        refresh_token = login_response.json()["refresh_token"]
+        refresh_token = refresh_token_from_login(login_response)
 
         # Refresh token
         refresh_response = client.post(
@@ -817,8 +818,8 @@ class TestCrossWorkflowAuthorization:
         return {
             "user_a": user_a,
             "user_b": user_b,
-            "headers_a": {"Authorization": f"Bearer {response_a.json()['access_token']}"},
-            "headers_b": {"Authorization": f"Bearer {response_b.json()['access_token']}"},
+            "headers_a": {"Authorization": f"Bearer {access_token_from_login(response_a)}"},
+            "headers_b": {"Authorization": f"Bearer {access_token_from_login(response_b)}"},
         }
 
     def test_user_cannot_access_other_users_client(

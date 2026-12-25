@@ -18,6 +18,7 @@ from backend.schemas.client import ClientCreate
 from backend.schemas.project import ProjectCreate
 from backend.utils.auth import get_password_hash
 from tests.fixtures.model_factories import create_test_client
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 # NOTE: ownership enforcement is now UNCONDITIONAL in
@@ -160,7 +161,7 @@ def _login(http_client, email: str, password: str) -> dict:
     )
     if resp.status_code != 200:
         raise ValueError(f"Login failed for {email}: {resp.status_code} {resp.text}")
-    token = resp.json()["access_token"]
+    token = access_token_from_login(resp)
     return {"Authorization": f"Bearer {token}"}
 
 

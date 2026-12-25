@@ -17,6 +17,7 @@ from unittest.mock import patch, AsyncMock
 from backend.main import app
 from backend.models import User, Client, Project
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -78,10 +79,10 @@ def auth_headers_user_a(test_user_a, client, db_session):
         print(f"[DEBUG] Login failed: status={response.status_code}, body={response.json()}")
 
     data = response.json()
-    if "access_token" not in data:
+    if response.status_code != 200:
         raise ValueError(f"Login failed: {data}")
 
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
 
 @pytest.fixture
@@ -101,10 +102,10 @@ def auth_headers_user_b(test_user_b, client, db_session):
         print(f"[DEBUG] Login failed: status={response.status_code}, body={response.json()}")
 
     data = response.json()
-    if "access_token" not in data:
+    if response.status_code != 200:
         raise ValueError(f"Login failed: {data}")
 
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
 
 @pytest.fixture

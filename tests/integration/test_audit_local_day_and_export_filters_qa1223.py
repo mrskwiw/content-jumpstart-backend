@@ -15,6 +15,7 @@ from backend.models import User
 from backend.models.audit_log import AuditLog
 from backend.routers.audit import local_day_start_utc
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 _TEST_PW = "Passw0rd-test-1"  # pragma: allowlist secret
 
@@ -44,7 +45,7 @@ def admin_headers(db_session: Session, client):
             "password": _TEST_PW,
         },
     )
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(r)}"}
 
 
 def _row(rid: str, user_id: str, name: str, action: str, created_at=None, **kw) -> AuditLog:
@@ -169,13 +170,15 @@ class TestExportFilters:
             )
         )
         db_session.commit()
-        token = client.post(
-            "/api/auth/login",
-            json={
-                "email": "ann@example.com",
-                "password": _TEST_PW,
-            },
-        ).json()["access_token"]
+        token = access_token_from_login(
+            client.post(
+                "/api/auth/login",
+                json={
+                    "email": "ann@example.com",
+                    "password": _TEST_PW,
+                },
+            )
+        )
         r = client.get(
             "/api/audit/export.csv?user_id=u-bob", headers={"Authorization": f"Bearer {token}"}
         )

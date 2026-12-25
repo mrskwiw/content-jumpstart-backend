@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 from backend.main import app
 from backend.models import User, Client, Project
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def auth_headers(test_user, client_app, db_session):
 
     assert response.status_code == 200, f"Login failed: {response.json()}"
     data = response.json()
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(response)}"}
 
 
 @pytest.fixture

@@ -19,6 +19,7 @@ from backend.models import Client, User
 from backend.models.client_keywords import ClientKeyword
 from backend.models.research_result import ResearchResult
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +118,7 @@ def auth_a(user_a, client):
         "/api/auth/login",
         json={"email": "kw_usera@example.com", "password": "Pass123!"},  # pragma: allowlist secret
     )
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(resp)}"}
 
 
 @pytest.fixture
@@ -126,7 +127,7 @@ def auth_b(user_b, client):
         "/api/auth/login",
         json={"email": "kw_userb@example.com", "password": "Pass123!"},  # pragma: allowlist secret
     )
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(resp)}"}
 
 
 @pytest.fixture
@@ -135,7 +136,7 @@ def auth_super(superuser, client):
         "/api/auth/login",
         json={"email": "kw_super@example.com", "password": "Super123!"},  # pragma: allowlist secret
     )
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(resp)}"}
 
 
 @pytest.fixture

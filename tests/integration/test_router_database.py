@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 # ---------------------------------------------------------------------------
 # BUGS #186 — RESOLVED 2026-07-12. These tests now PASS (green).
@@ -75,9 +76,9 @@ def admin_headers(admin_user, client, db_session):
         json={"email": "dbadmin@example.com", "password": "DbAdmin123!"},
     )
     data = resp.json()
-    if "access_token" not in data:
+    if resp.status_code != 200:
         raise ValueError(f"Admin login failed: {data}")
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(resp)}"}
 
 
 @pytest.fixture
@@ -88,9 +89,9 @@ def regular_headers(regular_user, client, db_session):
         json={"email": "dbuser@example.com", "password": "DbUser123!"},
     )
     data = resp.json()
-    if "access_token" not in data:
+    if resp.status_code != 200:
         raise ValueError(f"User login failed: {data}")
-    return {"Authorization": f"Bearer {data['access_token']}"}
+    return {"Authorization": f"Bearer {access_token_from_login(resp)}"}
 
 
 # ---------------------------------------------------------------------------

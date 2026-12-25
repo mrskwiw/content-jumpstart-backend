@@ -18,6 +18,7 @@ from backend.models import User, Client, ResearchResult
 from backend.utils.auth import get_password_hash
 from backend.services.export_service import _format_seo_keywords
 from backend.services.research_context_builder import build_research_context
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def auth_headers(test_user, client):
         "/api/auth/login",
         json={"email": "seo@example.com", "password": "testpass123"},  # pragma: allowlist secret
     )
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 

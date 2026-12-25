@@ -11,6 +11,7 @@ from backend.models import Client, Project, ResearchResult, User
 from backend.services.research_service import RESEARCH_TOOL_MAP, research_service
 from backend.utils.auth import get_password_hash
 from src.models.determine_competitors_models import DetermineCompetitorsReport
+from tests.helpers.auth_tokens import access_token_from_login
 
 EMPTY_DETAIL = (
     "No competitors were found for this business. Your credits were refunded. "
@@ -64,7 +65,7 @@ def setup(db_session, api) -> Dict[str, Any]:
             "password": "testpass123",  # pragma: allowlist secret
         },
     )
-    headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    headers = {"Authorization": f"Bearer {access_token_from_login(resp)}"}
     return {"user": user, "client": client_obj, "project": project, "headers": headers}
 
 

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash, create_access_token, create_refresh_token
+from tests.helpers.auth_tokens import access_token_from_login, refresh_token_from_login
 
 
 # ---------------------------------------------------------------------------
@@ -263,7 +264,7 @@ class TestUserLogin:
         )
 
         assert response.status_code == 200
-        token = response.json()["access_token"]
+        token = access_token_from_login(response)
         assert isinstance(token, str)
         assert len(token) > 0
         # A JWT has exactly two dots (three segments)
@@ -336,7 +337,7 @@ class TestTokenRefresh:
             },
         )
         assert login_resp.status_code == 200
-        refresh_token = login_resp.json()["refresh_token"]
+        refresh_token = refresh_token_from_login(login_resp)
 
         response = client.post(
             "/api/auth/refresh",
@@ -380,7 +381,7 @@ class TestTokenRefresh:
                 "password": "TestPass1!secure",  # pragma: allowlist secret
             },
         )
-        original_refresh = login_resp.json()["refresh_token"]
+        original_refresh = refresh_token_from_login(login_resp)
 
         response = client.post(
             "/api/auth/refresh",
@@ -405,7 +406,7 @@ class TestTokenRefresh:
                 "password": "TestPass1!secure",  # pragma: allowlist secret
             },
         )
-        access_token = login_resp.json()["access_token"]
+        access_token = access_token_from_login(login_resp)
 
         # Attempt to refresh using the access token instead of refresh token
         response = client.post(

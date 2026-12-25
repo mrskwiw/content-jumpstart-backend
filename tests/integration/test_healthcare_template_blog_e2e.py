@@ -17,6 +17,7 @@ from pathlib import Path
 from datetime import datetime
 from fastapi.testclient import TestClient
 from backend.main import app
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 class TestHealthcareTemplateBlog:
@@ -59,7 +60,7 @@ class TestHealthcareTemplateBlog:
             "/api/auth/login", json={"email": test_user.email, "password": "testpass123"}
         )
         assert response.status_code == 200
-        token = response.json()["access_token"]
+        token = access_token_from_login(response)
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def test_healthcare_template_blog_workflow(self, mock_anthropic_client):

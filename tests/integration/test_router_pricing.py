@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from backend.main import app
 from backend.models import User
 from backend.utils.auth import get_password_hash
+from tests.helpers.auth_tokens import access_token_from_login
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def auth_headers_user_a(test_user_a, client):
         "/api/auth/login",
         json={"email": "usera@example.com", "password": "testpass123"},  # pragma: allowlist secret
     )
-    token = response.json()["access_token"]
+    token = access_token_from_login(response)
     return {"Authorization": f"Bearer {token}"}
 
 
