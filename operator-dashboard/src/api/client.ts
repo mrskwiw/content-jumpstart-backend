@@ -72,12 +72,37 @@ let refreshInFlight: Promise<void> | null = null;
 let sessionEnding: Promise<void> | null = null;
 
 /**
+ * Set once a logout has begun (bug #348): no new cookie refresh may start, since a
+ * refresh answered after the logout would mint a fresh, unrevoked session. Sticky
+ * until {@link resetSessionState} (the next login or register).
+ */
+let signingOut = false;
+
+/** Rejection of a refresh asked for after a logout began; no request was sent. */
+export class SigningOutError extends Error {
+  constructor() {
+    super('Signing out: the session refresh was not started');
+    this.name = 'SigningOutError';
+  }
+}
+
+/**
  * Re-arm the session-ending path for a new session. Called after a successful
  * login or register (and by tests between cases).
  */
 export function resetSessionState(): void {
   refreshInFlight = null;
   sessionEnding = null;
+  signingOut = false;
+}
+
+/**
+ * Mark that a logout has begun, so no new cookie refresh starts from here on. An
+ * in-flight refresh is left alone; logout waits for it with
+ * {@link waitForRefreshToSettle}.
+ */
+export function beginSigningOut(): void {
+  signingOut = true;
 }
 
 /**
@@ -205,11 +230,14 @@ class ApiClient {
 
   /**
    * One body-less `POST /api/auth/refresh`, shared by every caller while it runs.
+   * Refused (no request) once a logout has begun.
    *
    * @returns a promise that resolves when the cookies are rotated, rejects otherwise
+   *   (with {@link SigningOutError} when a logout has begun)
    */
-  private refreshSession(): Promise<void> {
+  refreshSession(): Promise<void> {
     if (refreshInFlight === null) {
+      if (signingOut) return Promise.reject(new SigningOutError());
       refreshInFlight = this.client
         .post(REFRESH_PATH)
         .then(() => undefined)
@@ -281,6 +309,11 @@ class ApiClient {
       if (path === ME_PATH && readCsrfToken() === null) {
         throw error;
       }
+      // A logout has begun: the 401 is the answer; a refresh now could re-mint the
+      // session the logout is revoking (bug #348).
+      if (signingOut) {
+        throw error;
+      }
       originalRequest._retry = true;
       try {
         await this.refreshSession();
@@ -297,8 +330,10 @@ class ApiClient {
           await endSession();
           throw refreshError;
         }
-        // Transient refresh failure: keep the session; the caller sees its own error.
-        throw error;
+        // Transient refresh failure (network, 5xx, 429): keep the session, and report
+        // the refresh's own error rather than the 401, which would read as a
+        // permission refusal and not be retried (bug #349).
+        throw refreshError;
       }
       return this.client(originalRequest);
     }
@@ -312,4 +347,17 @@ class ApiClient {
 }
 
 const apiClient = new ApiClient();
+
+/**
+ * Refresh the cookie session (body-less) through the client's single-flight: one
+ * request however many callers, visible to {@link waitForRefreshToSettle}, and
+ * refused once a logout has begun (bug #348). The legacy body-token upgrade does
+ * not use this.
+ *
+ * @returns a promise that resolves when the cookies are rotated
+ */
+export function refreshCookieSession(): Promise<void> {
+  return apiClient.refreshSession();
+}
+
 export default apiClient.getInstance();

@@ -1,6 +1,7 @@
 /** AUTH-COOKIES: the session status comes from AuthContext, not localStorage. */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { screen } from '@testing-library/react';
+import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { LOGOUT_PENDING_KEY } from '@/api/auth';
 import { renderWithRouter } from '@/__tests__/setup/test-utils';
 import { SecurityTab } from '../SecurityTab';
 
@@ -30,5 +31,28 @@ describe('SecurityTab session status on cookie auth', () => {
     isAuthenticated = false;
     renderWithRouter(<SecurityTab />);
     expect(screen.getByText('Not authenticated')).toBeInTheDocument();
+  });
+
+  it('Sign Out keeps an unconfirmed logout owed across its localStorage wipe (bug #347)', async () => {
+    isAuthenticated = true;
+    localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+    localStorage.setItem('some_pref', 'x');
+    renderWithRouter(<SecurityTab />);
+
+    fireEvent.click(screen.getByText('Sign Out & Clear Session'));
+
+    await waitFor(() => expect(localStorage.getItem('some_pref')).toBeNull());
+    expect(localStorage.getItem(LOGOUT_PENDING_KEY)).toBe('1');
+  });
+
+  it('Sign Out leaves no flag behind when none was owed', async () => {
+    isAuthenticated = true;
+    localStorage.setItem('some_pref', 'x');
+    renderWithRouter(<SecurityTab />);
+
+    fireEvent.click(screen.getByText('Sign Out & Clear Session'));
+
+    await waitFor(() => expect(localStorage.getItem('some_pref')).toBeNull());
+    expect(localStorage.getItem(LOGOUT_PENDING_KEY)).toBeNull();
   });
 });

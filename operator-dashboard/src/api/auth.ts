@@ -1,10 +1,97 @@
-import apiClient, { resetSessionState, waitForRefreshToSettle } from './client';
+import apiClient, {
+  beginSigningOut,
+  refreshCookieSession,
+  resetSessionState,
+  waitForRefreshToSettle,
+} from './client';
 // Circular like client.ts: only called inside functions, never at module evaluation.
 import { clearLegacyTokens } from './sessionUpgrade';
+import { CSRF_HEADER_NAME, readCsrfToken } from './csrf';
+import { getApiBaseUrl } from '@/utils/env';
 import type { User, LoginRequest, LoginResponse, RegisterRequest } from '@/types/api';
 
-/** Longest the logout POST may take before the local sign-out proceeds without it. */
+/**
+ * Longest the UI waits for the logout POST before the local sign-out goes ahead.
+ * The request itself is never aborted (bug #347): it keeps going in the background.
+ */
 export const LOGOUT_TIMEOUT_MS = 5000;
+
+/**
+ * `localStorage` key set while a server logout has not been confirmed. Boot sees it
+ * and logs out again before trusting the cookies (bug #347).
+ */
+export const LOGOUT_PENDING_KEY = 'cj_logout_pending';
+
+const LOGOUT_PATH = '/api/auth/logout';
+
+/** The logout request still on the wire, if any (it may outlive the UI wait). */
+let logoutInFlight: Promise<void> | null = null;
+
+/**
+ * Whether a server logout was started and never confirmed with a 2xx.
+ *
+ * @returns true while the `cj_logout_pending` flag is set
+ */
+export function isLogoutPending(): boolean {
+  return localStorage.getItem(LOGOUT_PENDING_KEY) === '1';
+}
+
+/** Record that a server logout is owed (set before the request goes out). */
+export function markLogoutPending(): void {
+  localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+}
+
+/**
+ * Forget the owed logout. Called on a 2xx logout answer, and after a full login,
+ * whose new cookies replace the old session's.
+ */
+export function clearLogoutPending(): void {
+  localStorage.removeItem(LOGOUT_PENDING_KEY);
+}
+
+/**
+ * Send the body-less logout POST with `fetch(keepalive)` so it survives a page
+ * navigation (`endSession` goes to `/login` right after). Same-origin cookies like
+ * the axios client; the CSRF echo is sent when present (logout is exempt, so it is
+ * harmless). Clears the pending flag on a 2xx.
+ *
+ * @throws Error on a non-2xx answer; the fetch's own rejection on a network failure
+ */
+async function sendLogoutRequest(): Promise<void> {
+  const headers: Record<string, string> = {};
+  const csrfToken = readCsrfToken();
+  if (csrfToken !== null) headers[CSRF_HEADER_NAME] = csrfToken;
+  const response = await fetch(`${getApiBaseUrl()}${LOGOUT_PATH}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    keepalive: true,
+    headers,
+  });
+  if (!response.ok) {
+    throw new Error(`Logout failed with status ${response.status}`);
+  }
+  clearLogoutPending();
+}
+
+/**
+ * Wait, at most {@link LOGOUT_TIMEOUT_MS}, for a logout still on the wire. A login
+ * that lands before a late logout answer would have its new cookies cleared by it.
+ *
+ * @returns a promise that resolves once the logout settled or the wait ran out
+ */
+async function waitForLogoutToSettle(): Promise<void> {
+  const inFlight = logoutInFlight;
+  if (inFlight === null) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, LOGOUT_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([inFlight, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Backend `UserResponse` (alias_generator → camelCase). */
 interface BackendUser {
@@ -81,6 +168,7 @@ export const authApi = {
    * @returns `{ user, mfa_setup_required }`
    */
   login: async (credentials: LoginRequest): Promise<LoginResponse> => {
+    await waitForLogoutToSettle();
     await waitForRefreshToSettle();
     const response = await apiClient.post<BackendLoginResponse>('/api/auth/login', credentials);
     return toLoginResponse('Login', response);
@@ -93,6 +181,7 @@ export const authApi = {
    * @returns `{ user, mfa_setup_required }`
    */
   register: async (registration: RegisterRequest): Promise<LoginResponse> => {
+    await waitForLogoutToSettle();
     await waitForRefreshToSettle();
     const response = await apiClient.post<BackendLoginResponse>('/api/auth/register', registration);
     return toLoginResponse('Registration', response);
@@ -113,11 +202,13 @@ export const authApi = {
    * Rotate the session. The server answers 204 and sets the new tokens as cookies.
    *
    * @param refreshToken - a legacy stored refresh token, sent in the body (one-time
-   *   upgrade, spec §8.4). Omit it to refresh from the `cj_rt` cookie with no body.
+   *   upgrade, spec §8.4). Omit it to refresh from the `cj_rt` cookie with no body;
+   *   that goes through the client's single-flight refresh (bug #348), so login and
+   *   logout see it, and it is refused once a logout has begun.
    */
   refresh: async (refreshToken?: string): Promise<void> => {
     if (refreshToken === undefined) {
-      await apiClient.post('/api/auth/refresh');
+      await refreshCookieSession();
       return;
     }
     await apiClient.post('/api/auth/refresh', {
@@ -171,32 +262,38 @@ export const authApi = {
    * Sign out: the server revokes the session and clears every cookie, then local
    * state is cleared.
    *
-   * Sends no body (cookie callers always get 200). The server call is best-effort:
-   * a failure is logged and swallowed so the local sign-out always completes.
+   * Sends no body (cookie callers always get 200). Order: mark the logout pending,
+   * stop new refreshes, wait for an in-flight one (its Set-Cookie must not land
+   * after the logout's), then send. Only the UI wait is bounded at
+   * {@link LOGOUT_TIMEOUT_MS}; the request is never aborted and survives navigation
+   * (bug #347). The pending flag stays set until the server answers 2xx, so the
+   * next page load logs out again if this one never got through. Never rejects.
    */
   logout: async (): Promise<void> => {
-    // Bounded (finding: logout must not hang the UI): after LOGOUT_TIMEOUT_MS the
-    // request is aborted and the local sign-out goes ahead regardless.
-    const controller = new AbortController();
+    markLogoutPending();
+    beginSigningOut();
+    const send = (async (): Promise<void> => {
+      await waitForRefreshToSettle();
+      await sendLogoutRequest();
+    })().catch((error: unknown) => {
+      console.warn('Server-side logout failed; it is retried on the next page load', error);
+    });
+    const tracked = send.finally(() => {
+      if (logoutInFlight === tracked) logoutInFlight = null;
+    });
+    logoutInFlight = tracked;
+
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<never>((_resolve, reject) => {
+    const uiWait = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error(`Logout timed out after ${LOGOUT_TIMEOUT_MS} ms`));
+        console.warn(
+          `Logout not confirmed after ${LOGOUT_TIMEOUT_MS} ms; signing out locally while it continues`
+        );
+        resolve();
       }, LOGOUT_TIMEOUT_MS);
     });
     try {
-      const send = async (): Promise<void> => {
-        // A refresh landing after the logout would set the cookies again.
-        await waitForRefreshToSettle();
-        await apiClient.post('/api/auth/logout', undefined, {
-          timeout: LOGOUT_TIMEOUT_MS,
-          signal: controller.signal,
-        });
-      };
-      await Promise.race([send(), timedOut]);
-    } catch (error: unknown) {
-      console.warn('Server-side logout failed; clearing local session anyway', error);
+      await Promise.race([tracked, uiWait]);
     } finally {
       clearTimeout(timer);
       clearLegacyTokens();

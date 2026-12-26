@@ -2,7 +2,7 @@
 import { AxiosError } from 'axios';
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import type { User, LoginRequest } from '@/types/api';
-import { authApi } from '@/api/auth';
+import { authApi, clearLogoutPending, isLogoutPending } from '@/api/auth';
 import { queryClient } from '@/providers/queryClient';
 import { readCsrfToken } from '@/api/csrf';
 import { endSession, isCsrfFailure } from '@/api/client';
@@ -88,6 +88,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const generation = sessionGenerationRef.current;
       /** True once the boot answer no longer applies (unmounted, or a login/logout ran). */
       const isStale = (): boolean => cancelled || sessionGenerationRef.current !== generation;
+
+      // A logout the server never confirmed (bug #347): send it again before trusting
+      // the cookies. Never ask /me and never paint the cached user; end signed out.
+      // The flag clears only on a 2xx, so a failure here is retried on the next load.
+      if (isLogoutPending()) {
+        await authApi.logout();
+        if (cancelled) return;
+        localStorage.removeItem('user');
+        setUser(null);
+        setIsLoading(false);
+        return;
+      }
 
       const cached = readCachedUser();
       const cachedShown = cached !== null && readCsrfToken() !== null;
@@ -177,6 +189,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // A completed login wins over a boot probe still in flight.
       sessionGenerationRef.current += 1;
+      // Its new cookies replaced the old session's, so no logout is owed any more.
+      clearLogoutPending();
       // The tokens are httpOnly cookies now; only the user is stored.
       localStorage.setItem('user', JSON.stringify(response.user));
 

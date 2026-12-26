@@ -14,6 +14,8 @@ jest.mock('@/api/auth', () => ({
     resendVerification: jest.fn(),
     resetPassword: jest.fn(),
   },
+  // AuthProvider boot checks for an owed logout (bug #347).
+  isLogoutPending: () => false,
 }));
 
 describe('auth page headings', () => {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { authApi } from '@/api/auth';
+import { authApi, isLogoutPending, markLogoutPending } from '@/api/auth';
 import { exportMyData, deleteMyAccount, downloadJson } from '@/api/privacyApi';
 import { MFAPanel } from './MFAPanel';
 
@@ -151,7 +151,11 @@ export function SecurityTab() {
       // revoked (e.g. after a password change); logout() clears local auth state in its
       // `finally`, which is what matters.
     }
+    // Keep an unconfirmed server logout owed across the wipe (bug #347): boot sends
+    // it again while the flag is set.
+    const logoutPending = isLogoutPending();
     localStorage.clear();
+    if (logoutPending) markLogoutPending();
     navigate('/login');
   };
 

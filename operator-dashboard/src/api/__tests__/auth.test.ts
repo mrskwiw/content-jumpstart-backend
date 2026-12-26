@@ -1,10 +1,10 @@
 /**
  * Tests for auth API module
  */
-import { describe, it, expect, beforeEach, jest } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import type { AxiosResponse } from 'axios';
-import { authApi } from '../auth';
-import apiClient from '../client';
+import { authApi, isLogoutPending, LOGOUT_PENDING_KEY } from '../auth';
+import apiClient, * as clientModule from '../client';
 
 // Mock the API client
 jest.mock('../client');
@@ -13,6 +13,7 @@ jest.mock('../client');
 const TEST_PASSWORD = 'Passw0rd!'; // pragma: allowlist secret
 
 const mockedApiClient = apiClient as jest.Mocked<typeof apiClient>;
+const mockedClient = clientModule as jest.Mocked<typeof clientModule>;
 
 describe('Auth API', () => {
   beforeEach(() => {
@@ -57,18 +58,24 @@ describe('Auth API', () => {
   });
 
   describe('logout', () => {
-    it('should clear local storage', async () => {
-      // Setup localStorage with tokens
-      localStorage.setItem('access_token', 'test-token');
-      localStorage.setItem('refresh_token', 'test-refresh');
-      localStorage.setItem('user', JSON.stringify({ id: 'user-1' }));
+    const realFetch = global.fetch;
+    let fetchMock: jest.MockedFunction<typeof fetch>;
 
-      await authApi.logout();
+    /** A Response-like answer with just what logout reads. */
+    const answer = (status: number): Response =>
+      ({ ok: status >= 200 && status < 300, status } as unknown as Response);
 
-      // Verify localStorage is cleared
-      expect(localStorage.getItem('access_token')).toBeNull();
-      expect(localStorage.getItem('refresh_token')).toBeNull();
-      expect(localStorage.getItem('user')).toBeNull();
+    beforeEach(() => {
+      localStorage.clear();
+      document.cookie = 'cj_csrf=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      fetchMock = jest.fn<typeof fetch>();
+      global.fetch = fetchMock;
+    });
+
+    afterEach(() => {
+      global.fetch = realFetch;
+      document.cookie = 'cj_csrf=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      localStorage.clear();
     });
 
     const seedStorage = (refresh: string | null): void => {
@@ -81,42 +88,92 @@ describe('Auth API', () => {
       expect(localStorage.getItem('refresh_token')).toBeNull();
       expect(localStorage.getItem('user')).toBeNull();
     };
+    /** The init the logout fetch was sent with. */
+    const sentInit = (): RequestInit => fetchMock.mock.calls[0][1] as RequestInit;
 
-    it('logout posts to /api/auth/logout with no body (cookie session)', async () => {
-      seedStorage('r1');
-      mockedApiClient.post.mockResolvedValue({ data: {} } as unknown as AxiosResponse);
+    it('should clear local storage', async () => {
+      fetchMock.mockResolvedValue(answer(200));
+      seedStorage('test-refresh');
 
       await authApi.logout();
 
-      expect(apiClient.post).toHaveBeenCalledTimes(1);
-      expect(apiClient.post).toHaveBeenCalledWith(
-        '/api/auth/logout',
-        undefined,
-        expect.objectContaining({ timeout: 5000 })
-      );
       expectStorageCleared();
     });
 
-    it('logout clears storage when the server call fails', async () => {
+    it('sends one keepalive POST to /api/auth/logout with no body, no abort signal, and the CSRF echo', async () => {
+      document.cookie = 'cj_csrf=tok123; path=/';
+      seedStorage('r1');
+      fetchMock.mockResolvedValue(answer(200));
+
+      await authApi.logout();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/auth\/logout$/);
+      const init = sentInit();
+      expect(init.method).toBe('POST');
+      expect(init.keepalive).toBe(true);
+      expect(init.credentials).toBe('same-origin');
+      expect(init.body).toBeUndefined();
+      expect(init.signal).toBeUndefined();
+      expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('tok123');
+      expect(apiClient.post).not.toHaveBeenCalled();
+      expectStorageCleared();
+    });
+
+    it('omits X-CSRF-Token when there is no cj_csrf cookie (the cookies are still the session)', async () => {
+      seedStorage(null);
+      fetchMock.mockResolvedValue(answer(200));
+
+      await authApi.logout();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect((sentInit().headers as Record<string, string>)['X-CSRF-Token']).toBeUndefined();
+      expectStorageCleared();
+    });
+
+    it('sets the logout-pending flag before sending and clears it on a 200', async () => {
+      let flagAtSend: string | null = null;
+      fetchMock.mockImplementation(async () => {
+        flagAtSend = localStorage.getItem(LOGOUT_PENDING_KEY);
+        return answer(200);
+      });
+
+      await authApi.logout();
+
+      expect(flagAtSend).toBe('1');
+      expect(localStorage.getItem(LOGOUT_PENDING_KEY)).toBeNull();
+      expect(isLogoutPending()).toBe(false);
+    });
+
+    it('keeps the flag when the server answers non-2xx or the request fails; local state is cleared anyway', async () => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       seedStorage('r1');
-      mockedApiClient.post.mockRejectedValue(new Error('Request failed with status code 401'));
+      fetchMock.mockResolvedValue(answer(503));
       await expect(authApi.logout()).resolves.toBeUndefined();
       expectStorageCleared();
+      expect(isLogoutPending()).toBe(true);
 
+      localStorage.clear();
       seedStorage('r1');
-      mockedApiClient.post.mockRejectedValue(new Error('Network Error'));
+      fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
       await expect(authApi.logout()).resolves.toBeUndefined();
       expectStorageCleared();
+      expect(isLogoutPending()).toBe(true);
       warn.mockRestore();
     });
 
-    it('a never-answering logout gives up after 5 s and still clears local state', async () => {
+    it('a never-answering logout finishes the local sign-out at 5 s without aborting the request', async () => {
       jest.useFakeTimers();
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       try {
         seedStorage('r1');
-        mockedApiClient.post.mockImplementation(() => new Promise<never>(() => undefined));
+        let answerLater: (r: Response) => void = () => undefined;
+        fetchMock.mockImplementation(
+          () =>
+            new Promise<Response>((resolve) => {
+              answerLater = resolve;
+            })
+        );
         let settled = false;
         const done = authApi.logout().then(() => {
           settled = true;
@@ -129,26 +186,36 @@ describe('Auth API', () => {
 
         expect(settled).toBe(true);
         expectStorageCleared();
-        const config = mockedApiClient.post.mock.calls[0][2] as { signal?: AbortSignal };
-        expect(config.signal?.aborted).toBe(true);
+        // The request was not aborted: no signal, and it is still pending.
+        expect(sentInit().signal).toBeUndefined();
+        expect(isLogoutPending()).toBe(true);
+
+        // The server answers late: the flag is cleared then.
+        answerLater(answer(200));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(isLogoutPending()).toBe(false);
       } finally {
         warn.mockRestore();
         jest.useRealTimers();
       }
     });
 
-    it('logout without a stored token still calls the server (the cookies are the session)', async () => {
-      seedStorage(null);
-      mockedApiClient.post.mockResolvedValue({ data: {} } as unknown as AxiosResponse);
+    it('marks the client as signing out before it waits for a refresh', async () => {
+      const order: string[] = [];
+      mockedClient.beginSigningOut.mockImplementation(() => {
+        order.push('signing-out');
+      });
+      mockedClient.waitForRefreshToSettle.mockImplementation(async () => {
+        order.push('wait-refresh');
+      });
+      fetchMock.mockImplementation(async () => {
+        order.push('send');
+        return answer(200);
+      });
 
       await authApi.logout();
 
-      expect(apiClient.post).toHaveBeenCalledWith(
-        '/api/auth/logout',
-        undefined,
-        expect.objectContaining({ timeout: 5000 })
-      );
-      expectStorageCleared();
+      expect(order).toEqual(['signing-out', 'wait-refresh', 'send']);
     });
   });
 
@@ -174,7 +241,9 @@ describe('Auth API', () => {
 
       await authApi.refresh();
 
-      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/refresh');
+      // Bug #348: the cookie refresh goes through the client's single-flight.
+      expect(mockedClient.refreshCookieSession).toHaveBeenCalledTimes(1);
+      expect(apiClient.post).not.toHaveBeenCalled();
     });
   });
 
