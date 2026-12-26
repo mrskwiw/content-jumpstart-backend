@@ -465,3 +465,42 @@ def test_media_finished_and_terminal_failure_only(db_session, project, monkeypat
     assert failed[0].link == "/dashboard/clients/c-hook"  # no project: the client page
     assert "refunded" not in failed[0].body  # no refund in that path
     assert "401" not in failed[0].body
+
+
+# ── review fixes (Codex adversarial review of 1debee6) ───────────────────────
+
+
+def test_alert_never_names_a_client_outside_the_recipients_team(db_session, owner, monkeypatch):
+    db_session.add(User(id="u-other", email="other@example.com", hashed_password="x"))
+    db_session.add(Client(id="c-secret", user_id="u-other", name="Secret Rival Inc"))
+    db_session.commit()
+    _publisher(monkeypatch, OK)
+    sp = _sp(db_session, "sp-xteam")
+    sp.client_id = "c-secret"  # an id taken from the request, not checked at schedule time
+    db_session.commit()
+    orchestrator.process_due(db_session)
+    rows = _alerts(db_session)
+    assert [r.dedupe_key for r in rows] == ["publish_succeeded:sp-xteam:0"]
+    assert "Secret Rival" not in rows[0].body
+    assert "your client" in rows[0].body
+
+
+def test_stale_sweep_skips_a_post_a_late_publisher_recorded(db_session, owner, monkeypatch):
+    old = datetime.now(timezone.utc) - orchestrator.POSTING_LEASE - timedelta(minutes=1)
+    _sp(db_session, "sp-late", status="posting", claimed_at=old)
+    _sp(db_session, "sp-dead", status="posting", claimed_at=old)
+    real_label = orchestrator._platform_label
+
+    def late_outcome_first(platform):
+        # The late publisher records a definite, retryable failure before the UPDATE.
+        db_session.query(ScheduledPost).filter(ScheduledPost.id == "sp-late").update(
+            {"status": "failed", "error_message": "HTTP 500", "retry_count": 1},
+            synchronize_session=False,
+        )
+        db_session.commit()
+        return real_label(platform)
+
+    monkeypatch.setattr(orchestrator, "_platform_label", late_outcome_first)
+    assert orchestrator.fail_stale_posting(db_session, automatic=True) == 1
+    rows = _alerts(db_session)
+    assert [r.dedupe_key for r in rows] == [f"publish_outcome_unknown:sp-dead:{MAX}"]

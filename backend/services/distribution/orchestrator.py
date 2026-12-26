@@ -1060,6 +1060,9 @@ def _due_query(db: Session, statuses):
 #: How long after its scheduled time a failed post remains eligible for retry.
 RETRY_WINDOW = timedelta(hours=24)
 
+#: Start of the reason ``fail_stale_posting`` writes; marks the rows that sweep failed.
+_STALE_REASON_PREFIX = "Publishing was interrupted and its outcome is unknown"
+
 #: How long a publish may hold its claim before the row counts as stranded (BUGS #293).
 #: Far above a real publish (a few 30-60s HTTP calls plus LinkedIn's 14s of image retries),
 #: so a slow publish is never swept while it is still running.
@@ -1136,7 +1139,13 @@ def fail_stale_posting(
         swept = (
             db.query(ScheduledPost).populate_existing().filter(ScheduledPost.id == sp_id).first()
         )
-        if swept is not None and swept.status == "failed":
+        # Only a row this sweep failed carries its reason: a late publisher that recorded
+        # a real outcome between the read and the UPDATE left its own error instead.
+        if (
+            swept is not None
+            and swept.status == "failed"
+            and (swept.error_message or "").startswith(_STALE_REASON_PREFIX)
+        ):
             notify_publish_outcome(db, swept, automatic=True, outcome_unknown=True)
     return recovered
 

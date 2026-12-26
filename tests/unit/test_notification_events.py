@@ -162,3 +162,33 @@ def test_helper_fallbacks_and_errors_never_raise():
     notify_generation(db, object(), ok=True)
     notify_media(db, object(), ok=False)
     assert db.query(Notification).count() == 3
+
+
+def test_a_failed_balance_snapshot_never_blocks_the_spend():
+    from backend.models import CreditTransaction
+    from backend.services import credit_lots, credit_service
+
+    db = _pool_db(120)
+    with patch("backend.services.credit_service.pool_balance", side_effect=RuntimeError("db blip")):
+        credit_service.deduct_credits(db, "ops", 50, "spend")
+    assert credit_lots.pool_available(db) == 70
+    assert db.query(CreditTransaction).count() == 1
+    assert db.query(Notification).count() == 0
+
+
+def test_check_credits_low_with_a_balance_read_before():
+    from backend.services import credit_service
+    from backend.services.notification_events import check_credits_low
+
+    db = _pool_db(120)
+    credit_service.deduct_credits(db, "ops", 10, "spend")  # 110, no crossing
+    check_credits_low(db)  # neither figure: nothing checked
+    check_credits_low(db, 50)  # already below before: nothing
+    assert db.query(Notification).count() == 0
+    with patch(
+        "backend.services.credit_service.pool_balance", return_value=40
+    ):  # caller read 110 before a spend that left 40
+        check_credits_low(db, 110)
+    assert [r.body for r in db.query(Notification).all()] == [
+        "Your workspace has 40 credits left. Add credits so scheduled work doesn't stop."
+    ]

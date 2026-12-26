@@ -38,18 +38,41 @@ def _active_admin_ids(db: Session) -> list[str]:
     ]
 
 
-def _client_name(db: Session, client_id: Optional[str]) -> Optional[str]:
-    """The client's name, or None (the copy then says ``your client``)."""
+def _client_name(db: Session, client_id: Optional[str], user_id: str) -> Optional[str]:
+    """The client's name if ``user_id`` may see that client, else None.
+
+    Scheduled posts and media jobs carry ids from the request, so a name is only put in
+    an alert through the recipient's own team scope (``filter_user_clients``). None makes
+    the copy say ``your client``.
+    """
     if not client_id:
         return None
-    return db.query(Client.name).filter(Client.id == client_id).scalar()
+    from backend.middleware.authorization import filter_user_clients
+
+    user = db.get(User, user_id)
+    if user is None:
+        return None
+    return (
+        filter_user_clients(db, user).filter(Client.id == client_id).with_entities(Client.name)
+    ).scalar()
 
 
-def _project(db: Session, project_id: Optional[str]) -> Optional[tuple[str, str]]:
-    """``(name, client_id)`` of a project, or None."""
+def _project(db: Session, project_id: Optional[str], user_id: str) -> Optional[tuple[str, str]]:
+    """``(name, client_id)`` of a project ``user_id`` may see (``filter_user_projects``),
+    else None (the copy then says ``your project``)."""
     if not project_id:
         return None
-    row = db.query(Project.name, Project.client_id).filter(Project.id == project_id).first()
+    from backend.middleware.authorization import filter_user_projects
+
+    user = db.get(User, user_id)
+    if user is None:
+        return None
+    row = (
+        filter_user_projects(db, user)
+        .filter(Project.id == project_id)
+        .with_entities(Project.name, Project.client_id)
+        .first()
+    )
     return (row[0], row[1]) if row else None
 
 
@@ -88,12 +111,12 @@ def notify_publish_outcome(db: Session, sp: Any, *, automatic: bool, outcome_unk
             return
         client_id = sp.client_id
         if not client_id:
-            project = _project(db, sp.project_id)
+            project = _project(db, sp.project_id, sp.user_id)
             client_id = project[1] if project else None
         title, body = render(
             event_type,
             platform=sp.platform,
-            client=_client_name(db, client_id),
+            client=_client_name(db, client_id, sp.user_id),
             n=retry_count,
         )
         notify(
@@ -156,7 +179,7 @@ def notify_generation(
         if not recipient:
             logger.warning("notify_generation: no recipient for run %s", run.id)
             return
-        project = _project(db, run.project_id)
+        project = _project(db, run.project_id, recipient)
         fields: dict[str, Any] = {"project": project[0] if project else None}
         if ok and count is not None:
             fields["count"] = count
@@ -188,7 +211,7 @@ def notify_media(db: Session, job: Any, *, ok: bool, refunded: bool = False) -> 
     """
     try:
         event_type = "media_finished" if ok else "media_failed"
-        project = _project(db, job.project_id)
+        project = _project(db, job.project_id, job.user_id)
         client_id = job.client_id or (project[1] if project else None)
         if job.project_id:
             link = f"/dashboard/projects/{job.project_id}"
@@ -200,7 +223,7 @@ def notify_media(db: Session, job: Any, *, ok: bool, refunded: bool = False) -> 
             event_type,
             kind=job.kind,
             project=project[0] if project else None,
-            client=_client_name(db, client_id),
+            client=_client_name(db, client_id, job.user_id),
             refunded=refunded,
         )
         notify(
@@ -216,7 +239,9 @@ def notify_media(db: Session, job: Any, *, ok: bool, refunded: bool = False) -> 
         logger.exception("notify_media failed for job %s", getattr(job, "id", "?"))
 
 
-def check_credits_low(db: Session, balance_before: int) -> None:
+def check_credits_low(
+    db: Session, balance_before: Optional[int] = None, *, spent: Optional[int] = None
+) -> None:
     """Alert every active admin when a spend took the shared pool below the threshold.
 
     Fires only on a downward crossing, ``balance_before >= threshold > balance_after``,
@@ -225,17 +250,23 @@ def check_credits_low(db: Session, balance_before: int) -> None:
 
     Args:
         db: Session to read and write through.
-        balance_before: The pool balance read before the spend.
+        balance_before: The pool balance before the spend, if the caller read it.
+        spent: The credits the spend took; with no ``balance_before`` it is derived
+            as ``balance_after + spent``. With neither, nothing is checked.
     """
     try:
         from backend.config import settings
         from backend.services.credit_service import pool_balance
 
         threshold = int(settings.CREDITS_LOW_THRESHOLD)
-        if balance_before < threshold:
+        if balance_before is not None and balance_before < threshold:
             return
         balance_after = pool_balance(db)
-        if balance_after >= threshold:
+        if balance_before is None:
+            if spent is None:
+                return
+            balance_before = balance_after + int(spent)
+        if not balance_before >= threshold > balance_after:
             return
         title, body = render("credits_low", balance=balance_after)
         key = f"credits_low:{_utc_day()}"
