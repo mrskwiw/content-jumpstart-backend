@@ -456,6 +456,8 @@ def export_user_data(user_id: str, db: Session) -> Dict:
         Deliverable,
         Message,
         MinedStory,
+        Notification,
+        NotificationPreference,
         Post,
         Project,
         ResearchResult,
@@ -560,6 +562,28 @@ def export_user_data(user_id: str, db: Session) -> Dict:
         "stripe_customers": by_user(StripeCustomer),
         "stripe_payments": by_user(StripePayment),
         "communications": by_user(Communication),
+        # Personal alerts and the person's email choices (NOTIFICATIONS spec §8.6).
+        "notifications": [
+            {
+                "id": n.id,
+                "event_type": n.event_type,
+                "title": n.title,
+                "body": n.body,
+                "link": n.link,
+                "read_at": _json_safe(n.read_at),
+                "created_at": _json_safe(n.created_at),
+            }
+            for n in db.query(Notification)
+            .filter(Notification.user_id == user_id)
+            .order_by(Notification.created_at.desc(), Notification.id.desc())
+            .all()
+        ],
+        "notification_preferences": {
+            p.event_type: bool(p.email_enabled)
+            for p in db.query(NotificationPreference)
+            .filter(NotificationPreference.user_id == user_id)
+            .all()
+        },
         "audit_log": _rows_to_list(db.query(AuditLog).filter(AuditLog.user_id == user_id).all()),
         "deletion_audit_log": _rows_to_list(
             db.query(DeletionAuditLog).filter(DeletionAuditLog.deleted_by_user_id == user_id).all()

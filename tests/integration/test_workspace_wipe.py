@@ -212,6 +212,10 @@ class TestClassification:
         ):
             assert workspace_wipe.TABLE_POLICY[name][0] == workspace_wipe.WIPE, name
 
+    def test_wipe_plan_lists_notification_tables(self):
+        for name in ("notifications", "notification_email_outbox", "notification_preferences"):
+            assert workspace_wipe.TABLE_POLICY[name][0] == workspace_wipe.WIPE, name
+
 
 # ── export first ───────────────────────────────────────────────────────────────
 

@@ -17,6 +17,9 @@ from backend.models import (
     Conversation,
     CreditTransaction,
     Message,
+    Notification,
+    NotificationEmailOutbox,
+    NotificationPreference,
     PlatformCredential,
     Setting,
     Team,
@@ -110,6 +113,37 @@ class TestErasure:
         db_session.refresh(entry)
         assert entry.user_email == "erased-old-del@erased.invalid"
         assert entry.user_name is None and entry.ip_address is None
+
+    def test_erasure_deletes_notifications(self, db_session):
+        _deleted_user(db_session, "n-del", days_ago=31)
+        _deleted_user(db_session, "n-keep", days_ago=1)
+        for uid in ("n-del", "n-keep"):
+            db_session.add(
+                Notification(
+                    id=f"nt-{uid}",
+                    user_id=uid,
+                    event_type="publish_failed",
+                    title="t",
+                    body="b",
+                    link="/x",
+                    dedupe_key="k",
+                )
+            )
+            db_session.add(
+                NotificationEmailOutbox(notification_id=f"nt-{uid}", to_email=f"{uid}@example.com")
+            )
+            db_session.add(
+                NotificationPreference(user_id=uid, event_type="credits_low", email_enabled=False)
+            )
+        db_session.commit()
+
+        assert account_erasure.erase_expired_accounts(db_session, now=NOW) == {"erased": 1}
+
+        for model in (Notification, NotificationPreference):
+            assert _count(db_session, model, user_id="n-del") == 0, model
+            assert _count(db_session, model, user_id="n-keep") == 1, model
+        assert _count(db_session, NotificationEmailOutbox, notification_id="nt-n-del") == 0
+        assert _count(db_session, NotificationEmailOutbox, notification_id="nt-n-keep") == 1
 
     def test_an_account_inside_the_30_day_window_is_left_alone(self, db_session):
         _deleted_user(db_session, "recent-del", days_ago=29)

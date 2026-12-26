@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from backend.main import app
-from backend.models import User, Client, Project
+from backend.models import User, Client, Project, Notification, NotificationPreference
 from backend.utils.auth import get_password_hash, create_access_token
 
 
@@ -137,6 +137,36 @@ class TestPrivacyEndpoints:
         assert "client" in data
         assert data["client"]["id"] == sample_client.id
         assert "export_metadata" in data
+
+    def test_account_export_includes_notifications(
+        self, client: TestClient, auth_headers, _privacy_test_user, db_session
+    ):
+        """GET /api/privacy/account/export carries the caller's alerts and email choices."""
+        uid = _privacy_test_user.id
+        db_session.add(
+            Notification(
+                id="nt-export-1",
+                user_id=uid,
+                event_type="credits_low",
+                title="Credits are low",
+                body="Top up",
+                link="/credits",
+                dedupe_key="exp-1",
+            )
+        )
+        db_session.add(
+            NotificationPreference(user_id=uid, event_type="credits_low", email_enabled=False)
+        )
+        db_session.commit()
+
+        data = client.get("/api/privacy/account/export", headers=auth_headers).json()
+
+        assert [n["id"] for n in data["notifications"]] == ["nt-export-1"]
+        assert set(data["notifications"][0]) == {
+            "id", "event_type", "title", "body", "link", "read_at", "created_at",
+        }  # fmt: skip
+        assert data["notifications"][0]["title"] == "Credits are low"
+        assert data["notification_preferences"] == {"credits_low": False}
 
     def test_restore_client_endpoint(
         self, client: TestClient, auth_headers, sample_client, db_session

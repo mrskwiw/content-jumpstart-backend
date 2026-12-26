@@ -40,6 +40,9 @@ from backend.database import SessionLocal
 from backend.models import (
     AuditLog,
     Conversation,
+    Notification,
+    NotificationEmailOutbox,
+    NotificationPreference,
     PlatformCredential,
     Setting,
     Team,
@@ -209,6 +212,15 @@ def _erase_one(db: Session, user: User) -> None:
 
     delete_invites_to(db, cast(str, user.email))
     for model in (Setting, PlatformCredential, TeamMember):
+        db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
+    # NOTIFICATIONS §8.6: their alerts, queued alert emails (explicitly, not through the
+    # FK cascade: SQLite does not enforce it) and email choices.
+    db.query(NotificationEmailOutbox).filter(
+        NotificationEmailOutbox.notification_id.in_(
+            db.query(Notification.id).filter(Notification.user_id == uid)
+        )
+    ).delete(synchronize_session=False)
+    for model in (Notification, NotificationPreference):
         db.query(model).filter(model.user_id == uid).delete(synchronize_session=False)
     # ORM delete, so each conversation's messages go with it (delete-orphan).
     for convo in db.query(Conversation).filter(Conversation.user_id == uid).all():

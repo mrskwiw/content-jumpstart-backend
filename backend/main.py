@@ -67,6 +67,7 @@ from backend.routers import (
     teams,
     comments,
     approvals,
+    notifications,
 )
 from slowapi.errors import RateLimitExceeded
 from backend.utils.http_rate_limiter import (
@@ -891,6 +892,7 @@ app.include_router(mfa.router, prefix="/api/mfa", tags=["MFA"])
 app.include_router(account.router, tags=["Account"])
 app.include_router(admin_users.router, prefix="/api/admin", tags=["Admin - User Management"])
 app.include_router(teams.router, prefix="/api/teams", tags=["Teams"])
+app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
 app.include_router(comments.router, prefix="/api", tags=["Comments"])
 app.include_router(approvals.router, prefix="/api", tags=["Approvals"])
 app.include_router(
