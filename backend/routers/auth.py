@@ -65,6 +65,7 @@ from backend.utils.http_rate_limiter import (
 )
 from backend.utils.auth_cookies import (
     ACCESS_COOKIE,
+    CSRF_COOKIE,
     REFRESH_COOKIE,
     clear_auth_cookies,
     clear_mfa_cookie,
@@ -630,6 +631,9 @@ async def refresh_token(
         rotated,
         access_token=create_access_token(data=token_data),
         refresh_token=create_refresh_token(data=token_data),
+        # Keep the tab's CSRF token (not rotated on refresh); mint one only when the
+        # request has none (the body-token upgrade path).
+        csrf_token=request.cookies.get(CSRF_COOKIE),
     )
     return rotated
 

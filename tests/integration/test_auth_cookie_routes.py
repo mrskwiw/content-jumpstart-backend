@@ -283,6 +283,47 @@ def test_refresh_by_body_sets_cookies_204(https, alice):
     assert https.get("/api/auth/me").json()["email"] == alice.email
 
 
+def _set_cookie_value(resp, name: str) -> str | None:
+    """The value a response sets for ``name`` (``None`` when it does not set it)."""
+    for header in _set_cookie_headers(resp):
+        key, _, rest = header.partition("=")
+        if key == name and "max-age=0" not in header.lower():
+            return rest.split(";", 1)[0]
+    return None
+
+
+def test_refresh_keeps_existing_csrf_value(https, alice):
+    # cj_csrf is not rotated on refresh: a tab holding X keeps working after another
+    # request (or tab) refreshes. It is re-set with the same value so its Max-Age
+    # keeps tracking cj_rt.
+    assert _login(https, alice.email).status_code == 200
+    before = https.cookies.get(CSRF_COOKIE)
+    assert before
+
+    resp = https.post("/api/auth/refresh", headers=_csrf(https))
+    assert resp.status_code == 204, resp.text
+    assert _set_cookie_value(resp, CSRF_COOKIE) == before
+    assert https.cookies.get(CSRF_COOKIE) == before
+
+
+def test_refresh_without_csrf_cookie_mints_one(https, alice):
+    # The body (legacy upgrade) path arrives with no cj_csrf: a new one is minted.
+    resp = https.post("/api/auth/refresh", json={"refresh_token": _refresh_for(alice)})
+    assert resp.status_code == 204, resp.text
+    minted = _set_cookie_value(resp, CSRF_COOKIE)
+    assert minted and len(minted) >= 32
+
+
+def test_login_mints_fresh_csrf_over_existing(https, alice):
+    assert _login(https, alice.email).status_code == 200
+    first = https.cookies.get(CSRF_COOKIE)
+
+    again = _login(https, alice.email)
+    assert again.status_code == 200, again.text
+    second = _set_cookie_value(again, CSRF_COOKIE)
+    assert second and second != first
+
+
 def test_refresh_invalid_401_clears_cookies(https):
     resp = https.post("/api/auth/refresh", json={"refresh_token": "invalid-token-12345"})
     assert resp.status_code == 401

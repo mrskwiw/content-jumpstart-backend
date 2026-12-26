@@ -63,11 +63,23 @@ def cookie_secure() -> bool:
     return False
 
 
-def set_session_cookies(response: Response, *, access_token: str, refresh_token: str) -> str:
-    """Set ``cj_at``, ``cj_rt`` and a fresh ``cj_csrf``; return the CSRF value."""
+def set_session_cookies(
+    response: Response,
+    *,
+    access_token: str,
+    refresh_token: str,
+    csrf_token: Optional[str] = None,
+) -> str:
+    """Set ``cj_at``, ``cj_rt`` and ``cj_csrf``; return the CSRF value.
+
+    ``csrf_token`` reuses an existing CSRF value (refresh keeps the tab's token, so
+    a page holding it never goes stale); the cookie is still re-set so its Max-Age
+    keeps tracking ``cj_rt``. When it is ``None`` or empty (login, register, the
+    body-token upgrade) a fresh 32-byte value is minted.
+    """
     secure = cookie_secure()
     refresh_max_age = settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
-    csrf = secrets.token_urlsafe(32)
+    csrf = csrf_token or secrets.token_urlsafe(32)
     response.set_cookie(
         ACCESS_COOKIE,
         access_token,
