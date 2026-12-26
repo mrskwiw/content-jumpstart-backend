@@ -256,3 +256,27 @@ def test_put_preferences_is_an_atomic_upsert(client, db_session, alice):
     assert resp.status_code == 200
     by = {e["event_type"]: e["email_enabled"] for e in resp.json()["events"]}
     assert by["credits_low"] is False and by["media_failed"] is True
+
+
+def test_cursor_survives_deleting_the_anchor_row(client, db_session, alice):
+    """If the row a cursor points at is deleted, paging neither repeats nor skips rows."""
+    from sqlalchemy import text
+
+    for n, name in enumerate("abc"):
+        db_session.execute(
+            text(
+                "INSERT INTO notifications (id, user_id, event_type, title, body, link,"
+                " dedupe_key, created_at) VALUES (:id, 'na-alice', 'publish_failed', 't', 'b',"
+                " '/x', :k, '2026-12-20 12:00:00')"
+            ),
+            {"id": f"nt-del-{name}", "k": f"del{n}"},
+        )
+    db_session.commit()
+    page = client.get(BASE, params={"limit": 2}, headers=alice).json()
+    assert [i["id"] for i in page["items"]] == ["nt-del-c", "nt-del-b"]
+    db_session.execute(text("DELETE FROM notifications WHERE id = 'nt-del-b'"))
+    db_session.commit()
+    rest = client.get(
+        BASE, params={"limit": 2, "before": page["next_cursor"]}, headers=alice
+    ).json()
+    assert [i["id"] for i in rest["items"]] == ["nt-del-a"]

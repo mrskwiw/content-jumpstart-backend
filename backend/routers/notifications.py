@@ -11,7 +11,7 @@ from typing import Dict, Optional, Tuple, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import StrictBool
-from sqlalchemy import and_, case, literal, or_
+from sqlalchemy import String, and_, case, literal, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -89,7 +89,12 @@ def list_notifications(
             .filter(Notification.id == row_id, Notification.user_id == current_user.id)
             .exists()
         )
-        stamp = case((exists, anchor), else_=literal(at, Notification.created_at.type))
+        if db.get_bind().dialect.name == "sqlite" and at.microsecond == 0:
+            # Whole-second rows are stored without a fraction; bind the same text form.
+            fallback = literal(at.strftime("%Y-%m-%d %H:%M:%S"), String)
+        else:
+            fallback = literal(at, Notification.created_at.type)
+        stamp = case((exists, anchor), else_=fallback)
         query = query.filter(
             or_(
                 Notification.created_at < stamp,
@@ -184,7 +189,10 @@ def put_preferences(
     if body:
         insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
         stmt = insert(NotificationPreference).values(
-            [{"user_id": user_id, "event_type": e, "email_enabled": v} for e, v in body.items()]
+            [
+                {"user_id": user_id, "event_type": e, "email_enabled": v}
+                for e, v in sorted(body.items())  # fixed lock order: no deadlock between PUTs
+            ]
         )
         db.execute(
             stmt.on_conflict_do_update(
