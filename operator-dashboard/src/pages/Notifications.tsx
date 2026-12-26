@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
@@ -37,8 +37,19 @@ export default function Notifications() {
     retry: shouldRetryQuery,
   });
 
+  // The bell's own query (same key, so one shared cache entry): the server's unread
+  // count also covers alerts on pages not loaded yet.
+  const unread = useQuery({
+    queryKey: NOTIFICATION_KEYS.unread,
+    queryFn: () => notificationsApi.unreadCount(),
+    retry: shouldRetryQuery,
+  });
+
   const items: NotificationItem[] = list.data?.pages.flatMap((p) => p.items) ?? [];
-  const hasUnread = items.some((n) => n.read_at === null || n.read_at === undefined);
+  // Unread per the server count, or per the loaded rows while the count loads or failed
+  // (either source alone can lag the other, so either one shows the button).
+  const hasUnread =
+    (unread.data ?? 0) > 0 || items.some((n) => n.read_at === null || n.read_at === undefined);
 
   /** Refreshes the list and the bell count. */
   const refresh = () => qc.invalidateQueries({ queryKey: NOTIFICATION_KEYS.all });

@@ -16,7 +16,12 @@ jest.mock('@/api/notifications', () => ({
     unread: ['notifications', 'unread'],
     prefs: ['notifications', 'prefs'],
   },
-  notificationsApi: { list: jest.fn(), markRead: jest.fn(), markAllRead: jest.fn() },
+  notificationsApi: {
+    list: jest.fn(),
+    markRead: jest.fn(),
+    markAllRead: jest.fn(),
+    unreadCount: jest.fn(),
+  },
 }));
 
 const api = notificationsApi as jest.Mocked<typeof notificationsApi>;
@@ -54,6 +59,7 @@ describe('Notifications page', () => {
     api.list.mockReset();
     api.markRead.mockReset().mockResolvedValue(undefined);
     api.markAllRead.mockReset().mockResolvedValue(undefined);
+    api.unreadCount.mockReset().mockResolvedValue(0);
   });
 
   it('lists alerts in the order the server returns them (newest first) and marks unread rows', async () => {
@@ -117,6 +123,28 @@ describe('Notifications page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Mark all as read' }));
     await waitFor(() => expect(api.markAllRead).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('shows "Mark all as read" when the unread count has alerts the loaded page lacks', async () => {
+    // The first page is all read, but older unread alerts exist (the bell shows 3).
+    api.list.mockResolvedValue({
+      items: [item('n9', { read_at: '2026-12-25T11:00:00Z' })],
+      next_cursor: 'CUR9',
+    });
+    api.unreadCount.mockResolvedValue(3);
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Mark all as read' })).toBeInTheDocument();
+  });
+
+  it('hides "Mark all as read" when the count is 0 and the loaded page is all read', async () => {
+    api.list.mockResolvedValue({
+      items: [item('n8', { read_at: '2026-12-25T11:00:00Z' })],
+      next_cursor: null,
+    });
+    renderPage();
+    await screen.findByText('Title n8');
+    await waitFor(() => expect(api.unreadCount).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
   });
 
   it('shows the exact empty state', async () => {
