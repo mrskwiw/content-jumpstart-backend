@@ -31,6 +31,20 @@ function signInAs(user: Partial<User>): void {
 
 // The Integrations tab shows an error (not "Not configured" cards) when its status
 // requests fail (#341), so give it real answers instead of hitting the network.
+// The Notifications tab loads its email choices from the server.
+jest.mock('@/api/notifications', () => ({
+  NOTIFICATION_KEYS: { all: ['notifications'], prefs: ['notifications', 'prefs'] },
+  notificationsApi: {
+    getPreferences: jest.fn().mockResolvedValue({
+      events: [
+        { event_type: 'publish_failed', label: 'Publish failed', email_enabled: true, default: true },
+        { event_type: 'post_approved', label: 'Post approved', email_enabled: false, default: false },
+      ],
+    }),
+    putPreferences: jest.fn(),
+  },
+}));
+
 jest.mock('@/api/settings', () => ({
   settingsApi: {
     getWebSearchConfig: jest.fn().mockResolvedValue({
@@ -141,8 +155,9 @@ describe('Settings Page', () => {
       await user.click(notificationsTab);
 
       await waitFor(() => {
-        expect(screen.getByText(/email notifications/i)).toBeInTheDocument();
-        expect(screen.getByText(/in-app notifications/i)).toBeInTheDocument();
+        expect(
+          screen.getByText('Every alert appears in the app. Choose which ones also come by email.')
+        ).toBeInTheDocument();
       });
     });
 
@@ -439,7 +454,7 @@ describe('Settings Page', () => {
   });
 
   describe('Notifications Tab', () => {
-    it('should render email notification settings', async () => {
+    it('should render one email setting per event from the server', async () => {
       const user = userEvent.setup();
       renderWithProviders(<Settings />);
 
@@ -447,23 +462,8 @@ describe('Settings Page', () => {
       await user.click(notificationsTab);
 
       await waitFor(() => {
-        expect(screen.getByText(/deliverable ready for client/i)).toBeInTheDocument();
-        expect(screen.getByText(/new project assigned/i)).toBeInTheDocument();
-        expect(screen.getByText(/deadline approaching/i)).toBeInTheDocument();
-      });
-    });
-
-    it('should render in-app notification settings', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<Settings />);
-
-      const notificationsTab = screen.getByRole('button', { name: /notifications/i });
-      await user.click(notificationsTab);
-
-      await waitFor(() => {
-        expect(screen.getByText(/desktop notifications/i)).toBeInTheDocument();
-        expect(screen.getByText(/sound alerts/i)).toBeInTheDocument();
-        expect(screen.getByText(/daily activity summary/i)).toBeInTheDocument();
+        expect(screen.getByText('Publish failed')).toBeInTheDocument();
+        expect(screen.getByText('Post approved')).toBeInTheDocument();
       });
     });
 
@@ -475,8 +475,8 @@ describe('Settings Page', () => {
       await user.click(notificationsTab);
 
       await waitFor(() => {
-        const toggles = screen.getAllByRole('checkbox');
-        expect(toggles.length).toBeGreaterThan(5);
+        expect(screen.getByLabelText('Email me: Publish failed')).toBeChecked();
+        expect(screen.getByLabelText('Email me: Post approved')).not.toBeChecked();
       });
     });
   });
