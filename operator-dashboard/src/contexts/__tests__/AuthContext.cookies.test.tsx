@@ -4,6 +4,8 @@
  */
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { renderHook, act, waitFor } from '@testing-library/react';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import { AxiosError } from 'axios';
 import { AuthProvider, useAuth } from '../AuthContext';
 import { authApi } from '@/api/auth';
@@ -11,9 +13,14 @@ import { upgradeLegacySession } from '@/api/sessionUpgrade';
 import { endSession } from '@/api/client';
 import { queryClient } from '@/providers/queryClient';
 import type { User } from '@/types/api';
+import { notificationsApi } from '@/api/notifications';
 
 jest.mock('@/api/auth');
 jest.mock('@/api/sessionUpgrade');
+jest.mock('@/api/notifications', () => ({
+  NOTIFICATION_KEYS: { all: ['notifications'], unread: ['notifications', 'unread'] },
+  notificationsApi: { unreadCount: jest.fn() },
+}));
 jest.mock('@/api/client', () => ({
   ...jest.requireActual<typeof import('@/api/client')>('@/api/client'),
   endSession: jest.fn(),
@@ -414,5 +421,82 @@ describe('AuthContext (cookie sessions)', () => {
       expect(mockedEndSession).not.toHaveBeenCalled();
       expect(result.current.isAuthenticated).toBe(true);
     });
+  });
+});
+
+describe('AuthContext (notification cache boundary)', () => {
+  const mockedUnread = notificationsApi.unreadCount as jest.MockedFunction<typeof notificationsApi.unreadCount>;
+
+  /** The real singleton QueryClient plus the real AuthProvider, as in the app. */
+  function Providers({ children }: { children: ReactNode }) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>{children}</AuthProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    queryClient.clear();
+    jest.clearAllMocks();
+    mockedUpgrade.mockResolvedValue('none');
+    mockedAuthApi.me.mockRejectedValue(unauthorized());
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    queryClient.clear();
+  });
+
+  it('logging in as B after A refetches the unread count; A\'s cached count is gone', async () => {
+    mockedAuthApi.login
+      .mockResolvedValueOnce({ user: userA, mfa_setup_required: false })
+      .mockResolvedValueOnce({ user: userB, mfa_setup_required: false });
+    mockedUnread.mockResolvedValueOnce(7).mockResolvedValue(2);
+
+    const { result } = renderHook(
+      () => {
+        const auth = useAuth();
+        const unread = useQuery({
+          queryKey: ['notifications', 'unread'],
+          queryFn: () => notificationsApi.unreadCount(),
+          enabled: auth.isAuthenticated,
+        });
+        return { auth, unread };
+      },
+      { wrapper: Providers }
+    );
+    await waitFor(() => expect(result.current.auth.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.auth.login({ email: 'a@example.com', password: TEST_PASSWORD });
+    });
+    await waitFor(() => expect(result.current.unread.data).toBe(7));
+
+    await act(async () => {
+      await result.current.auth.login({ email: 'b@example.com', password: TEST_PASSWORD });
+    });
+    await waitFor(() => expect(result.current.unread.data).toBe(2));
+    expect(mockedUnread).toHaveBeenCalledTimes(2);
+  });
+
+  it('logging out drops the cached unread count', async () => {
+    mockedAuthApi.login.mockResolvedValue({ user: userA, mfa_setup_required: false });
+    mockedAuthApi.logout.mockResolvedValue(undefined);
+    mockedUnread.mockResolvedValue(7);
+
+    const { result } = renderHook(() => useAuth(), { wrapper: Providers });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => {
+      await result.current.login({ email: 'a@example.com', password: TEST_PASSWORD });
+    });
+    queryClient.setQueryData(['notifications', 'unread'], 7);
+
+    await act(async () => {
+      await result.current.logout();
+    });
+    expect(queryClient.getQueryData(['notifications', 'unread'])).toBeUndefined();
   });
 });

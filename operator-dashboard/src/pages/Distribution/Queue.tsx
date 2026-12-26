@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -42,6 +43,10 @@ function publishOutcomeToast(post: ScheduledPost): void {
 
 export default function Queue() {
   const qc = useQueryClient();
+  // Notification deep link (?post=<id>): scroll to and highlight that row. An id that is
+  // not in the list is ignored, so the page just shows the plain queue.
+  const [searchParams] = useSearchParams();
+  const highlightId = searchParams.get('post');
   const creds = useQuery({ queryKey: ['credentials'], queryFn: distributionApi.listCredentials });
   const queue = useQuery({ queryKey: ['queue'], queryFn: () => distributionApi.queue() });
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => clientsApi.list() });
@@ -381,6 +386,7 @@ export default function Queue() {
                 <QueueRow
                   key={post.id}
                   post={post}
+                  highlighted={post.id === highlightId}
                   limits={limits}
                   platformOptions={[...new Set(platformOptions)]}
                   platformLabel={platformLabel}

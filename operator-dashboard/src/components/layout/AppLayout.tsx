@@ -1,10 +1,11 @@
-import { LogOut, PanelsTopLeft, FileStack, ClipboardList, Settings, Rocket, Users, Library, FileSearch, BarChart3, Coins, Globe, Share2, Send, TrendingUp, Clapperboard, Film } from 'lucide-react';
+import { LogOut, PanelsTopLeft, FileStack, ClipboardList, Settings, Rocket, Users, Library, FileSearch, BarChart3, Coins, Globe, Share2, Send, TrendingUp, Clapperboard, Film, Bell } from 'lucide-react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import PendingInvitesBadge from '@/components/layout/PendingInvitesBadge';
+import NotificationBell from '@/components/layout/NotificationBell';
 import AIAssistantSidebar from '@/components/ui/AIAssistantSidebar';
 import { creditsApi } from '@/api/credits';
 import { usePaymentsEnabled, PAYMENTS_OFF_MESSAGE } from '@/hooks/usePaymentsEnabled';
@@ -19,6 +20,7 @@ const navItems = [
   { to: '/dashboard/clients', label: 'Clients', icon: Users },
   { to: '/dashboard/deliverables', label: 'Deliverables', icon: FileStack },
   { to: '/dashboard/wizard', label: 'Wizard / QA', icon: Rocket },
+  { to: '/dashboard/notifications', label: 'Notifications', icon: Bell },
   { to: '/dashboard/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -113,6 +115,7 @@ export default function AppLayout() {
                 )}
               </div>
             )}
+            {user && <NotificationBell />}
             {user && <PendingInvitesBadge refetchInterval={pollMs} />}
             <Button
               variant="outline"

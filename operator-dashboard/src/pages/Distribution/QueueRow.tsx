@@ -44,6 +44,8 @@ interface QueueRowProps {
   publishing: boolean;
   /** The message from a failed "Publish now" for this row. */
   publishError: string | null;
+  /** This row is the target of a notification deep link: scroll to it and mark it. */
+  highlighted?: boolean;
 }
 
 type Mode = 'view' | 'edit' | 'confirmCancel';
@@ -60,8 +62,15 @@ export function QueueRow({
   onPublish,
   publishing,
   publishError,
+  highlighted = false,
 }: QueueRowProps) {
   const qc = useQueryClient();
+  const rowRef = useRef<HTMLLIElement>(null);
+
+  // Bring a deep-linked row into view once it is on screen.
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: 'center' });
+  }, [highlighted]);
   const [mode, setMode] = useState<Mode>('view');
   const [queueIt, setQueueIt] = useState(false);
   const [content, setContent] = useState(post.content);
@@ -165,7 +174,15 @@ export function QueueRow({
   };
 
   return (
-    <li className="py-3">
+    <li
+      ref={rowRef}
+      data-highlighted={highlighted ? 'true' : 'false'}
+      className={
+        highlighted
+          ? 'rounded-md bg-primary-50 px-2 py-3 ring-2 ring-primary-400 dark:bg-primary-900/20 dark:ring-primary-500'
+          : 'py-3'
+      }
+    >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
