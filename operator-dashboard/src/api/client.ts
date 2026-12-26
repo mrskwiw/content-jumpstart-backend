@@ -81,6 +81,24 @@ export function resetSessionState(): void {
 }
 
 /**
+ * Wait until no cookie refresh is in flight. Login, register and logout call this
+ * first so their Set-Cookie lands last: a refresh response that arrives after them
+ * would otherwise overwrite (204) or clear (401) the new session's cookies.
+ *
+ * @returns a promise that resolves once the current refresh, if any, has settled
+ *   (its outcome is ignored here; its own callers handle it)
+ */
+export async function waitForRefreshToSettle(): Promise<void> {
+  const inFlight = refreshInFlight;
+  if (inFlight === null) return;
+  try {
+    await inFlight;
+  } catch {
+    // The refresh's failure belongs to the requests that started it.
+  }
+}
+
+/**
  * Path part of a request URL, whether relative (`/api/x?y=1`) or absolute.
  *
  * @param url - the axios request URL

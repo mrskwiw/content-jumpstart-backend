@@ -42,6 +42,19 @@ function readCachedUser(): User | null {
 }
 
 /**
+ * Whether a `/me` rejection is transient (no response, 429 or 5xx), so it says
+ * nothing about whether the session is valid.
+ *
+ * @param error - the rejection from `authApi.me()`
+ * @returns true for a network error, HTTP 429 or any 5xx
+ */
+function isTransientFailure(error: unknown): boolean {
+  if (!(error instanceof AxiosError)) return false;
+  const status = error.response?.status;
+  return status === undefined || status === 429 || status >= 500;
+}
+
+/**
  * Whether a rejection is the plain "not signed in" answer from `/me`.
  *
  * @param error - the rejection from `authApi.me()`
@@ -98,9 +111,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (isStale()) return;
         if (!isUnauthorized(error)) {
           console.error('Failed to load the session:', error);
-          // A network error or 5xx is not "signed out": keep the cached user that
-          // is already shown; the next request's 401 handling decides for real.
-          if (cachedShown) return;
+          // A network error, 429 or 5xx is not "signed out": keep the cached user
+          // that is already shown; the next request's 401 handling decides for real.
+          // Any other answer (e.g. a 403 for an unverified account) signs out.
+          if (cachedShown && isTransientFailure(error)) return;
         }
         localStorage.removeItem('user');
         setUser(null);

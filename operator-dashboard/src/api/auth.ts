@@ -1,4 +1,4 @@
-import apiClient, { resetSessionState } from './client';
+import apiClient, { resetSessionState, waitForRefreshToSettle } from './client';
 // Circular like client.ts: only called inside functions, never at module evaluation.
 import { clearLegacyTokens } from './sessionUpgrade';
 import type { User, LoginRequest, LoginResponse, RegisterRequest } from '@/types/api';
@@ -81,6 +81,7 @@ export const authApi = {
    * @returns `{ user, mfa_setup_required }`
    */
   login: async (credentials: LoginRequest): Promise<LoginResponse> => {
+    await waitForRefreshToSettle();
     const response = await apiClient.post<BackendLoginResponse>('/api/auth/login', credentials);
     return toLoginResponse('Login', response);
   },
@@ -92,6 +93,7 @@ export const authApi = {
    * @returns `{ user, mfa_setup_required }`
    */
   register: async (registration: RegisterRequest): Promise<LoginResponse> => {
+    await waitForRefreshToSettle();
     const response = await apiClient.post<BackendLoginResponse>('/api/auth/register', registration);
     return toLoginResponse('Registration', response);
   },
@@ -184,10 +186,15 @@ export const authApi = {
       }, LOGOUT_TIMEOUT_MS);
     });
     try {
-      await Promise.race([
-        apiClient.post('/api/auth/logout', undefined, { timeout: LOGOUT_TIMEOUT_MS, signal: controller.signal }),
-        timedOut,
-      ]);
+      const send = async (): Promise<void> => {
+        // A refresh landing after the logout would set the cookies again.
+        await waitForRefreshToSettle();
+        await apiClient.post('/api/auth/logout', undefined, {
+          timeout: LOGOUT_TIMEOUT_MS,
+          signal: controller.signal,
+        });
+      };
+      await Promise.race([send(), timedOut]);
     } catch (error: unknown) {
       console.warn('Server-side logout failed; clearing local session anyway', error);
     } finally {

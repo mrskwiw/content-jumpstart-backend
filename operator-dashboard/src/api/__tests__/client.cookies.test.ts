@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import apiClient, { resetSessionState } from '../client';
+import { authApi } from '../auth';
 
 interface SeenRequest {
   method: string;
@@ -60,6 +61,8 @@ describe('apiClient cookie sessions', () => {
   let handlers: Record<string, Handler>;
   let calls: Record<string, number>;
   let navigations: string[];
+  /** `METHOD path` of each request, in the order its response settled. */
+  let finished: string[];
 
   const seenFor = (key: string): SeenRequest[] =>
     seen.filter((r) => `${r.method} ${r.path}` === key);
@@ -69,6 +72,7 @@ describe('apiClient cookie sessions', () => {
     handlers = {};
     calls = {};
     navigations = [];
+    finished = [];
     resetSessionState();
     clearCookies();
     localStorage.clear();
@@ -104,6 +108,7 @@ describe('apiClient cookie sessions', () => {
       if (reply.delayMs !== undefined) {
         await new Promise((resolve) => setTimeout(resolve, reply.delayMs));
       }
+      finished.push(key);
       if (reply.networkError === true) {
         throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config, null, undefined);
       }
@@ -381,6 +386,44 @@ describe('apiClient cookie sessions', () => {
       await apiClient.post('/api/auth/refresh', { refresh_token: 'legacy' });
 
       expect(seenFor('POST /api/auth/refresh')).toHaveLength(1);
+    });
+  });
+
+  describe('login and logout wait for an in-flight refresh', () => {
+    it('a login started while a refresh is in flight is sent only after it settles', async () => {
+      setCookie('cj_csrf', 'abc');
+      handlers['GET /api/a'] = () => ({ status: 401 });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 204, delayMs: 30 });
+      let refreshDoneAtLogin: boolean | null = null;
+      handlers['POST /api/auth/login'] = () => {
+        refreshDoneAtLogin = finished.includes('POST /api/auth/refresh');
+        return { status: 200, data: { mfa_setup_required: false, user: { id: 'u-b', email: 'b@x.co' } } };
+      };
+
+      const pending = apiClient.get('/api/a').catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await authApi.login({ email: 'b@x.co', password: 'pw' }); // pragma: allowlist secret
+      await pending;
+
+      expect(refreshDoneAtLogin).toBe(true);
+    });
+
+    it('a logout started while a refresh is in flight is sent only after it settles', async () => {
+      setCookie('cj_csrf', 'abc');
+      handlers['GET /api/a'] = () => ({ status: 401 });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 503, delayMs: 30 });
+      let refreshDoneAtLogout: boolean | null = null;
+      handlers['POST /api/auth/logout'] = () => {
+        refreshDoneAtLogout = finished.includes('POST /api/auth/refresh');
+        return { status: 200 };
+      };
+
+      const pending = apiClient.get('/api/a').catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await authApi.logout();
+      await pending;
+
+      expect(refreshDoneAtLogout).toBe(true);
     });
   });
 

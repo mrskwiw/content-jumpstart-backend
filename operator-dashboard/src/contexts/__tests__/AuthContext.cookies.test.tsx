@@ -332,6 +332,31 @@ describe('AuthContext (cookie sessions)', () => {
       expect(localStorage.getItem('user')).toBe(JSON.stringify(userA));
     });
 
+    it('boot: /me answering 403 (not a transient failure) signs out despite a cached user', async () => {
+      localStorage.setItem('user', JSON.stringify(userA));
+      document.cookie = 'cj_csrf=abc; path=/';
+      mockedAuthApi.me.mockRejectedValue(failure(403));
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(result.current.user).toBeNull());
+
+      expect(localStorage.getItem('user')).toBeNull();
+    });
+
+    it('boot: /me answering 429 keeps the shown cached user', async () => {
+      localStorage.setItem('user', JSON.stringify(userA));
+      document.cookie = 'cj_csrf=abc; path=/';
+      mockedAuthApi.me.mockRejectedValue(failure(429));
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(mockedAuthApi.me).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(result.current.user).toEqual(userA);
+    });
+
     it('boot: /me 401 with a shown cached user still signs out', async () => {
       localStorage.setItem('user', JSON.stringify(userA));
       document.cookie = 'cj_csrf=abc; path=/';
