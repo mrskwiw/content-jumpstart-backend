@@ -421,6 +421,13 @@ async def lifespan(app: FastAPI):
     else:
         print(">> Account erasure: disabled (RUN_ACCOUNT_ERASURE=false)")
 
+    # NOTIFICATIONS: email outbox, expiring-credit scan, cleanup. Always on.
+    from backend.services import notification_loop
+
+    notification_stop = asyncio.Event()
+    notification_task = asyncio.create_task(notification_loop.notification_loop(notification_stop))
+    print(">> Notification loop: ENABLED")
+
     yield  # Application runs here
 
     # Shutdown
@@ -430,6 +437,7 @@ async def lifespan(app: FastAPI):
         (media_scheduler_stop, media_scheduler_task),
         (reconciler_stop, reconciler_task),
         (erasure_stop, erasure_task),
+        (notification_stop, notification_task),
     ):
         if task is not None and stop_event is not None:
             stop_event.set()
