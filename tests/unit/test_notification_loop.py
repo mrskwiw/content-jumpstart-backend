@@ -382,10 +382,110 @@ async def test_loop_survives_a_failing_tick_and_stops():
     assert calls["n"] >= 2
 
 
-def test_lifespan_starts_notification_loop_unconditionally():
-    import inspect
-
+@pytest.mark.asyncio
+async def test_lifespan_starts_and_stops_notification_loop():
     from backend import main
 
-    src = inspect.getsource(main.lifespan)
-    assert "notification_loop" in src
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def fake_loop(stop: asyncio.Event) -> None:
+        started.set()
+        await stop.wait()
+        stopped.set()
+
+    with patch.object(nl, "notification_loop", fake_loop):
+        async with main.lifespan(main.app):
+            await asyncio.wait_for(started.wait(), timeout=5)
+            assert not stopped.is_set()
+        await asyncio.wait_for(stopped.wait(), timeout=5)
+
+
+# ---- review fixes ----------------------------------------------------------------------
+
+
+def test_lease_renewed_from_real_clock_before_each_send(db, monkeypatch):
+    """A slow batch: the clock passes the original lease, later rows still hold a live one."""
+    _user(db)
+    ids = [_row(db, key=f"k{i}").id for i in range(3)]
+    clock = {"t": NOW}
+    monkeypatch.setattr(nl, "_clock", lambda: clock["t"])
+    lease = timedelta(minutes=settings.NOTIFICATION_LEASE_MINUTES)
+    seen: list[tuple[datetime, datetime]] = []
+
+    def slow_send(msg):
+        row = db.get(NotificationEmailOutbox, msg.message_id)
+        db.refresh(row)
+        seen.append((_naive(row.lease_until), _naive(clock["t"])))
+        clock["t"] += lease  # each send takes a whole lease
+        return True, "ok"
+
+    cls, inst = _email_system()
+    inst.send_email.side_effect = slow_send
+    with patch.object(nl, "EmailSystem", cls):
+        stats = nl.run_tick(db, NOW)
+    assert stats["sent"] == 3 and len(seen) == 3
+    for lease_until, at_send in seen:
+        assert lease_until > at_send  # still leased at the moment of its send
+    assert {r.id for r in db.query(NotificationEmailOutbox).all()} == set(ids)
+
+
+def test_outbox_failure_does_not_stop_other_jobs(db, caplog):
+    _user(db, "owner", superuser=True)
+    _lot(db, uid="owner", days=1, remaining=7)
+    cls, inst = _email_system()
+    inst.can_deliver.side_effect = RuntimeError("transport probe blew up")
+    with patch.object(nl, "EmailSystem", cls), caplog.at_level(logging.ERROR):
+        stats = nl.run_tick(db, NOW)
+    assert stats["expiring"] == 1
+    assert any(
+        "outbox job failed" in r.message and r.levelno == logging.ERROR for r in caplog.records
+    )
+
+
+def test_claim_failure_does_not_stop_other_jobs(db, caplog):
+    _user(db, "owner", superuser=True)
+    _lot(db, uid="owner", days=1, remaining=7)
+    cls, _ = _email_system()
+    with (
+        patch.object(nl, "EmailSystem", cls),
+        patch.object(nl, "claim_outbox", side_effect=RuntimeError("db gone")),
+        caplog.at_level(logging.ERROR),
+    ):
+        stats = nl.run_tick(db, NOW)
+    assert stats["expiring"] == 1
+    assert any("outbox job failed" in r.message for r in caplog.records)
+
+
+def test_row_error_handler_never_touches_the_expired_row(db, caplog):
+    _user(db)
+    r = _row(db)
+    rid = r.id
+
+    def break_session(session, row, now):
+        session.expire(row)
+        session.expunge(row)  # any attribute read now raises DetachedInstanceError
+        raise RuntimeError("send blew up")
+
+    cls, _ = _email_system()
+    with (
+        patch.object(nl, "EmailSystem", cls),
+        patch.object(nl, "send_one", side_effect=break_session),
+        caplog.at_level(logging.ERROR),
+    ):
+        stats = nl.run_tick(db, NOW)
+    assert stats["sent"] == 0
+    assert any(f"outbox {rid}" in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_blank_base_url_is_treated_as_unset(db, monkeypatch, caplog, value):
+    _user(db)
+    r = _row(db)
+    monkeypatch.setenv("APP_BASE_URL", value)
+    cls, inst = _email_system(ok=True)
+    with patch.object(nl, "EmailSystem", cls), caplog.at_level(logging.WARNING):
+        nl.send_one(db, r, NOW)
+    html = inst.send_email.call_args.args[0].body_html
+    assert 'href="https://content-jumpstart.com/dashboard/calendar"' in html
+    assert len([m for m in caplog.messages if "APP_BASE_URL" in m]) == 1

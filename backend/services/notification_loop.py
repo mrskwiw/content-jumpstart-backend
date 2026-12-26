@@ -52,6 +52,26 @@ _warned_no_transport = False
 _warned_base_url = False
 
 
+def _clock() -> datetime:
+    """Real current time (UTC); a seam so tests can advance time mid-batch."""
+    return datetime.now(timezone.utc)
+
+
+def _renew_lease(db: Session, row_id: str) -> None:
+    """Push one claimed row's lease out from real now and commit.
+
+    A slow batch must not let a later row's lease lapse before its send, or another
+    worker could reclaim and resend it.
+    """
+    db.query(NotificationEmailOutbox).filter(NotificationEmailOutbox.id == row_id).update(
+        {
+            "lease_until": _clock() + timedelta(minutes=settings.NOTIFICATION_LEASE_MINUTES),
+        },
+        synchronize_session=False,
+    )
+    db.commit()
+
+
 def _retry_delays() -> tuple[int, ...]:
     """Backoff minutes for retries 1..N (N = ``NOTIFICATION_MAX_ATTEMPTS``)."""
     return tuple(settings.NOTIFICATION_BACKOFF_MINUTES)[: settings.NOTIFICATION_MAX_ATTEMPTS]
@@ -60,8 +80,8 @@ def _retry_delays() -> tuple[int, ...]:
 def _base_url() -> str:
     """``APP_BASE_URL`` (no trailing slash); warns once per process when unset."""
     global _warned_base_url
-    raw = os.getenv("APP_BASE_URL")
-    if raw is None:
+    raw = (os.getenv("APP_BASE_URL") or "").strip()
+    if not raw:
         if not _warned_base_url:
             _warned_base_url = True
             logger.warning(
@@ -102,13 +122,12 @@ def build_message(row: NotificationEmailOutbox, note: Notification) -> EmailMess
     )
 
 
-def claim_outbox(db: Session, now: datetime, limit: int = 20) -> list[NotificationEmailOutbox]:
-    """Claim due rows: set ``sending`` with a lease, commit, return them.
+def _select_due(db: Session, now: datetime, limit: int) -> list[NotificationEmailOutbox]:
+    """Lock and return due outbox rows (``FOR UPDATE SKIP LOCKED``; SQLite ignores it).
 
-    Due = ``pending`` with ``next_attempt_at <= now``, or ``sending`` whose lease has
-    lapsed. Uses ``FOR UPDATE SKIP LOCKED`` (ignored by SQLite, which serialises writers).
+    Due = ``pending`` with ``next_attempt_at <= now``, or ``sending`` whose lease has lapsed.
     """
-    rows = (
+    return (
         db.query(NotificationEmailOutbox)
         .filter(
             or_(
@@ -127,6 +146,11 @@ def claim_outbox(db: Session, now: datetime, limit: int = 20) -> list[Notificati
         .with_for_update(skip_locked=True)
         .all()
     )
+
+
+def claim_outbox(db: Session, now: datetime, limit: int = 20) -> list[NotificationEmailOutbox]:
+    """Claim due rows: set ``sending`` with a lease, commit, return them."""
+    rows = _select_due(db, now, limit)
     lease = now + timedelta(minutes=settings.NOTIFICATION_LEASE_MINUTES)
     for row in rows:
         row.status = OUTBOX_SENDING  # type: ignore[assignment]
@@ -220,23 +244,29 @@ def run_tick(db: Session, now: datetime) -> dict[str, int]:
     global _last_expiring_run, _last_cleanup_run, _warned_no_transport
     stats = {"sent": 0, "retried": 0, "failed": 0, "expiring": 0, "deleted": 0}
 
-    if EmailSystem().can_deliver():
-        for row in claim_outbox(db, now, settings.NOTIFICATION_OUTBOX_BATCH):
-            try:
-                send_one(db, row, now)
-            except Exception:  # noqa: BLE001 - one bad row must not stop the batch
-                db.rollback()
-                logger.exception("notification send_one failed (outbox %s)", row.id)
-                continue
-            if row.status == OUTBOX_SENT:
-                stats["sent"] += 1
-            elif row.status == OUTBOX_FAILED:
-                stats["failed"] += 1
-            else:
-                stats["retried"] += 1
-    elif not _warned_no_transport:
-        _warned_no_transport = True
-        logger.warning("No email transport configured; queued notification emails stay pending")
+    try:
+        if EmailSystem().can_deliver():
+            for row in claim_outbox(db, now, settings.NOTIFICATION_OUTBOX_BATCH):
+                row_id = str(row.id)  # read while the session is healthy; logs use this
+                try:
+                    _renew_lease(db, row_id)
+                    send_one(db, row, now)
+                except Exception:  # noqa: BLE001 - one bad row must not stop the batch
+                    db.rollback()
+                    logger.exception("notification send_one failed (outbox %s)", row_id)
+                    continue
+                if row.status == OUTBOX_SENT:
+                    stats["sent"] += 1
+                elif row.status == OUTBOX_FAILED:
+                    stats["failed"] += 1
+                else:
+                    stats["retried"] += 1
+        elif not _warned_no_transport:
+            _warned_no_transport = True
+            logger.warning("No email transport configured; queued notification emails stay pending")
+    except Exception:  # noqa: BLE001 - the other jobs still run this tick
+        db.rollback()
+        logger.exception("notification outbox job failed")
 
     if _last_expiring_run is None or now - _last_expiring_run >= _EXPIRING_EVERY:
         try:
