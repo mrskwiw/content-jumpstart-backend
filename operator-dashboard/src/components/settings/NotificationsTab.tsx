@@ -10,7 +10,7 @@ export const NOTIFICATIONS_NOTE = 'Every alert appears in the app. Choose which 
 /**
  * Settings -> Notifications. One "Email me" switch per event type, loaded from and
  * saved to the server (`/api/notifications/preferences`). Save sends only the
- * switches that differ from the saved values; Reset drops the unsaved edits.
+ * switches that differ from the saved values; Discard changes drops the unsaved edits (back to the saved values).
  */
 export function NotificationsTab() {
   const queryClient = useQueryClient();
@@ -31,7 +31,9 @@ export function NotificationsTab() {
 
   const saveMutation = useMutation({
     mutationFn: (prefs: Record<string, boolean>) => notificationsApi.putPreferences(prefs),
-    onSuccess: result => {
+    onSuccess: async result => {
+      // A focus refetch that started before the PUT must not overwrite the saved result.
+      await queryClient.cancelQueries({ queryKey: NOTIFICATION_KEYS.prefs });
       queryClient.setQueryData(NOTIFICATION_KEYS.prefs, result);
       setDraft({});
       toast.success('Settings saved');
@@ -71,6 +73,7 @@ export function NotificationsTab() {
       <SettingsActions
         onSave={() => saveMutation.mutate(changed)}
         onReset={() => setDraft({})}
+        resetLabel="Discard changes"
         isDirty={isDirty && !saveMutation.isPending}
       />
     </div>

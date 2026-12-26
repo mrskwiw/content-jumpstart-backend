@@ -64,13 +64,13 @@ describe('Notifications / Workflows persistence', () => {
     expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled();
   });
 
-  it('Notifications: Reset restores the server values', async () => {
+  it('Notifications: Discard changes restores the server values', async () => {
     const user = userEvent.setup();
     renderWithProviders(<NotificationsTab />);
     const sw = await screen.findByLabelText('Email me: Publish failed');
     await user.click(sw);
     expect(sw).not.toBeChecked();
-    await user.click(screen.getByRole('button', { name: /reset to defaults/i }));
+    await user.click(screen.getByRole('button', { name: /discard changes/i }));
     expect(sw).toBeChecked();
     expect(putPreferences).not.toHaveBeenCalled();
   });
