@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { authApi } from '@/api/auth';
 import { exportMyData, deleteMyAccount, downloadJson } from '@/api/privacyApi';
@@ -16,7 +17,7 @@ function errorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function ChangePasswordModal({ onClose }: { onClose: () => void }) {
+function ChangePasswordModal({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => void }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -53,7 +54,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
         {success ? (
           <div className="space-y-4">
             <p className="text-sm text-green-700 dark:text-green-400">Your password has been updated. For your security, all sessions have been signed out — please sign in again with your new password.</p>
-            <button onClick={() => { localStorage.clear(); window.location.href = '/login'; }} className="w-full rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">Sign In Again</button>
+            <button onClick={onSignOut} className="w-full rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">Sign In Again</button>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-3">
@@ -80,6 +81,7 @@ function ChangePasswordModal({ onClose }: { onClose: () => void }) {
 
 export function SecurityTab() {
   const { user, isAuthenticated, logout } = useAuth();
+  const navigate = useNavigate();
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportingMine, setExportingMine] = useState(false);
@@ -136,6 +138,23 @@ export function SecurityTab() {
     }
   };
 
+  /**
+   * AUTH-COOKIES: the session lives in httpOnly cookies JS cannot clear, so sign out
+   * through AuthContext (server logout + state/query-cache reset), then clear the
+   * remaining non-auth browser prefs and go to /login.
+   */
+  const handleSignOut = async () => {
+    try {
+      await logout();
+    } catch {
+      // Expected, not swallowed: the server-side call can 401 when the session is already
+      // revoked (e.g. after a password change); logout() clears local auth state in its
+      // `finally`, which is what matters.
+    }
+    localStorage.clear();
+    navigate('/login');
+  };
+
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
@@ -147,7 +166,7 @@ export function SecurityTab() {
               {isAuthenticated ? 'Authenticated' : 'Not authenticated'}
             </span>
           </div>
-          <button onClick={() => { localStorage.clear(); window.location.href = '/login'; }} className="w-full rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-4 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30">
+          <button onClick={handleSignOut} className="w-full rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-4 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/30">
             Sign Out & Clear Session
           </button>
         </div>
@@ -218,7 +237,7 @@ export function SecurityTab() {
         </div>
       </div>
 
-      {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
+      {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} onSignOut={handleSignOut} />}
     </div>
   );
 }

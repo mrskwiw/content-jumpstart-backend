@@ -18,6 +18,12 @@ jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { isSuperuser }, isAuthenticated, logout }),
 }));
 
+const mockNavigate = jest.fn();
+jest.mock('react-router-dom', () => ({
+  ...(jest.requireActual('react-router-dom') as object),
+  useNavigate: () => mockNavigate,
+}));
+
 jest.mock('../MFAPanel', () => ({ MFAPanel: () => null }));
 
 jest.mock('@/api/privacyApi', () => ({
@@ -166,5 +172,22 @@ describe('SecurityTab - session status (Bug #307)', () => {
     isAuthenticated = false;
     renderWithRouter(<SecurityTab />);
     expect(screen.getByText('Not authenticated')).toBeInTheDocument();
+  });
+});
+
+describe('SecurityTab — Sign Out & Clear Session (AUTH-COOKIES)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    logout.mockResolvedValue(undefined);
+  });
+
+  it('ends the cookie session via logout() once, then navigates to /login', async () => {
+    renderWithRouter(<SecurityTab />);
+
+    await userEvent.click(screen.getByRole('button', { name: /sign out & clear session/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/login'));
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(logout.mock.invocationCallOrder[0]).toBeLessThan(mockNavigate.mock.invocationCallOrder[0]);
   });
 });
