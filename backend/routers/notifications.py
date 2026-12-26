@@ -11,7 +11,9 @@ from typing import Dict, Optional, Tuple, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import StrictBool
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, case, literal, or_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -73,10 +75,25 @@ def list_notifications(
         query = query.filter(Notification.read_at.is_(None))
     if before is not None:
         at, row_id = decode_cursor(before)
+        # Compare against the cursor row's own stored timestamp (a subquery), so the
+        # comparison uses the database's representation: SQLite's CURRENT_TIMESTAMP
+        # default has no fractional seconds, which a bound datetime would not match.
+        # If that row is gone, fall back to the timestamp carried in the cursor.
+        anchor = (
+            db.query(Notification.created_at)
+            .filter(Notification.id == row_id, Notification.user_id == current_user.id)
+            .scalar_subquery()
+        )
+        exists = (
+            db.query(Notification.id)
+            .filter(Notification.id == row_id, Notification.user_id == current_user.id)
+            .exists()
+        )
+        stamp = case((exists, anchor), else_=literal(at, Notification.created_at.type))
         query = query.filter(
             or_(
-                Notification.created_at < at,
-                and_(Notification.created_at == at, Notification.id < row_id),
+                Notification.created_at < stamp,
+                and_(Notification.created_at == stamp, Notification.id < row_id),
             )
         )
     rows = (
@@ -164,16 +181,17 @@ def put_preferences(
     if unknown:
         raise HTTPException(status_code=422, detail=f"Unknown event type: {', '.join(unknown)}")
     user_id = cast(str, current_user.id)
-    existing = {
-        p.event_type: p
-        for p in db.query(NotificationPreference).filter(NotificationPreference.user_id == user_id)
-    }
-    for event, enabled in body.items():
-        pref = existing.get(event)
-        if pref is None:
-            db.add(NotificationPreference(user_id=user_id, event_type=event, email_enabled=enabled))
-        else:
-            pref.email_enabled = enabled
+    if body:
+        insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+        stmt = insert(NotificationPreference).values(
+            [{"user_id": user_id, "event_type": e, "email_enabled": v} for e, v in body.items()]
+        )
+        db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["user_id", "event_type"],
+                set_={"email_enabled": stmt.excluded.email_enabled},
+            )
+        )
     db.commit()
     return _preferences_out(db, user_id)
 
@@ -187,14 +205,15 @@ def mark_read(
     current_user: User = Depends(get_current_user),
 ) -> Response:
     """Mark one alert read (keeps the first read time). 404 for another user's or a missing id."""
-    row = (
+    scope = and_(Notification.id == notification_id, Notification.user_id == current_user.id)
+    # Conditional update: a concurrent read never overwrites the first read time.
+    updated = (
         db.query(Notification)
-        .filter(Notification.id == notification_id, Notification.user_id == current_user.id)
-        .first()
+        .filter(scope, Notification.read_at.is_(None))
+        .update({Notification.read_at: datetime.now(timezone.utc)}, synchronize_session=False)
     )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Notification not found")
-    if row.read_at is None:
-        row.read_at = datetime.now(timezone.utc)  # type: ignore[assignment]
+    if updated:
         db.commit()
+    elif not db.query(Notification.id).filter(scope).first():
+        raise HTTPException(status_code=404, detail="Notification not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

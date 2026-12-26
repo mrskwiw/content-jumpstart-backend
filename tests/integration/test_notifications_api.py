@@ -216,3 +216,43 @@ def test_login_bearer_helper_works(client, db_session):
         client.get(BASE, headers=login_bearer(client, "na-login@example.com", _PW)).status_code
         == 200
     )
+
+
+def test_cursor_pages_rows_with_whole_second_timestamps(client, db_session, alice):
+    """SQLite's CURRENT_TIMESTAMP default stores no fraction; paging must not repeat rows."""
+    from sqlalchemy import text
+
+    for n in range(4):
+        db_session.execute(
+            text(
+                "INSERT INTO notifications (id, user_id, event_type, title, body, link,"
+                " dedupe_key, created_at) VALUES (:id, 'na-alice', 'publish_failed', 't', 'b',"
+                " '/x', :k, :ts)"
+            ),
+            {"id": f"nt-ws-{n}", "k": f"ws{n}", "ts": f"2026-12-20 12:00:0{n // 2}"},
+        )
+    db_session.commit()
+    seen: list[str] = []
+    cursor = None
+    for _ in range(6):
+        params = {"limit": 1, **({"before": cursor} if cursor else {})}
+        page = client.get(BASE, params=params, headers=alice).json()
+        seen += [i["id"] for i in page["items"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert seen == ["nt-ws-3", "nt-ws-2", "nt-ws-1", "nt-ws-0"]
+
+
+def test_put_preferences_is_an_atomic_upsert(client, db_session, alice):
+    """A row inserted after the request started (a racing PUT) is updated, not a 500."""
+    db_session.add(
+        NotificationPreference(user_id="na-alice", event_type="credits_low", email_enabled=True)
+    )
+    db_session.commit()
+    resp = client.put(
+        f"{BASE}/preferences", json={"credits_low": False, "media_failed": True}, headers=alice
+    )
+    assert resp.status_code == 200
+    by = {e["event_type"]: e["email_enabled"] for e in resp.json()["events"]}
+    assert by["credits_low"] is False and by["media_failed"] is True
