@@ -1,9 +1,136 @@
-import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import axios, {
+  AxiosError,
+  AxiosHeaders,
+  type AxiosInstance,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { setupMockInterceptor } from '@/mocks/handlers';
 import { getApiBaseUrl, getUseMocksEnabled } from '@/utils/env';
+import { CSRF_HEADER_NAME, readCsrfToken } from './csrf';
+// Circular on purpose: auth.ts uses this client, and the session-ending path below
+// calls authApi.logout(). Both sides only touch the other inside functions, never at
+// module evaluation, so the cycle is safe under ESM live bindings and CJS (jest).
+import { authApi } from './auth';
 
 const API_URL = getApiBaseUrl();
 const USE_MOCKS = getUseMocksEnabled();
+
+/**
+ * Session model (AUTH-COOKIES spec §8.1): the browser holds the session in httpOnly
+ * cookies that it sends on its own (same origin, so no `withCredentials`). This
+ * client never reads a token and never sends `Authorization`; it only echoes the
+ * readable `cj_csrf` cookie in `X-CSRF-Token` on writes.
+ */
+
+const WRITE_METHODS: ReadonlySet<string> = new Set(['post', 'put', 'patch', 'delete']);
+
+const REFRESH_PATH = '/api/auth/refresh';
+const LOGIN_PATH = '/api/auth/login';
+const LOGOUT_PATH = '/api/auth/logout';
+const REGISTER_PATH = '/api/auth/register';
+const ME_PATH = '/api/auth/me';
+const LOGIN_PAGE = '/login';
+
+/** Requests that never trigger a refresh on 401: the session calls themselves. */
+const NO_REFRESH_PATHS: ReadonlySet<string> = new Set([REFRESH_PATH, LOGIN_PATH, LOGOUT_PATH]);
+
+/** CSRF-exempt session calls: a `csrf_failed` there is not a stale-cookie problem. */
+const CSRF_EXEMPT_PATHS: ReadonlySet<string> = new Set([LOGIN_PATH, REGISTER_PATH, LOGOUT_PATH]);
+
+/**
+ * Signed-out auth routes (ruling R8). A stale session cookie makes the CSRF check
+ * apply to them; once logout clears the cookies, a single retry goes through.
+ */
+const SIGNED_OUT_AUTH_PATHS: ReadonlySet<string> = new Set([
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+  '/api/auth/verify-email',
+  '/api/auth/resend-verification',
+]);
+
+/** Request config with the client's own retry markers. */
+interface RetryableConfig extends InternalAxiosRequestConfig {
+  _retry?: boolean;
+  _csrfRetry?: boolean;
+}
+
+/** Shape of the CSRF failure body (backend `csrf_protection.py`). */
+interface CsrfFailureBody {
+  code?: unknown;
+}
+
+/** The one in-flight cookie refresh, shared by every request that got a 401. */
+let refreshInFlight: Promise<void> | null = null;
+
+/**
+ * The session-ending sequence, once started. Sticky until {@link resetSessionState}:
+ * the navigation reloads the page anyway, and staying set is what keeps late or
+ * parallel failures from logging out or navigating a second time.
+ */
+let sessionEnding: Promise<void> | null = null;
+
+/**
+ * Re-arm the session-ending path for a new session. Called after a successful
+ * login or register (and by tests between cases).
+ */
+export function resetSessionState(): void {
+  refreshInFlight = null;
+  sessionEnding = null;
+}
+
+/**
+ * Path part of a request URL, whether relative (`/api/x?y=1`) or absolute.
+ *
+ * @param url - the axios request URL
+ * @returns the pathname, e.g. `/api/x`
+ */
+function pathOf(url: string | undefined): string {
+  return new URL(url ?? '', 'http://placeholder.invalid').pathname;
+}
+
+/**
+ * Whether an error is the backend's CSRF rejection (403 `code: "csrf_failed"`).
+ *
+ * @param error - any rejection value
+ * @returns true for the CSRF 403, keyed on `code` rather than the prose
+ */
+function isCsrfFailure(error: unknown): boolean {
+  if (!(error instanceof AxiosError) || error.response?.status !== 403) return false;
+  const body: unknown = error.response.data;
+  return typeof body === 'object' && body !== null && (body as CsrfFailureBody).code === 'csrf_failed';
+}
+
+/**
+ * Remove every locally cached piece of the old session. The tokens are legacy
+ * (pre-cookie) leftovers; `user` is the first-paint cache.
+ */
+function clearLocalSession(): void {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('user');
+}
+
+/**
+ * End an unrecoverable session exactly once: server logout (clears the cookies),
+ * drop the local state, and go to `/login`. Concurrent and later callers share the
+ * first call's promise, so parallel failures produce one logout and one navigation
+ * (Review Focus 1/3).
+ *
+ * @returns a promise that settles once the logout call has finished
+ */
+function endSession(): Promise<void> {
+  if (sessionEnding === null) {
+    sessionEnding = (async () => {
+      await authApi.logout();
+      clearLocalSession();
+      if (window.location.pathname !== LOGIN_PAGE) {
+        window.location.href = LOGIN_PAGE;
+      }
+    })();
+  }
+  return sessionEnding;
+}
 
 class ApiClient {
   private client: AxiosInstance;
@@ -21,97 +148,118 @@ class ApiClient {
       setupMockInterceptor(this.client);
     }
 
-    // Request interceptor - add auth token
+    // Request interceptor - CSRF header on writes; no Authorization header ever.
     this.client.interceptors.request.use(
       (config: InternalAxiosRequestConfig) => {
-        const token = localStorage.getItem('access_token');
-        if (token && config.headers) {
-          config.headers.Authorization = `Bearer ${token}`;
+        const method = (config.method ?? 'get').toLowerCase();
+        const token = WRITE_METHODS.has(method) ? readCsrfToken() : null;
+        config.headers = AxiosHeaders.from(config.headers);
+        // Re-read on every send: a retried request must carry the CURRENT cookie
+        // (rotated by a refresh, or gone after logout), never its first attempt's.
+        if (token !== null) {
+          config.headers.set(CSRF_HEADER_NAME, token);
+        } else {
+          config.headers.delete(CSRF_HEADER_NAME);
         }
         return config;
       },
-      (error) => Promise.reject(error)
+      (error: unknown) => Promise.reject(error)
     );
 
-    // Response interceptor - handle 401 and token refresh
     this.client.interceptors.response.use(
       (response) => response,
-      async (error) => {
-        const originalRequest = error.config;
-
-        // Entitlement gate: the backend answers 402 `account_expired` on EVERY
-        // endpoint an expired account is not allowed to reach, so catching it here
-        // — rather than per-page — is what makes the redirect hold no matter which
-        // request happens to fire first. Keyed on `code`, not the prose, and not on
-        // 402 alone (a future billing error could reuse the status).
-        if (error.response?.status === 402) {
-          const detail = error.response?.data?.detail;
-          if (detail?.code === 'account_expired') {
-            const target = detail.subscribe_path || '/subscribe';
-            // Guard against a redirect loop if /subscribe itself ever 402s.
-            if (window.location.pathname !== target) {
-              window.location.href = target;
-            }
-            return Promise.reject(error);
-          }
-        }
-
-        // Don't intercept 401 errors for login/refresh endpoints - let them bubble up
-        const isAuthEndpoint = originalRequest.url?.includes('/auth/login') || originalRequest.url?.includes('/auth/refresh');
-
-        // Logout is special: it must revoke the *rotated* refresh token, and must
-        // never hard-redirect mid-flight (the caller clears local state itself).
-        const isLogout = originalRequest.url?.includes('/auth/logout') === true;
-
-        // If 401 and we haven't retried yet, and it's not an auth endpoint
-        if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
-          originalRequest._retry = true;
-
-          try {
-            const refreshToken = localStorage.getItem('refresh_token');
-            if (!refreshToken) {
-              if (isLogout) return Promise.reject(error);
-              // No refresh token, redirect to login
-              window.location.href = '/login';
-              return Promise.reject(error);
-            }
-
-            // Try to refresh token
-            const { data } = await axios.post(`${API_URL}/api/auth/refresh`, {
-              refresh_token: refreshToken,
-            });
-
-            // Save new tokens (both rotate on every refresh)
-            localStorage.setItem('access_token', data.access_token);
-            if (data.refresh_token) {
-              localStorage.setItem('refresh_token', data.refresh_token);
-            }
-
-            // A logout retry must carry the rotated refresh token, otherwise the
-            // server revokes the stale one and leaves the new one alive (#323).
-            if (isLogout && data.refresh_token) {
-              originalRequest.data = JSON.stringify({ refresh_token: data.refresh_token });
-            }
-
-            // Retry original request with new token
-            if (originalRequest.headers) {
-              originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
-            }
-            return this.client(originalRequest);
-          } catch (refreshError) {
-            if (isLogout) return Promise.reject(refreshError);
-            // Refresh failed, clear tokens and redirect to login
-            localStorage.removeItem('access_token');
-            localStorage.removeItem('refresh_token');
-            localStorage.removeItem('user');
-            window.location.href = '/login';
-            return Promise.reject(refreshError);
-          }
-        }
-
-        return Promise.reject(error);
-      }
+      (error: unknown) => this.handleError(error)
     );
+  }
+
+  /**
+   * One body-less `POST /api/auth/refresh`, shared by every caller while it runs.
+   *
+   * @returns a promise that resolves when the cookies are rotated, rejects otherwise
+   */
+  private refreshSession(): Promise<void> {
+    if (refreshInFlight === null) {
+      refreshInFlight = this.client
+        .post(REFRESH_PATH)
+        .then(() => undefined)
+        .finally(() => {
+          refreshInFlight = null;
+        });
+    }
+    return refreshInFlight;
+  }
+
+  /**
+   * Response-error policy: entitlement redirect (402), CSRF recovery (403, R8), and
+   * refresh-then-retry (401).
+   *
+   * @param error - the rejected request's error
+   * @returns the retried response, or a rejection carrying the original error
+   */
+  private async handleError(error: unknown): Promise<AxiosResponse> {
+    if (!(error instanceof AxiosError) || error.config === undefined) {
+      throw error;
+    }
+    const originalRequest: RetryableConfig = error.config;
+    const path = pathOf(originalRequest.url);
+    const status = error.response?.status;
+
+    // Entitlement gate: the backend answers 402 `account_expired` on EVERY
+    // endpoint an expired account is not allowed to reach, so catching it here
+    // — rather than per-page — is what makes the redirect hold no matter which
+    // request happens to fire first. Keyed on `code`, not the prose, and not on
+    // 402 alone (a future billing error could reuse the status).
+    if (status === 402) {
+      const detail: unknown = (error.response?.data as { detail?: unknown } | undefined)?.detail;
+      if (typeof detail === 'object' && detail !== null) {
+        const { code, subscribe_path: subscribePath } = detail as { code?: unknown; subscribe_path?: unknown };
+        if (code === 'account_expired') {
+          const target = typeof subscribePath === 'string' && subscribePath !== '' ? subscribePath : '/subscribe';
+          // Guard against a redirect loop if /subscribe itself ever 402s.
+          if (window.location.pathname !== target) {
+            window.location.href = target;
+          }
+          throw error;
+        }
+      }
+    }
+
+    // The refresh call's own failures belong to whoever asked for it (the 401 path
+    // below, the legacy upgrade, the activity refresh).
+    if (path === REFRESH_PATH) {
+      throw error;
+    }
+
+    // Stale cookies without a matching CSRF token (spec §7.5, ruling R8).
+    if (isCsrfFailure(error) && !CSRF_EXEMPT_PATHS.has(path)) {
+      if (SIGNED_OUT_AUTH_PATHS.has(path)) {
+        if (originalRequest._csrfRetry === true) throw error;
+        originalRequest._csrfRetry = true;
+        await authApi.logout();
+        return this.client(originalRequest);
+      }
+      await endSession();
+      throw error;
+    }
+
+    if (status === 401 && originalRequest._retry !== true && !NO_REFRESH_PATHS.has(path)) {
+      originalRequest._retry = true;
+      try {
+        await this.refreshSession();
+      } catch (refreshError: unknown) {
+        if (path === ME_PATH) {
+          // Boot probe: signed out is an answer, not a failure — AuthContext shows
+          // the login page itself. Stale cookies still get cleared (spec §7.5).
+          if (isCsrfFailure(refreshError)) await authApi.logout();
+          throw error;
+        }
+        await endSession();
+        throw refreshError;
+      }
+      return this.client(originalRequest);
+    }
+
+    throw error;
   }
 
   getInstance(): AxiosInstance {

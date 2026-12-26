@@ -12,11 +12,22 @@
  * - User interactions
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { within } from '@testing-library/react';
 import { renderWithProviders, userEvent } from '@/__tests__/setup/test-utils';
 import Settings from '../Settings';
+import { AxiosError } from 'axios';
+import { authApi } from '@/api/auth';
+import type { User } from '@/types/api';
+
+/**
+ * Sign the AuthProvider in as `user`: AUTH-COOKIES boots from GET /api/auth/me, not
+ * from stored tokens.
+ */
+function signInAs(user: Partial<User>): void {
+  jest.spyOn(authApi, 'me').mockResolvedValue(user as User);
+}
 
 // The Integrations tab shows an error (not "Not configured" cards) when its status
 // requests fail (#341), so give it real answers instead of hitting the network.
@@ -42,9 +53,19 @@ global.URL.revokeObjectURL = jest.fn();
 global.fetch = jest.fn();
 
 describe('Settings Page', () => {
+  afterEach(() => {
+    jest.mocked(authApi.me).mockRestore();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    // Signed out unless a test calls signInAs().
+    jest.spyOn(authApi, 'me').mockRejectedValue(
+      new AxiosError('401', '401', undefined, null, {
+        data: {}, status: 401, statusText: '401', headers: {}, config: {} as never,
+      })
+    );
     // Settings derives the active tab from the URL (?tab=), and renderWithProviders uses
     // a BrowserRouter backed by the shared window.location — reset it so a tab click in
     // one test can't leak a ?tab= param into the next test's initial render.
@@ -153,8 +174,7 @@ describe('Settings Page', () => {
 
     it('shows the Data tab to administrators, with the whole-database download', async () => {
       const user = userEvent.setup();
-      localStorage.setItem('access_token', 'test-token');
-      localStorage.setItem('user', JSON.stringify({ isSuperuser: true }));
+      signInAs({ isSuperuser: true });
       renderWithProviders(<Settings />);
 
       await user.click(await screen.findByRole('button', { name: /^data$/i }));
@@ -167,8 +187,7 @@ describe('Settings Page', () => {
     });
 
     it('does not open the Data tab for a non-administrator, even by deep link', () => {
-      localStorage.setItem('access_token', 'test-token');
-      localStorage.setItem('user', JSON.stringify({ isSuperuser: false }));
+      signInAs({ isSuperuser: false });
       window.history.pushState({}, '', '/?tab=data');
       renderWithProviders(<Settings />);
 
@@ -178,10 +197,9 @@ describe('Settings Page', () => {
 
     it('should switch to users tab for admin', async () => {
       const user = userEvent.setup();
-      // AuthProvider loads the user from localStorage only when BOTH an access
-      // token and a user record are present, and the User model is camelCase.
-      localStorage.setItem('access_token', 'test-token');
-      localStorage.setItem('user', JSON.stringify({ isSuperuser: true }));
+      // AuthProvider signs in from GET /api/auth/me (AUTH-COOKIES); the User model
+      // is camelCase.
+      signInAs({ isSuperuser: true });
 
       renderWithProviders(<Settings />);
 
@@ -575,14 +593,13 @@ describe('Settings Page', () => {
     });
 
     // The privacy-section export control is role-aware (SecurityTab reads
-    // user.isSuperuser). AuthProvider only loads the stored user when BOTH access_token
-    // and user are present in localStorage, so each case seeds both. Split by role so a
+    // user.isSuperuser). AuthProvider signs in from GET /api/auth/me, so each case
+    // signs in with signInAs(). Split by role so a
     // removal/mislabel of the real export control — or an access-control regression that
     // shows the full-instance export to a non-superuser — fails the suite.
     it('points a superuser to Settings → Data for the whole-database download', async () => {
       const user = userEvent.setup();
-      localStorage.setItem('access_token', 'token');
-      localStorage.setItem('user', JSON.stringify({ isSuperuser: true }));
+      signInAs({ isSuperuser: true });
       renderWithProviders(<Settings />);
 
       await user.click(screen.getByRole('button', { name: /security/i }));
@@ -599,8 +616,7 @@ describe('Settings Page', () => {
 
     it('offers a non-superuser only their own data (no whole-database download)', async () => {
       const user = userEvent.setup();
-      localStorage.setItem('access_token', 'token');
-      localStorage.setItem('user', JSON.stringify({ isSuperuser: false }));
+      signInAs({ isSuperuser: false });
       renderWithProviders(<Settings />);
 
       await user.click(screen.getByRole('button', { name: /security/i }));

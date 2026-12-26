@@ -1,0 +1,224 @@
+/**
+ * AuthContext on cookie sessions (AUTH-COOKIES spec §8.2, §8.4; Review Focus 5):
+ * boot runs the legacy upgrade, then GET /api/auth/me decides signed-in or out.
+ */
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import { AxiosError } from 'axios';
+import { AuthProvider, useAuth } from '../AuthContext';
+import { authApi } from '@/api/auth';
+import { upgradeLegacySession } from '@/api/sessionUpgrade';
+import { queryClient } from '@/providers/queryClient';
+import type { User } from '@/types/api';
+
+jest.mock('@/api/auth');
+jest.mock('@/api/sessionUpgrade');
+
+const mockedAuthApi = authApi as jest.Mocked<typeof authApi>;
+const mockedUpgrade = upgradeLegacySession as jest.MockedFunction<typeof upgradeLegacySession>;
+
+const userA: User = {
+  id: 'user-a',
+  email: 'a@example.com',
+  fullName: 'User A',
+  isActive: true,
+  isSuperuser: false,
+  createdAt: '2026-01-01T00:00:00Z',
+};
+/** Dummy credential for the mocked login; never sent anywhere. */
+const TEST_PASSWORD = 'pw'; // pragma: allowlist secret
+
+const userB: User = { ...userA, id: 'user-b', email: 'b@example.com', fullName: 'User B' };
+
+/** An axios-shaped 401, as `authApi.me()` rejects when there is no session. */
+function unauthorized(): AxiosError {
+  return new AxiosError('Request failed with status code 401', '401', undefined, null, {
+    data: { detail: 'Not authenticated' },
+    status: 401,
+    statusText: '401',
+    headers: {},
+    config: {} as never,
+  });
+}
+
+/** Expire the readable CSRF cookie. */
+function clearCsrfCookie(): void {
+  document.cookie = 'cj_csrf=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+}
+
+describe('AuthContext (cookie sessions)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearCsrfCookie();
+    queryClient.clear();
+    jest.clearAllMocks();
+    mockedUpgrade.mockResolvedValue('none');
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    clearCsrfCookie();
+  });
+
+  it('boot: runs the upgrade, then /me; a 200 signs in and refreshes the cached user', async () => {
+    const order: string[] = [];
+    mockedUpgrade.mockImplementation(async () => {
+      order.push('upgrade');
+      return 'upgraded';
+    });
+    mockedAuthApi.me.mockImplementation(async () => {
+      order.push('me');
+      return userA;
+    });
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(order).toEqual(['upgrade', 'me']);
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.user).toEqual(userA);
+    expect(localStorage.getItem('user')).toBe(JSON.stringify(userA));
+  });
+
+  it('boot: /me 401 → signed out and the cached user is dropped', async () => {
+    localStorage.setItem('user', JSON.stringify(userA));
+    mockedAuthApi.me.mockRejectedValue(unauthorized());
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => expect(result.current.user).toBeNull());
+
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(localStorage.getItem('user')).toBeNull();
+  });
+
+  it('boot: a cached user plus a cj_csrf cookie paints signed-in before /me answers', async () => {
+    localStorage.setItem('user', JSON.stringify(userA));
+    document.cookie = 'cj_csrf=abc; path=/';
+    let answerMe: (user: User) => void = () => undefined;
+    mockedAuthApi.me.mockImplementation(
+      () =>
+        new Promise<User>((resolve) => {
+          answerMe = resolve;
+        })
+    );
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.user).toEqual(userA);
+
+    await act(async () => {
+      answerMe(userA);
+    });
+    expect(result.current.user).toEqual(userA);
+  });
+
+  it('boot: a cached user without a cj_csrf cookie waits for /me', async () => {
+    localStorage.setItem('user', JSON.stringify(userA));
+    mockedAuthApi.me.mockImplementation(() => new Promise<User>(() => undefined));
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.isLoading).toBe(true);
+  });
+
+  it('boot: /me naming a different user than the cache replaces it and clears the query cache', async () => {
+    localStorage.setItem('user', JSON.stringify(userA));
+    document.cookie = 'cj_csrf=abc; path=/';
+    queryClient.setQueryData(['clients'], [{ id: 'c-of-a' }]);
+    mockedAuthApi.me.mockResolvedValue(userB);
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.user).toEqual(userB));
+
+    expect(queryClient.getQueryData(['clients'])).toBeUndefined();
+    expect(localStorage.getItem('user')).toBe(JSON.stringify(userB));
+  });
+
+  it('boot: a failed upgrade still asks /me and ends signed out', async () => {
+    mockedUpgrade.mockResolvedValue('failed');
+    mockedAuthApi.me.mockRejectedValue(unauthorized());
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(mockedAuthApi.me).toHaveBeenCalledTimes(1);
+    expect(result.current.isAuthenticated).toBe(false);
+  });
+
+  it('login stores no token in localStorage and clears the query cache', async () => {
+    mockedAuthApi.me.mockRejectedValue(unauthorized());
+    mockedAuthApi.login.mockResolvedValue({ user: userA, mfa_setup_required: false });
+    queryClient.setQueryData(['projects'], [{ id: 'p-prev' }]);
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => {
+      await result.current.login({ email: 'a@example.com', password: TEST_PASSWORD });
+    });
+
+    expect(result.current.user).toEqual(userA);
+    expect(localStorage.getItem('access_token')).toBeNull();
+    expect(localStorage.getItem('refresh_token')).toBeNull();
+    expect(queryClient.getQueryData(['projects'])).toBeUndefined();
+  });
+
+  it('logging in as B over A → the user is B and the cache is cleared', async () => {
+    localStorage.setItem('user', JSON.stringify(userA));
+    mockedAuthApi.me.mockResolvedValue(userA);
+    mockedAuthApi.login.mockResolvedValue({ user: userB, mfa_setup_required: false });
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.user).toEqual(userA));
+    queryClient.setQueryData(['clients'], [{ id: 'c-of-a' }]);
+
+    await act(async () => {
+      await result.current.login({ email: 'b@example.com', password: TEST_PASSWORD });
+    });
+
+    expect(result.current.user).toEqual(userB);
+    expect(localStorage.getItem('user')).toBe(JSON.stringify(userB));
+    expect(queryClient.getQueryData(['clients'])).toBeUndefined();
+  });
+
+  it('logout calls the endpoint without a body and clears the state', async () => {
+    mockedAuthApi.me.mockResolvedValue(userA);
+    mockedAuthApi.logout.mockResolvedValue(undefined);
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.user).toEqual(userA));
+    queryClient.setQueryData(['clients'], [{ id: 'c' }]);
+
+    await act(async () => {
+      await result.current.logout();
+    });
+
+    expect(mockedAuthApi.logout).toHaveBeenCalledTimes(1);
+    expect(mockedAuthApi.logout).toHaveBeenCalledWith();
+    expect(result.current.user).toBeNull();
+    expect(queryClient.getQueryData(['clients'])).toBeUndefined();
+  });
+
+  it('activity refresh uses the cookie (no stored token) once the interval has passed', async () => {
+    mockedAuthApi.me.mockResolvedValue(userA);
+    mockedAuthApi.refresh.mockResolvedValue(undefined);
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(1_000);
+
+    const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.user).toEqual(userA));
+
+    nowSpy.mockReturnValue(1_000 + 31 * 60 * 1000);
+    await act(async () => {
+      window.dispatchEvent(new Event('click'));
+    });
+
+    expect(mockedAuthApi.refresh).toHaveBeenCalledTimes(1);
+    expect(mockedAuthApi.refresh).toHaveBeenCalledWith();
+  });
+});

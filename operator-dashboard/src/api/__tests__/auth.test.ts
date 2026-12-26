@@ -9,6 +9,9 @@ import apiClient from '../client';
 // Mock the API client
 jest.mock('../client');
 
+/** Dummy credential for the mocked client; never sent anywhere. */
+const TEST_PASSWORD = 'Passw0rd!'; // pragma: allowlist secret
+
 const mockedApiClient = apiClient as jest.Mocked<typeof apiClient>;
 
 describe('Auth API', () => {
@@ -79,14 +82,14 @@ describe('Auth API', () => {
       expect(localStorage.getItem('user')).toBeNull();
     };
 
-    it('logout posts the refresh token to /api/auth/logout', async () => {
+    it('logout posts to /api/auth/logout with no body (cookie session)', async () => {
       seedStorage('r1');
       mockedApiClient.post.mockResolvedValue({ data: {} } as unknown as AxiosResponse);
 
       await authApi.logout();
 
       expect(apiClient.post).toHaveBeenCalledTimes(1);
-      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/logout', { refresh_token: 'r1' });
+      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/logout');
       expectStorageCleared();
     });
 
@@ -104,12 +107,13 @@ describe('Auth API', () => {
       warn.mockRestore();
     });
 
-    it('logout without a refresh token skips the call', async () => {
+    it('logout without a stored token still calls the server (the cookies are the session)', async () => {
       seedStorage(null);
+      mockedApiClient.post.mockResolvedValue({ data: {} } as unknown as AxiosResponse);
 
       await authApi.logout();
 
-      expect(apiClient.post).not.toHaveBeenCalled();
+      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/logout');
       expectStorageCleared();
     });
   });
@@ -128,6 +132,78 @@ describe('Auth API', () => {
       });
 
       expect(result).toBeUndefined();
+    });
+  });
+  describe('refresh from the cookie', () => {
+    it('sends no body when no legacy token is given', async () => {
+      mockedApiClient.post.mockResolvedValue({ data: '', status: 204 } as unknown as AxiosResponse);
+
+      await authApi.refresh();
+
+      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/refresh');
+    });
+  });
+
+  describe('me', () => {
+    it('GETs /api/auth/me and maps the user', async () => {
+      mockedApiClient.get.mockResolvedValue({
+        data: {
+          id: 'u1',
+          email: 'a@b.co',
+          fullName: 'A',
+          isActive: true,
+          isSuperuser: false,
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      } as unknown as AxiosResponse);
+
+      const user = await authApi.me();
+
+      expect(apiClient.get).toHaveBeenCalledWith('/api/auth/me');
+      expect(user).toEqual({
+        id: 'u1',
+        email: 'a@b.co',
+        fullName: 'A',
+        isActive: true,
+        isSuperuser: false,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: undefined,
+      });
+    });
+  });
+
+  describe('register', () => {
+    it('POSTs /api/auth/register and returns { user, mfa_setup_required }', async () => {
+      mockedApiClient.post.mockResolvedValue({
+        data: {
+          mfa_setup_required: false,
+          user: { id: 'u2', email: 'n@b.co', fullName: 'N', isActive: false, isSuperuser: false, createdAt: 'x' },
+        },
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      } as unknown as AxiosResponse);
+
+      const result = await authApi.register({ email: 'n@b.co', password: TEST_PASSWORD, full_name: 'N' });
+
+      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/register', {
+        email: 'n@b.co',
+        password: TEST_PASSWORD,
+        full_name: 'N',
+      });
+      expect(result.user.id).toBe('u2');
+      expect(result.mfa_setup_required).toBe(false);
+    });
+
+    it('throws a descriptive error when the body has no user', async () => {
+      mockedApiClient.post.mockResolvedValue({
+        data: '<html>',
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      } as unknown as AxiosResponse);
+
+      await expect(
+        authApi.register({ email: 'n@b.co', password: TEST_PASSWORD, full_name: 'N' })
+      ).rejects.toThrow('Registration failed: unexpected response (status 200, content-type text/html)');
     });
   });
 });

@@ -1,8 +1,11 @@
 /* eslint-disable react-refresh/only-export-components -- intentional mixed export: context Provider component + `useAuth` hook share this module by design (HMR/DX rule, not correctness). */
+import { AxiosError } from 'axios';
 import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import type { User, LoginRequest } from '@/types/api';
 import { authApi } from '@/api/auth';
 import { queryClient } from '@/providers/queryClient';
+import { readCsrfToken } from '@/api/csrf';
+import { upgradeLegacySession } from '@/api/sessionUpgrade';
 
 interface AuthContextType {
   user: User | null;
@@ -18,45 +21,99 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 // during an active session. Fires at most once every 30 minutes.
 const ACTIVITY_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 
+/**
+ * The cached first-paint user, if a well-formed one is stored.
+ *
+ * @returns the cached user, or `null` when absent or unreadable
+ */
+function readCachedUser(): User | null {
+  const stored = localStorage.getItem('user');
+  if (stored === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (typeof parsed === 'object' && parsed !== null && typeof (parsed as { id?: unknown }).id === 'string') {
+      return parsed as User;
+    }
+  } catch (error: unknown) {
+    console.error('Failed to read the cached user:', error);
+  }
+  return null;
+}
+
+/**
+ * Whether a rejection is the plain "not signed in" answer from `/me`.
+ *
+ * @param error - the rejection from `authApi.me()`
+ * @returns true for an HTTP 401
+ */
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof AxiosError && error.response?.status === 401;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const lastRefreshRef = useRef<number>(Date.now());
+  const isAuthenticatedRef = useRef<boolean>(false);
 
-  // Load user from localStorage on mount
   useEffect(() => {
-    const loadUser = () => {
-      try {
-        const storedUser = localStorage.getItem('user');
-        const accessToken = localStorage.getItem('access_token');
+    isAuthenticatedRef.current = user !== null;
+  }, [user]);
 
-        if (storedUser && accessToken) {
-          setUser(JSON.parse(storedUser));
-        }
-      } catch (error) {
-        console.error('Failed to load user:', error);
-      } finally {
+  // Boot (spec §8.2, §8.4): upgrade a legacy stored session, then ask /me whether
+  // the cookies hold a session. The cached user only paints early when the readable
+  // cj_csrf cookie says a session probably exists; /me always has the last word.
+  useEffect(() => {
+    let cancelled = false;
+
+    const boot = async (): Promise<void> => {
+      const cached = readCachedUser();
+      if (cached !== null && readCsrfToken() !== null) {
+        setUser(cached);
         setIsLoading(false);
+      }
+
+      await upgradeLegacySession();
+
+      try {
+        const me = await authApi.me();
+        if (cancelled) return;
+        if (cached !== null && cached.id !== me.id) {
+          // Another user's session replaced the cached one: drop their cached data.
+          queryClient.clear();
+        }
+        localStorage.setItem('user', JSON.stringify(me));
+        setUser(me);
+      } catch (error: unknown) {
+        if (cancelled) return;
+        if (!isUnauthorized(error)) {
+          console.error('Failed to load the session:', error);
+        }
+        localStorage.removeItem('user');
+        setUser(null);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
     };
 
-    loadUser();
+    void boot();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Silently refresh token on user activity (click or keydown).
+  // Silently refresh the cookie session on user activity (click or keydown).
   // Debounced to ACTIVITY_REFRESH_INTERVAL_MS so it fires at most once per interval.
-  // Keeps the token alive for active users without any perceptible delay.
+  // Keeps the session alive for active users without any perceptible delay.
   useEffect(() => {
     const handleActivity = async () => {
       const now = Date.now();
       if (now - lastRefreshRef.current < ACTIVITY_REFRESH_INTERVAL_MS) return;
+      if (!isAuthenticatedRef.current) return;
 
-      const refreshToken = localStorage.getItem('refresh_token');
-      if (!refreshToken) return;
-
+      lastRefreshRef.current = now;
       try {
-        await authApi.refresh(refreshToken);
-        lastRefreshRef.current = now;
+        await authApi.refresh();
       } catch {
         // Refresh failed silently — the 401 interceptor in client.ts will handle
         // it on the next actual API call and redirect to login if needed.

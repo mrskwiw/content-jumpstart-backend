@@ -90,8 +90,11 @@ describe('Audit Trail export triggers a download', () => {
     await user.selectOptions(screen.getByLabelText('Date Range'), 'week');
     await user.click(screen.getByRole('button', { name: /^export$/i }));
     await user.click(await screen.findByRole('button', { name: /csv format/i }));
-    await waitFor(() => expect(http.get).toHaveBeenCalled());
-    const params = (http.get.mock.calls[0][1] as { params: Record<string, string> }).params;
+    // AuthProvider's boot also GETs /api/auth/me through this client: pick the export call.
+    const isExport = (call: unknown[]): boolean => String(call[0]).startsWith('/api/audit/export');
+    await waitFor(() => expect(http.get.mock.calls.some(isExport)).toBe(true));
+    const exportCall = http.get.mock.calls.find(isExport) as unknown[];
+    const params = (exportCall[1] as { params: Record<string, string> }).params;
     expect(params.status).toBe('failed');
     expect(typeof params.date_from).toBe('string');
     expect(Number.isNaN(Date.parse(params.date_from))).toBe(false);

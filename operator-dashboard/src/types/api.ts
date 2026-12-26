@@ -14,6 +14,13 @@ export interface LoginRequest {
   totp_code?: string;
 }
 
+/** Body of `POST /api/auth/register` (backend `UserCreate`). */
+export interface RegisterRequest {
+  email: string;
+  password: string;
+  full_name: string;
+}
+
 /**
  * Body of `POST /api/auth/login` and `/register` (backend `LoginResponse`).
  * Tokens are never in the body: the session lives in httpOnly cookies (AUTH-COOKIES).

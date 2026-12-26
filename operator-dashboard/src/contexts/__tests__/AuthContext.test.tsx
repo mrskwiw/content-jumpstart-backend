@@ -4,12 +4,26 @@
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { AuthProvider, useAuth } from '../AuthContext';
+import { AxiosError } from 'axios';
 import { authApi } from '@/api/auth';
+import { upgradeLegacySession } from '@/api/sessionUpgrade';
 import { queryClient } from '@/providers/queryClient';
 import type { LoginRequest, User, LoginResponse } from '@/types/api';
 
 jest.mock('@/api/auth');
+jest.mock('@/api/sessionUpgrade');
 const mockedAuthApi = authApi as jest.Mocked<typeof authApi>;
+const mockedUpgrade = upgradeLegacySession as jest.MockedFunction<typeof upgradeLegacySession>;
+
+/** The `/me` answer when there is no session. */
+const notSignedIn = (): AxiosError =>
+  new AxiosError('401', '401', undefined, null, {
+    data: { detail: 'Not authenticated' },
+    status: 401,
+    statusText: '401',
+    headers: {},
+    config: {} as never,
+  });
 
 describe('AuthContext', () => {
   const mockUser: User = {
@@ -29,6 +43,9 @@ describe('AuthContext', () => {
     localStorage.clear();
     jest.clearAllMocks();
     jest.spyOn(console, 'error').mockImplementation(() => {});
+    // AUTH-COOKIES: boot = legacy upgrade, then /me. Default: no session.
+    mockedUpgrade.mockResolvedValue('none');
+    mockedAuthApi.me.mockRejectedValue(notSignedIn());
   });
 
   afterEach(() => {
@@ -49,9 +66,8 @@ describe('AuthContext', () => {
       expect(result.current.isAuthenticated).toBe(false);
     });
 
-    it('should load user from localStorage on mount', async () => {
-      localStorage.setItem('user', JSON.stringify(mockUser));
-      localStorage.setItem('access_token', 'stored_token');
+    it('should load the user from /me on mount', async () => {
+      mockedAuthApi.me.mockResolvedValue(mockUser);
 
       const { result } = renderHook(() => useAuth(), {
         wrapper: AuthProvider,
@@ -67,7 +83,6 @@ describe('AuthContext', () => {
 
     it('should handle invalid JSON in localStorage gracefully', async () => {
       localStorage.setItem('user', 'invalid json');
-      localStorage.setItem('access_token', 'token');
 
       const { result } = renderHook(() => useAuth(), {
         wrapper: AuthProvider,
@@ -81,8 +96,8 @@ describe('AuthContext', () => {
       expect(console.error).toHaveBeenCalled();
     });
 
-    it('should not set user if only token exists without user data', async () => {
-      localStorage.setItem('access_token', 'token');
+    it('should not set user when /me says there is no session, even with a cached user', async () => {
+      localStorage.setItem('user', JSON.stringify(mockUser));
 
       const { result } = renderHook(() => useAuth(), {
         wrapper: AuthProvider,
@@ -186,8 +201,7 @@ describe('AuthContext', () => {
   describe('logout', () => {
     it('should logout successfully and clear user', async () => {
       mockedAuthApi.logout.mockResolvedValue(undefined);
-      localStorage.setItem('user', JSON.stringify(mockUser));
-      localStorage.setItem('access_token', 'token');
+      mockedAuthApi.me.mockResolvedValue(mockUser);
 
       const { result } = renderHook(() => useAuth(), {
         wrapper: AuthProvider,
@@ -208,8 +222,7 @@ describe('AuthContext', () => {
 
     it('should clear the query cache on logout (no cross-user data leak)', async () => {
       mockedAuthApi.logout.mockResolvedValue(undefined);
-      localStorage.setItem('user', JSON.stringify(mockUser));
-      localStorage.setItem('access_token', 'token');
+      mockedAuthApi.me.mockResolvedValue(mockUser);
       // Seed the singleton cache as if the prior operator had loaded data.
       queryClient.setQueryData(['clients'], [{ id: 'c-prev' }]);
 
@@ -225,8 +238,7 @@ describe('AuthContext', () => {
 
     it('should clear user even if logout API call fails', async () => {
       mockedAuthApi.logout.mockRejectedValue(new Error('API error'));
-      localStorage.setItem('user', JSON.stringify(mockUser));
-      localStorage.setItem('access_token', 'token');
+      mockedAuthApi.me.mockResolvedValue(mockUser);
 
       const { result } = renderHook(() => useAuth(), {
         wrapper: AuthProvider,
