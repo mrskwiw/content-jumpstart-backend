@@ -827,6 +827,43 @@ CREATE TABLE IF NOT EXISTS request_records (
 CREATE INDEX IF NOT EXISTS ix_request_records_hash
     ON request_records(user_id, scope, request_hash, created_at);
 
+-- Personal notifications (NOTIFICATIONS, spec §8.1) — in-app alerts + optional email outbox.
+CREATE TABLE IF NOT EXISTS notifications (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_type  VARCHAR(50) NOT NULL,
+    title       VARCHAR(255) NOT NULL,
+    body        TEXT NOT NULL,
+    link        VARCHAR(500) NOT NULL,
+    read_at     TIMESTAMP WITH TIME ZONE,
+    created_at  TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    dedupe_key  VARCHAR(255) NOT NULL,
+    CONSTRAINT uq_notifications_user_dedupe UNIQUE (user_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS ix_notifications_user_created ON notifications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_notifications_user_unread  ON notifications(user_id) WHERE read_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS notification_email_outbox (
+    id              TEXT PRIMARY KEY,
+    notification_id TEXT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    to_email        VARCHAR(255) NOT NULL,
+    status          VARCHAR(16) NOT NULL DEFAULT 'pending',  -- pending|sending|sent|failed
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    lease_until     TIMESTAMP WITH TIME ZONE,
+    sent_at         TIMESTAMP WITH TIME ZONE,
+    last_error_code VARCHAR(64)
+);
+CREATE INDEX IF NOT EXISTS ix_notification_outbox_status_next ON notification_email_outbox(status, next_attempt_at);
+CREATE INDEX IF NOT EXISTS ix_notification_outbox_notification ON notification_email_outbox(notification_id);
+
+CREATE TABLE IF NOT EXISTS notification_preferences (
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_type    VARCHAR(50) NOT NULL,
+    email_enabled BOOLEAN NOT NULL,
+    PRIMARY KEY (user_id, event_type)
+);
+
 -- ── Row Level Security: deny-all defense-in-depth ─────────────────────────────
 -- The application connects as the `postgres` role (rolbypassrls = true), so these
 -- statements do NOT affect the backend — it never evaluates RLS policies.
@@ -879,6 +916,9 @@ ALTER TABLE team_invites          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments              ENABLE ROW LEVEL SECURITY;
 ALTER TABLE post_approvals        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE request_records       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notification_email_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notification_preferences ENABLE ROW LEVEL SECURITY;
 
 -- ── Foreign-key indexes (AUDIT-01 / P4, 2026-08-10) ───────────────────────────
 -- Postgres does NOT auto-index foreign keys (only the referenced primary key), so
@@ -896,4 +936,5 @@ CREATE INDEX IF NOT EXISTS ix_stripe_payments_package_id     ON stripe_payments(
 -- v2 (2026-07-19): deny-all RLS on all tables + idx_deliverables_file_size
 -- v3 (2026-08-10): foreign-key indexes (AUDIT-01 / P4)
 -- v4 (2026-12-24): clients.notes (BUGS #337; app schema v14)
-INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4) ON CONFLICT DO NOTHING;
+-- v5 (2026-12-25): notifications, notification_email_outbox, notification_preferences
+INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4), (5) ON CONFLICT DO NOTHING;

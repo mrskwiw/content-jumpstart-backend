@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     DEBUG_CREDITS: int = 100000  # Credits granted to new users in debug/dev mode
     STARTING_CREDITS: int = 1000  # Credits granted to new accounts on registration (production)
 
+    # Personal notifications (NOTIFICATIONS spec §7, §8.3)
+    CREDITS_LOW_THRESHOLD: int = 100  # shared pool dropping below this alerts admins
+    CREDITS_EXPIRING_DAYS: int = 3  # a lot expiring within this window alerts admins
+    NOTIFICATION_LOOP_SECONDS: int = 30  # outbox loop tick
+    NOTIFICATION_OUTBOX_BATCH: int = 20  # outbox rows claimed per tick
+    NOTIFICATION_LEASE_MINUTES: int = 5  # a claimed row is re-claimable after this
+    NOTIFICATION_BACKOFF_MINUTES: tuple[int, ...] = (1, 5, 15, 60, 240)  # retry delays
+    NOTIFICATION_MAX_ATTEMPTS: int = 5  # the row is marked failed after this many attempts
+    NOTIFICATION_RETENTION_DAYS: int = 90  # read/old notifications deleted after this
+
     # CORS
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:5174,http://localhost:3000"
 

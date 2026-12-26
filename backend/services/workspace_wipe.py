@@ -130,6 +130,9 @@ TABLE_POLICY: Dict[str, Tuple[str, str]] = {
     "posted_content": (WIPE, _CUSTOMER),
     "post_metrics": (WIPE, _CUSTOMER),
     "request_records": (WIPE, "per-user request claims (idempotency, duplicate window)"),
+    "notifications": (WIPE, "per-user alerts: names and counts"),
+    "notification_email_outbox": (WIPE, "queued alert emails: recipient addresses"),
+    "notification_preferences": (WIPE, "per-user alert email choices"),
     # Money. Wiped here: the system of record for payments and invoices (what tax
     # law requires us to keep) is Stripe, under the platform's account, not this
     # instance. The customer gets the local ledger in the export before the wipe.

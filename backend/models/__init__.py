@@ -36,6 +36,7 @@ from .distribution import PlatformCredential, ScheduledPost, PostedContent
 from .analytics import PostMetric
 from .media import MediaJob, MediaAsset
 from .request_record import RequestRecord
+from .notification import Notification, NotificationEmailOutbox, NotificationPreference
 
 __all__ = [
     "User",
@@ -77,4 +78,7 @@ __all__ = [
     "MediaJob",
     "MediaAsset",
     "RequestRecord",
+    "Notification",
+    "NotificationEmailOutbox",
+    "NotificationPreference",
 ]
