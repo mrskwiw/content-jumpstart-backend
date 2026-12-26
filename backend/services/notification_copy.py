@@ -6,7 +6,6 @@ text or exception text ever reaches a notification: only names and counts.
 
 from typing import Any, Callable
 
-FALLBACK_CLIENT = "your client"
 FALLBACK_PROJECT = "your project"
 
 # Mirror of the frontend ``PLATFORM_LABELS``
@@ -51,34 +50,40 @@ def _kind(value: Any) -> str:
 
 
 def _publish(fields: dict[str, Any]) -> tuple[str, str, str]:
+    """``(platform label, " for <client>" or "", n)`` for the three publish alerts.
+
+    A post with no client (an account-level post, or a client outside the recipient's
+    team) leaves the client out rather than saying "for your client" (BUGS #352).
+    """
+    client = _name(fields.get("client"), "")
     return (
         platform_label(fields.get("platform")),
-        _name(fields.get("client"), FALLBACK_CLIENT),
+        f" for {client}" if client else "",
         str(fields.get("n", "several")),
     )
 
 
 def _publish_failed(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
-    platform, client, n = _publish(f)
+    platform, for_client, n = _publish(f)
     return (
         "A scheduled post didn't publish",
-        f"Your {platform} post for {client} couldn't be published after {n} tries. "
+        f"Your {platform} post{for_client} couldn't be published after {n} tries. "
         "Open it to check the connection and try again.",
     )
 
 
 def _publish_unknown(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
-    platform, client, _ = _publish(f)
+    platform, for_client, _ = _publish(f)
     return (
         "Check whether your post went out",
-        f"We sent your {platform} post for {client} but couldn't confirm it was published. "
+        f"We sent your {platform} post{for_client} but couldn't confirm it was published. "
         f"Check {platform} before retrying, so it isn't posted twice.",
     )
 
 
 def _publish_ok(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
-    platform, client, _ = _publish(f)
-    return "Post published", f"Your {platform} post for {client} is live."
+    platform, for_client, _ = _publish(f)
+    return "Post published", f"Your {platform} post{for_client} is live."
 
 
 def _generation_finished(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
@@ -145,8 +150,8 @@ def render(event_type: str, **fields: Any) -> tuple[str, str]:
         **fields: Values for the placeholders (``platform``, ``client``, ``project``,
             ``n``, ``count``, ``kind``, ``balance``, ``amount``, ``date``) and
             ``refunded`` (bool, default False) for ``generation_failed`` / ``media_failed``.
-            Unknown keys are ignored; a missing client or project falls back to
-            ``your client`` / ``your project``.
+            Unknown keys are ignored. A missing client is left out of the publish
+            alerts; a missing project falls back to ``your project``.
 
     Raises:
         ValueError: ``event_type`` is not a known event.

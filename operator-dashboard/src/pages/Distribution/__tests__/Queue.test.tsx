@@ -369,6 +369,25 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     await waitFor(() => expect(dist.publishNow).toHaveBeenCalledTimes(1));
   });
 
+  it('offers Try again on a failed post, which publishes it now (BUGS #351)', async () => {
+    const failed = pendingPost({ status: 'failed', platform: 'bluesky' });
+    dist.queue.mockResolvedValue([failed] as never);
+    dist.publishNow.mockResolvedValue(pendingPost({ status: 'posted' }) as never);
+    renderWithProviders(<Queue />);
+    const retry = await screen.findByRole('button', { name: /^try again$/i });
+    expect(screen.queryByRole('button', { name: /publish now/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel post/i })).toBeInTheDocument();
+    fireEvent.click(retry);
+    await waitFor(() => expect(dist.publishNow).toHaveBeenCalledWith(failed.id));
+  });
+
+  it('offers no publish action on a posted post', async () => {
+    dist.queue.mockResolvedValue([pendingPost({ status: 'posted' })] as never);
+    renderWithProviders(<Queue />);
+    await screen.findByText(/posted/i);
+    expect(screen.queryByRole('button', { name: /publish now|try again/i })).not.toBeInTheDocument();
+  });
+
   describe('Publish now reports the real outcome (200 with a non-posted status)', () => {
     const publishWith = async (post: Record<string, unknown>) => {
       dist.queue.mockResolvedValue([pendingPost()] as never);

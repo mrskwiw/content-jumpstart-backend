@@ -32,6 +32,9 @@ function isDryRunUrl(url: string): boolean {
 /** Statuses a post can still be cancelled from (mirrors the server's CANCELABLE_STATUSES). */
 const CANCELABLE = new Set(['pending', 'draft', 'failed']);
 
+/** Statuses "Publish now" accepts (mirrors the server's _CLAIMABLE_STATUSES). */
+const PUBLISHABLE = new Set(['pending', 'failed']);
+
 interface QueueRowProps {
   post: ScheduledPost;
   /** Per-platform character limits from the server; a missing platform uses the default. */
@@ -51,7 +54,8 @@ interface QueueRowProps {
 type Mode = 'view' | 'edit' | 'confirmCancel';
 
 /**
- * One queued post, with its actions: publish now, edit / reschedule (pending and draft),
+ * One queued post, with its actions: publish now ("Try again" on a failed post, BUGS #351),
+ * edit / reschedule (pending and draft),
  * queue a draft, and cancel. Every action is disabled while its request is in flight.
  */
 export function QueueRow({
@@ -232,7 +236,7 @@ export function QueueRow({
         </div>
         {mode === 'view' && (
           <div className="flex shrink-0 flex-wrap justify-end gap-2">
-            {post.status === 'pending' && (
+            {PUBLISHABLE.has(post.status) && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -240,7 +244,7 @@ export function QueueRow({
                 loading={publishing}
                 onClick={onPublish}
               >
-                Publish now
+                {post.status === 'failed' ? 'Try again' : 'Publish now'}
               </Button>
             )}
             {isDraft && (

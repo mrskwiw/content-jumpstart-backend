@@ -533,7 +533,7 @@ def test_alert_never_names_a_client_outside_the_recipients_team(db_session, owne
     rows = _alerts(db_session)
     assert [r.dedupe_key for r in rows] == ["publish_succeeded:sp-xteam:0"]
     assert "Secret Rival" not in rows[0].body
-    assert "your client" in rows[0].body
+    assert rows[0].body == "Your Stub post is live."
 
 
 def test_stale_sweep_skips_a_post_a_late_publisher_recorded(db_session, owner, monkeypatch):

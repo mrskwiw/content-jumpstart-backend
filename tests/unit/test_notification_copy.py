@@ -82,8 +82,18 @@ def test_render_ignores_unknown_keys():
 
 
 def test_render_fallbacks():
-    assert render("publish_succeeded", platform="linkedin")[1] == (
-        "Your LinkedIn post for your client is live."
+    # No client (an account-level post): leave the client out, never "for your client" (#352)
+    assert render("publish_succeeded", platform="linkedin")[1] == "Your LinkedIn post is live."
+    assert render("publish_succeeded", platform="linkedin", client="  ")[1] == (
+        "Your LinkedIn post is live."
+    )
+    assert render("publish_failed", platform="bluesky", n=3)[1] == (
+        "Your Bluesky post couldn't be published after 3 tries. "
+        "Open it to check the connection and try again."
+    )
+    assert render("publish_outcome_unknown", platform="twitter")[1] == (
+        "We sent your Twitter / X post but couldn't confirm it was published. "
+        "Check Twitter / X before retrying, so it isn't posted twice."
     )
     assert render("generation_finished", count=5)[1] == (
         "5 posts for your project are ready to review."
