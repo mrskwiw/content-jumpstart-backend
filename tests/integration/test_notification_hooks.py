@@ -129,6 +129,25 @@ def test_retry_walk_alerts_only_on_last_automatic_attempt(db_session, owner, mon
     assert "401" not in rows[0].body  # never provider text
 
 
+def test_failure_past_the_retry_window_alerts_once(db_session, owner, monkeypatch):
+    """A post more than RETRY_WINDOW past its time fails once and is never retried
+    (``allow_past`` scheduling, or scheduler downtime): that first failure is final, so
+    it alerts — once — instead of failing silently (final review, Important 1)."""
+    pub = _publisher(monkeypatch, FAIL)
+    _sp(db_session, "sp-late", minutes_ago=25 * 60)
+    for _ in range(4):
+        orchestrator.process_due(db_session)
+    db_session.expire_all()
+    sp = db_session.get(ScheduledPost, "sp-late")
+    assert (sp.status, sp.retry_count, pub.calls) == ("failed", 1, 1)
+    assert not orchestrator.scheduled_post_is_active(sp)
+    rows = _alerts(db_session)
+    assert [(r.event_type, r.dedupe_key, r.user_id) for r in rows] == [
+        ("publish_failed", "publish_failed:sp-late:1", "u-hook")
+    ]
+    assert "Acme Co" in rows[0].body and "401" not in rows[0].body
+
+
 def test_outcome_unknown_alerts_check_never_failed(db_session, owner, monkeypatch):
     _publisher(monkeypatch, UNKNOWN)
     _sp(db_session, "sp-unk")
@@ -466,6 +485,37 @@ def test_media_finished_and_terminal_failure_only(db_session, project, monkeypat
     assert failed[0].link == "/dashboard/clients/c-hook"  # no project: the client page
     assert "refunded" not in failed[0].body  # no refund in that path
     assert "401" not in failed[0].body
+
+
+def test_media_retryable_failures_alert_once_when_retries_run_out(db_session, project):
+    """A retryable provider failure is retried until MAX_RETRIES; the failure that spends
+    the last retry is final and alerts once (final review, Important 2; spec v1.2)."""
+    job = _job(db_session, "mj-walk")
+    failure = SimpleNamespace(ok=False, error="HTTP 503 upstream", retryable=True)
+    for attempt in range(1, media_orch.MAX_RETRIES + 1):
+        assert _alerts(db_session, "media_failed") == []  # nothing before this failure
+        db_session.expire_all()
+        job = db_session.get(MediaJob, "mj-walk")
+        job.status = "processing"
+        db_session.commit()
+        media_orch._apply_result(db_session, job, failure)
+        db_session.expire_all()
+        assert db_session.get(MediaJob, "mj-walk").retry_count == attempt
+    rows = _alerts(db_session, "media_failed")
+    assert [(r.dedupe_key, r.user_id) for r in rows] == [("media_failed:mj-walk", "u-hook")]
+    assert "503" not in rows[0].body
+    # Another failed pass over the spent job (e.g. a late poll) still leaves one alert.
+    media_orch._mark_failed(db_session, db_session.get(MediaJob, "mj-walk"), "x", terminal=False)
+    assert len(_alerts(db_session, "media_failed")) == 1
+
+
+def test_media_terminal_failure_still_alerts_once(db_session, project):
+    job = _job(db_session, "mj-term")
+    media_orch._apply_result(
+        db_session, job, SimpleNamespace(ok=False, error="HTTP 401 bad key", retryable=False)
+    )
+    media_orch._mark_failed(db_session, db_session.get(MediaJob, "mj-term"), "x", terminal=True)
+    assert [r.dedupe_key for r in _alerts(db_session, "media_failed")] == ["media_failed:mj-term"]
 
 
 # ── review fixes (Codex adversarial review of 1debee6) ───────────────────────

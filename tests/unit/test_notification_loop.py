@@ -430,6 +430,49 @@ def test_lease_renewed_from_real_clock_before_each_send(db, monkeypatch):
     assert {r.id for r in db.query(NotificationEmailOutbox).all()} == set(ids)
 
 
+def test_renew_lease_is_conditional_on_sending(db):
+    _user(db)
+    r = _row(db, status="sending", lease=NOW + timedelta(minutes=1))
+    assert nl._renew_lease(db, r.id) is True
+    for status in ("sent", "pending", "failed"):
+        db.query(NotificationEmailOutbox).filter(NotificationEmailOutbox.id == r.id).update(
+            {"status": status}, synchronize_session=False
+        )
+        db.commit()
+        assert nl._renew_lease(db, r.id) is False
+
+
+def test_row_finished_by_another_worker_is_skipped_not_resent(db):
+    """Our lease lapsed and another worker sent the row before our renewal: we must not
+    send it again nor overwrite its ``sent`` with our outcome (final review, Minor 3)."""
+    _user(db)
+    r = _row(db)
+    rid = r.id
+    real_claim = nl.claim_outbox
+
+    def claim_then_lose_it(session, now, limit=20):
+        rows = real_claim(session, now, limit)
+        # The other worker's finished write, committed between our claim and renewal.
+        session.query(NotificationEmailOutbox).filter(NotificationEmailOutbox.id == rid).update(
+            {"status": "sent", "sent_at": now, "lease_until": None, "attempts": 0},
+            synchronize_session=False,
+        )
+        session.commit()
+        return rows
+
+    cls, inst = _email_system(ok=False)
+    with (
+        patch.object(nl, "EmailSystem", cls),
+        patch.object(nl, "claim_outbox", side_effect=claim_then_lose_it),
+    ):
+        stats = nl.run_tick(db, NOW)
+    inst.send_email.assert_not_called()
+    db.expire_all()
+    row = db.get(NotificationEmailOutbox, rid)
+    assert (row.status, row.attempts, row.last_error_code) == ("sent", 0, None)
+    assert (stats["sent"], stats["retried"], stats["failed"]) == (0, 0, 0)
+
+
 def test_outbox_failure_does_not_stop_other_jobs(db, caplog):
     _user(db, "owner", superuser=True)
     _lot(db, uid="owner", days=1, remaining=7)

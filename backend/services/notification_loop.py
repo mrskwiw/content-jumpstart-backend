@@ -57,19 +57,30 @@ def _clock() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _renew_lease(db: Session, row_id: str) -> None:
-    """Push one claimed row's lease out from real now and commit.
+def _renew_lease(db: Session, row_id: str) -> bool:
+    """Push one claimed row's lease out from real now and commit; True if renewed.
 
     A slow batch must not let a later row's lease lapse before its send, or another
-    worker could reclaim and resend it.
+    worker could reclaim and resend it. The UPDATE is conditional on the row still being
+    ``sending``: if our lease lapsed and another worker already finished the row (sent,
+    retry-scheduled or failed), nothing is renewed and the caller must skip the row —
+    neither sending it again nor overwriting that worker's outcome.
     """
-    db.query(NotificationEmailOutbox).filter(NotificationEmailOutbox.id == row_id).update(
-        {
-            "lease_until": _clock() + timedelta(minutes=settings.NOTIFICATION_LEASE_MINUTES),
-        },
-        synchronize_session=False,
+    renewed = (
+        db.query(NotificationEmailOutbox)
+        .filter(
+            NotificationEmailOutbox.id == row_id,
+            NotificationEmailOutbox.status == OUTBOX_SENDING,
+        )
+        .update(
+            {
+                "lease_until": _clock() + timedelta(minutes=settings.NOTIFICATION_LEASE_MINUTES),
+            },
+            synchronize_session=False,
+        )
     )
     db.commit()
+    return renewed == 1
 
 
 def _retry_delays() -> tuple[int, ...]:
@@ -249,7 +260,10 @@ def run_tick(db: Session, now: datetime) -> dict[str, int]:
             for row in claim_outbox(db, now, settings.NOTIFICATION_OUTBOX_BATCH):
                 row_id = str(row.id)  # read while the session is healthy; logs use this
                 try:
-                    _renew_lease(db, row_id)
+                    if not _renew_lease(db, row_id):
+                        # Another worker finished it after our lease lapsed: skip it.
+                        logger.info("outbox %s no longer ours; skipped", row_id)
+                        continue
                     send_one(db, row, now)
                 except Exception:  # noqa: BLE001 - one bad row must not stop the batch
                     db.rollback()

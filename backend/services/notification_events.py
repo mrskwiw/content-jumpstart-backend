@@ -123,8 +123,9 @@ def notify_publish_outcome(db: Session, sp: Any, *, automatic: bool, outcome_unk
 
     - ``outcome_unknown`` → ``publish_outcome_unknown`` (never ``publish_failed``);
     - ``posted`` → ``publish_succeeded``;
-    - ``failed`` with the retry budget spent → ``publish_failed`` (earlier failures
-      are retried by the scheduler and alert nothing).
+    - ``failed`` that the scheduler will not retry (``scheduled_post_is_active`` is
+      False: the retry budget is spent, or the post is past ``RETRY_WINDOW``) →
+      ``publish_failed``; failures it will still retry alert nothing.
 
     The dedupe key is ``publish_<kind>:<scheduled_post_id>:<retry_count>``.
 
@@ -137,14 +138,16 @@ def notify_publish_outcome(db: Session, sp: Any, *, automatic: bool, outcome_unk
     if not automatic:
         return
     try:
-        from backend.services.distribution.orchestrator import MAX_RETRIES
+        from backend.services.distribution.orchestrator import scheduled_post_is_active
 
         retry_count = int(sp.retry_count or 0)
         if outcome_unknown:
             event_type = "publish_outcome_unknown"
         elif sp.status == "posted":
             event_type = "publish_succeeded"
-        elif sp.status == "failed" and retry_count >= MAX_RETRIES:
+        elif sp.status == "failed" and not scheduled_post_is_active(sp):
+            # Final: the retry budget is spent OR the post is past RETRY_WINDOW, so
+            # process_due won't retry it (allow_past / scheduler downtime).
             event_type = "publish_failed"
         else:
             return

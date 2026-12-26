@@ -649,10 +649,12 @@ def _mark_failed(db: Session, job: MediaJob, error: Optional[str], *, terminal: 
     job.error_message = error
     job.retry_count = MAX_RETRIES if terminal else job.retry_count + 1
     db.commit()
-    if terminal:
-        # NOTIFICATIONS (spec §7.1): only a terminal failure alerts, after its commit.
-        # No refund happens in this transaction (the visual refund sweep runs later in
-        # process_due), so the refund sentence is dropped.
+    if terminal or job.retry_count >= MAX_RETRIES:
+        # NOTIFICATIONS (spec v1.2 §7.1): a final failure alerts, after its commit —
+        # terminal, or the retryable failure that just spent the last retry (retry_count
+        # is bumped above, so this fires on that failure, not one early). Dedupe is per
+        # job. No refund happens in this transaction (the visual refund sweep runs later
+        # in process_due), so the refund sentence is dropped.
         notify_media(db, job, ok=False, refunded=False)
     if job.retry_count >= MAX_RETRIES:
         _fail_descendants(db, job)
