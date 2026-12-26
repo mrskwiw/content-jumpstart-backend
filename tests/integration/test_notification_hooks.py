@@ -17,6 +17,7 @@ from backend.models.distribution import PostedContent, ScheduledPost
 from backend.models.media import MediaJob
 from backend.services.distribution import orchestrator
 from backend.services.distribution.publishers import PublishResult
+from backend.services import notification_events as events
 from backend.services.media import orchestrator as media_orch
 from backend.services.media.storage import StoredObject
 
@@ -504,3 +505,189 @@ def test_stale_sweep_skips_a_post_a_late_publisher_recorded(db_session, owner, m
     assert orchestrator.fail_stale_posting(db_session, automatic=True) == 1
     rows = _alerts(db_session)
     assert [r.dedupe_key for r in rows] == [f"publish_outcome_unknown:sp-dead:{MAX}"]
+
+
+# ── fix round 1: a failed read in a helper never poisons the caller's session ─
+
+
+@pytest.fixture
+def aborted(db_session):
+    """Postgres' aborted-transaction rule on the test engine (tests/helpers/aborted_txn.py)."""
+    from tests.helpers.aborted_txn import AbortedTxn
+
+    rule = AbortedTxn(db_session)
+    yield rule
+    rule.close()
+
+
+def test_failed_name_read_rolls_back_and_the_tick_publishes_the_next_post(
+    db_session, owner, monkeypatch, aborted
+):
+    """A DB error in the alert's own read must not cost the rest of the tick (I1)."""
+    _publisher(monkeypatch, OK)
+    _sp(db_session, "sp-first", minutes_ago=10)
+    _sp(db_session, "sp-second", minutes_ago=5)
+    calls = []
+
+    def first_read_fails(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            return aborted.fail()
+        return None
+
+    monkeypatch.setattr("backend.services.notification_events._client_name", first_read_fails)
+    summary = orchestrator.process_due(db_session)
+    assert aborted.failures == 1 and aborted.rollbacks >= 1
+    assert summary["published"] == 2  # the second post's claim ran on a usable session
+    db_session.expire_all()
+    assert {sp.status for sp in db_session.query(ScheduledPost).all()} == {"posted"}
+    assert [r.dedupe_key for r in _alerts(db_session)] == ["publish_succeeded:sp-second:0"]
+
+
+@pytest.mark.parametrize(
+    "target, call",
+    [
+        (
+            "_run_starter",
+            lambda db: events.notify_generation(
+                db, SimpleNamespace(id="r-x", project_id="p-x"), ok=True
+            ),
+        ),
+        (
+            "_project",
+            lambda db: events.notify_media(
+                db,
+                SimpleNamespace(
+                    id="j-x", user_id="u-hook", project_id="p-x", client_id=None, kind="tts"
+                ),
+                ok=True,
+            ),
+        ),
+        (
+            "_active_admin_ids",
+            lambda db: events.check_credits_low(db, 10**9, spent=10**9),
+        ),
+        (
+            "_active_admin_ids",
+            lambda db: events.notify_credits_expiring(
+                db,
+                SimpleNamespace(
+                    id="L-x", remaining=5, expires_at=datetime(2027, 1, 2, tzinfo=timezone.utc)
+                ),
+            ),
+        ),
+    ],
+    ids=["notify_generation", "notify_media", "check_credits_low", "notify_credits_expiring"],
+)
+def test_each_helper_rolls_back_a_failed_read(
+    db_session, owner, monkeypatch, aborted, target, call
+):
+    monkeypatch.setattr(f"backend.services.notification_events.{target}", aborted.fail)
+    call(db_session)  # never raises
+    assert aborted.failures == 1 and aborted.rollbacks >= 1
+    assert db_session.query(User).count() == 1  # the caller's next statement works
+
+
+def test_notify_run_rolls_back_a_failed_run_read(db_session, owner, monkeypatch, aborted):
+    from backend.routers import generator as gen_router
+
+    monkeypatch.setattr(db_session, "get", aborted.fail)
+    gen_router._notify_run(db_session, "run-x", ok=True)  # never raises
+    assert aborted.failures == 1 and aborted.rollbacks >= 1
+    assert db_session.query(User).count() == 1
+
+
+def test_stale_sweep_reread_failure_still_lets_the_tick_publish(
+    db_session, owner, monkeypatch, aborted
+):
+    """M1: the sweep's re-read runs outside the helper; its failure must not end the tick."""
+    from sqlalchemy.orm import Query
+
+    _publisher(monkeypatch, OK)
+    old = datetime.now(timezone.utc) - orchestrator.POSTING_LEASE - timedelta(minutes=1)
+    _sp(db_session, "sp-stranded", status="posting", claimed_at=old)
+    _sp(db_session, "sp-due")
+    real = Query.populate_existing
+    calls = []
+
+    def reread_fails_once(self):
+        calls.append(1)
+        if len(calls) == 1:
+            return aborted.fail()
+        return real(self)
+
+    monkeypatch.setattr(Query, "populate_existing", reread_fails_once)
+    summary = orchestrator.process_due(db_session)
+    assert aborted.failures == 1 and aborted.rollbacks >= 1
+    assert summary["recovered"] == 1
+    assert summary["published"] == 1
+    db_session.expire_all()
+    assert db_session.get(ScheduledPost, "sp-stranded").status == "failed"  # sweep committed
+    assert db_session.get(ScheduledPost, "sp-due").status == "posted"
+
+
+def test_stale_reason_text_is_unchanged(db_session, owner):
+    """M2: the reason is built from the prefix constant; the stored text is the same."""
+    old = datetime.now(timezone.utc) - orchestrator.POSTING_LEASE - timedelta(minutes=1)
+    _sp(db_session, "sp-reason", status="posting", claimed_at=old)
+    assert orchestrator.fail_stale_posting(db_session) == 1
+    db_session.expire_all()
+    assert db_session.get(ScheduledPost, "sp-reason").error_message == (
+        "Publishing was interrupted and its outcome is unknown — check Stub before retrying."
+    )
+
+
+def test_media_finished_waits_for_the_deliverable(db_session, project, monkeypatch):
+    """M4: a deliverable that fails to save never yields a "ready" alert."""
+    monkeypatch.setattr(
+        media_orch,
+        "_persist_result",
+        lambda job, result, asset_id: StoredObject(key=f"k/{asset_id}", mime="image/png"),
+    )
+
+    def deliverable_fails(*_a, **_k):
+        raise RuntimeError("deliverable insert failed")
+
+    monkeypatch.setattr(media_orch, "_create_deliverable", deliverable_fails)
+    result = SimpleNamespace(
+        ok=True,
+        done=True,
+        content=b"png",
+        asset_url=None,
+        external_id=None,
+        duration_s=None,
+        mime="image/png",
+        content_mime="image/png",
+        cost_cents=0,
+    )
+    job = _job(db_session, "mj-nodeliv")
+    with pytest.raises(RuntimeError):
+        media_orch._finalize(db_session, job, result)
+    db_session.rollback()
+    assert _alerts(db_session, "media_finished") == []
+
+
+def test_run_with_two_run_debits_alerts_the_first_payer(db_session, project):
+    """M6: two "run" debits for one run must not hide the alert (MultipleResultsFound)."""
+    from backend.models import CreditTransaction
+    from backend.services.notification_events import notify_generation
+
+    db_session.add(User(id="u-second", email="second@example.com", hashed_password="x"))
+    db_session.add(Run(id="run-2deb", project_id="p-hook", status="succeeded"))
+    t0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for tid, uid, at in (("t-b", "u-second", t0 + timedelta(minutes=1)), ("t-a", "u-hook", t0)):
+        db_session.add(
+            CreditTransaction(
+                id=tid,
+                user_id=uid,
+                amount=-10,
+                transaction_type="deduction",
+                reference_id="run-2deb",
+                reference_type="run",
+                created_at=at,
+            )
+        )
+    db_session.commit()
+    notify_generation(db_session, db_session.get(Run, "run-2deb"), ok=True, count=2)
+    rows = _alerts(db_session, "generation_finished")
+    assert [(r.user_id, r.dedupe_key) for r in rows] == [("u-hook", "generation_finished:run-2deb")]

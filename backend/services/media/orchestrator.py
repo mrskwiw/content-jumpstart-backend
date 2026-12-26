@@ -797,8 +797,10 @@ def _finalize(db: Session, job: MediaJob, result) -> None:
     db.commit()
 
     if is_last:
-        notify_media(db, job, ok=True)  # NOTIFICATIONS: the final success, after its commit
         _create_deliverable(db, job, asset)
+        # NOTIFICATIONS: the final success, after the deliverable's commit, so a
+        # deliverable that fails to save never yields a "ready" alert.
+        notify_media(db, job, ok=True)
     else:
         _unblock_child(db, job, asset)
 

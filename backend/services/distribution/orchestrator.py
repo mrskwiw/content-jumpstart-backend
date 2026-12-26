@@ -35,7 +35,7 @@ from backend.services.distribution.publishers import (
     get_publisher,
 )
 from backend.services import request_records
-from backend.services.notification_events import notify_publish_outcome
+from backend.services.notification_events import notify_publish_outcome, rollback_quietly
 from backend.services.platform_compliance import GENERIC_MAX_CHARS, check_compliance
 from backend.services.settings_service import encrypt_value
 from backend.services.tracking import tag_urls_in_text
@@ -1112,10 +1112,7 @@ def fail_stale_posting(
     )
     recovered = 0
     for (platform,) in db.query(ScheduledPost.platform).filter(*is_stale).distinct().all():
-        reason = (
-            "Publishing was interrupted and its outcome is unknown — "
-            f"check {_platform_label(platform)} before retrying."
-        )
+        reason = f"{_STALE_REASON_PREFIX} — check {_platform_label(platform)} before retrying."
         recovered += (
             db.query(ScheduledPost)
             .filter(*is_stale, ScheduledPost.platform == platform)
@@ -1135,18 +1132,28 @@ def fail_stale_posting(
     if recovered:
         logger.warning("Failed %d scheduled post(s) stuck in 'posting'", recovered)
     for sp_id in stale_ids if recovered else []:
-        # populate_existing: the bulk UPDATE bypassed any copy in the identity map.
-        swept = (
-            db.query(ScheduledPost).populate_existing().filter(ScheduledPost.id == sp_id).first()
-        )
-        # Only a row this sweep failed carries its reason: a late publisher that recorded
-        # a real outcome between the read and the UPDATE left its own error instead.
-        if (
-            swept is not None
-            and swept.status == "failed"
-            and (swept.error_message or "").startswith(_STALE_REASON_PREFIX)
-        ):
-            notify_publish_outcome(db, swept, automatic=True, outcome_unknown=True)
+        # The sweep is committed: a failed re-read costs only this post's alert. It is
+        # rolled back (nothing is pending), so process_due's tick goes on (Postgres
+        # aborts the transaction on a failed read).
+        try:
+            # populate_existing: the bulk UPDATE bypassed any copy in the identity map.
+            swept = (
+                db.query(ScheduledPost)
+                .populate_existing()
+                .filter(ScheduledPost.id == sp_id)
+                .first()
+            )
+            # Only a row this sweep failed carries its reason: a late publisher that
+            # recorded a real outcome between the read and the UPDATE left its own error.
+            if (
+                swept is not None
+                and swept.status == "failed"
+                and (swept.error_message or "").startswith(_STALE_REASON_PREFIX)
+            ):
+                notify_publish_outcome(db, swept, automatic=True, outcome_unknown=True)
+        except Exception:  # noqa: BLE001 - alerts must never break the caller
+            logger.exception("Could not re-read swept post %s for its alert", sp_id)
+            rollback_quietly(db, f"re-reading swept post {sp_id}")
     return recovered
 
 

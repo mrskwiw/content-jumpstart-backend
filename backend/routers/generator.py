@@ -36,7 +36,7 @@ from backend.utils.http_rate_limiter import strict_limiter, standard_limiter, RE
 from src.validators.prompt_injection_defense import sanitize_prompt_input
 from src.utils.template_parser import template_parser
 from backend.services import credit_service
-from backend.services.notification_events import notify_generation
+from backend.services.notification_events import notify_generation, rollback_quietly
 from backend.services.account_state import AccountSuspendedError
 from backend.services.credit_service import CreditPoolBusyError, InsufficientCreditsError
 from backend.services.run_guard import (
@@ -898,7 +898,9 @@ def _notify_run(db: Session, run_id: str, **kwargs: Any) -> None:
     """Alert on a closed run (``notify_generation``); never raises.
 
     The run is re-read here, inside the guard, so a failed read can't send a
-    finished run into the worker's failure path.
+    finished run into the worker's failure path. A failed read is rolled back: every
+    caller runs this right after its terminal commit, with nothing pending, and on
+    Postgres the aborted transaction would fail the caller's next statement.
 
     Args:
         db: Session to read and write through.
@@ -910,6 +912,7 @@ def _notify_run(db: Session, run_id: str, **kwargs: Any) -> None:
         run = db.get(Run, run_id)
     except Exception:  # noqa: BLE001 - alerts must never break the caller
         logger.exception(f"Could not read run {run_id} for its alert")
+        rollback_quietly(db, f"reading run {run_id} for its alert")
         return
     if run is not None:
         notify_generation(db, run, **kwargs)

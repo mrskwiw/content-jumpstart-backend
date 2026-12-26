@@ -1,6 +1,9 @@
 """Event helpers that turn a domain event into personal notifications (NOTIFICATIONS spec §7).
 
-Each helper never raises: a notification problem must not break the caller.
+Each helper never raises: a notification problem must not break the caller. Each runs
+right after the caller's own commit, with nothing pending, so on any error it rolls the
+session back (``rollback_quietly``): on Postgres a failed read aborts the transaction,
+and the caller's next statement would otherwise raise ``InFailedSqlTransaction``.
 """
 
 import logging
@@ -17,6 +20,22 @@ logger = logging.getLogger(__name__)
 
 #: Where an expiring-credit alert opens (Settings → Credits tab).
 CREDITS_LINK = "/dashboard/settings?tab=credits"
+
+
+def rollback_quietly(db: Session, what: str) -> None:
+    """Roll back after an alert error so the caller's session stays usable; never raises.
+
+    Only for a session with nothing pending: every helper here runs right after the
+    caller's commit, so the rollback discards only the failed alert's own work.
+
+    Args:
+        db: The session to roll back.
+        what: Names the failed step in the log.
+    """
+    try:
+        db.rollback()
+    except Exception:  # noqa: BLE001 - alerts must never break the caller
+        logger.exception("Rollback after %s failed", what)
 
 
 def _utc_day() -> str:
@@ -130,21 +149,24 @@ def notify_publish_outcome(db: Session, sp: Any, *, automatic: bool, outcome_unk
         )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
         logger.exception("notify_publish_outcome failed for post %s", getattr(sp, "id", "?"))
+        rollback_quietly(db, "notify_publish_outcome")
 
 
 def _run_starter(db: Session, run: Any) -> Optional[str]:
-    """Who started a run: the user its generation debit was charged to, else the
-    project's owner (a run row carries no user)."""
-    debit_user = (
+    """Who started a run: the user its first generation debit was charged to, else the
+    project's owner (a run row carries no user). The earliest debit wins, so a run with
+    two "run" debits still has one starter."""
+    debit = (
         db.query(CreditTransaction.user_id)
         .filter(
             CreditTransaction.reference_id == run.id,
             CreditTransaction.reference_type == "run",
         )
-        .scalar()
+        .order_by(CreditTransaction.created_at.asc(), CreditTransaction.id.asc())
+        .first()
     )
-    if debit_user:
-        return str(debit_user)
+    if debit and debit[0]:
+        return str(debit[0])
     owner = db.query(Project.user_id).filter(Project.id == run.project_id).scalar()
     return str(owner) if owner else None
 
@@ -195,6 +217,7 @@ def notify_generation(
         )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
         logger.exception("notify_generation failed for run %s", getattr(run, "id", "?"))
+        rollback_quietly(db, "notify_generation")
 
 
 def notify_media(db: Session, job: Any, *, ok: bool, refunded: bool = False) -> None:
@@ -237,6 +260,7 @@ def notify_media(db: Session, job: Any, *, ok: bool, refunded: bool = False) -> 
         )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
         logger.exception("notify_media failed for job %s", getattr(job, "id", "?"))
+        rollback_quietly(db, "notify_media")
 
 
 def check_credits_low(
@@ -286,6 +310,7 @@ def check_credits_low(
             )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
         logger.exception("check_credits_low failed")
+        rollback_quietly(db, "check_credits_low")
 
 
 def notify_credits_expiring(db: Session, lot: CreditLot) -> None:
@@ -313,3 +338,4 @@ def notify_credits_expiring(db: Session, lot: CreditLot) -> None:
             )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
         logger.exception("notify_credits_expiring failed for lot %s", getattr(lot, "id", "?"))
+        rollback_quietly(db, "notify_credits_expiring")
