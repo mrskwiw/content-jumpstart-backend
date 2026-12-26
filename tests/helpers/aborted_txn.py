@@ -26,11 +26,16 @@ class AbortedTxn:
         self.aborted = False
         self.failures = 0
         self.rollbacks = 0
+        self._armed: str | None = None
         event.listen(self.engine, "before_cursor_execute", self._before_execute)
         event.listen(self.engine, "rollback", self._on_rollback)
 
     def _before_execute(self, _conn: Any, _cursor: Any, statement: str, params: Any, *_a: Any):
-        """Refuse every statement while the transaction is aborted."""
+        """Refuse every statement while the transaction is aborted (or the armed one)."""
+        if self._armed is not None and self._armed in statement:
+            self._armed = None
+            self.aborted = True
+            self.failures += 1
         if self.aborted:
             raise OperationalError(
                 statement,
@@ -52,6 +57,15 @@ class AbortedTxn:
         self.aborted = True
         self.failures += 1
         raise OperationalError("SELECT ...", {}, Exception("server closed the connection"))
+
+    def arm(self, match: str) -> None:
+        """Fail the next statement containing ``match`` and abort the transaction."""
+        self._armed = match
+
+    def abort_now(self) -> None:
+        """Open a transaction and mark it aborted, as after a failed statement."""
+        self.session.execute(text("SELECT 1"))
+        self.aborted = True
 
     def close(self) -> None:
         """Remove the listeners."""

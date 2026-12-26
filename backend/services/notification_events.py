@@ -38,6 +38,26 @@ def rollback_quietly(db: Session, what: str) -> None:
         logger.exception("Rollback after %s failed", what)
 
 
+def _ident(obj: Any) -> str:
+    """The object's id for a log line, without loading anything; never raises.
+
+    A mapped object may be expired (after a rollback); reading ``obj.id`` would then
+    issue a SELECT, which fails again in an aborted transaction. The identity key is
+    read from the instance state instead.
+    """
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        state = sa_inspect(obj, raiseerr=False)
+        if state is not None and getattr(state, "identity", None):
+            return ",".join(str(part) for part in state.identity)
+        if state is not None:
+            return "?"
+        return str(getattr(obj, "id", "?"))
+    except Exception:  # noqa: BLE001 - logging must never break the caller
+        return "?"
+
+
 def _utc_day() -> str:
     """Today's UTC date as ``YYYY-MM-DD`` (the ``credits_low`` dedupe window)."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -148,7 +168,7 @@ def notify_publish_outcome(db: Session, sp: Any, *, automatic: bool, outcome_unk
             link=f"/dashboard/distribution/queue?post={sp.id}",
         )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
-        logger.exception("notify_publish_outcome failed for post %s", getattr(sp, "id", "?"))
+        logger.exception("notify_publish_outcome failed for post %s", _ident(sp))
         rollback_quietly(db, "notify_publish_outcome")
 
 
@@ -216,7 +236,7 @@ def notify_generation(
             link=f"/dashboard/projects/{run.project_id}",
         )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
-        logger.exception("notify_generation failed for run %s", getattr(run, "id", "?"))
+        logger.exception("notify_generation failed for run %s", _ident(run))
         rollback_quietly(db, "notify_generation")
 
 
@@ -259,7 +279,7 @@ def notify_media(db: Session, job: Any, *, ok: bool, refunded: bool = False) -> 
             link=link,
         )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
-        logger.exception("notify_media failed for job %s", getattr(job, "id", "?"))
+        logger.exception("notify_media failed for job %s", _ident(job))
         rollback_quietly(db, "notify_media")
 
 
@@ -337,5 +357,5 @@ def notify_credits_expiring(db: Session, lot: CreditLot) -> None:
                 link=CREDITS_LINK,
             )
     except Exception:  # noqa: BLE001 - alerts must never break the caller
-        logger.exception("notify_credits_expiring failed for lot %s", getattr(lot, "id", "?"))
+        logger.exception("notify_credits_expiring failed for lot %s", _ident(lot))
         rollback_quietly(db, "notify_credits_expiring")

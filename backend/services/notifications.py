@@ -143,7 +143,13 @@ def notify(
                     .first()
                 )
         except Exception:
+            # This lookup runs in the outer transaction: on Postgres a failure aborts it,
+            # so roll back (the caller has just committed; nothing else is pending).
             duplicate = None
+            try:
+                db.rollback()
+            except Exception:
+                logger.exception("notify() rollback failed for event %s", event_type)
         if duplicate is None:
             logger.exception("notify() integrity error for event %s", event_type)
         return None

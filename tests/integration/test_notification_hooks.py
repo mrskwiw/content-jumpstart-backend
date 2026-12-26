@@ -691,3 +691,43 @@ def test_run_with_two_run_debits_alerts_the_first_payer(db_session, project):
     notify_generation(db_session, db_session.get(Run, "run-2deb"), ok=True, count=2)
     rows = _alerts(db_session, "generation_finished")
     assert [(r.user_id, r.dedupe_key) for r in rows] == [("u-hook", "generation_finished:run-2deb")]
+
+
+def test_failed_duplicate_lookup_in_notify_rolls_back(db_session, owner, aborted):
+    """Codex review of 28789c1: the dedupe clash's own lookup can fail on Postgres too."""
+    from backend.services.notifications import notify
+
+    kw = dict(
+        user_id="u-hook",
+        event_type="publish_succeeded",
+        dedupe_key="publish_succeeded:sp-dup:0",
+        title="t",
+        body="b",
+        link="/dashboard",
+    )
+    assert notify(db_session, **kw) is not None
+    aborted.arm("SELECT notifications.id")
+    assert notify(db_session, **kw) is None  # the clash, then its lookup fails
+    assert aborted.failures == 1 and aborted.rollbacks >= 1
+    assert db_session.query(User).count() == 1
+
+
+def test_expired_mapped_lot_with_an_aborted_read_never_raises(db_session, owner, aborted):
+    """Codex review of 28789c1: the except block must not reload an expired object."""
+    from backend.models import CreditLot
+
+    lot = CreditLot(
+        id="L-exp",
+        user_id="u-hook",
+        source="allowance",
+        amount=5,
+        remaining=5,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=2),
+    )
+    db_session.add(lot)
+    db_session.commit()
+    db_session.expire(lot)  # as after another lot's rollback in scan_expiring
+    aborted.abort_now()
+    events.notify_credits_expiring(db_session, lot)  # its reads fail; must not raise
+    assert aborted.rollbacks >= 1
+    assert db_session.query(User).count() == 1
