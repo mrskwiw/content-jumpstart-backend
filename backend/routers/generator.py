@@ -36,6 +36,7 @@ from backend.utils.http_rate_limiter import strict_limiter, standard_limiter, RE
 from src.validators.prompt_injection_defense import sanitize_prompt_input
 from src.utils.template_parser import template_parser
 from backend.services import credit_service
+from backend.services.notification_events import notify_generation
 from backend.services.account_state import AccountSuspendedError
 from backend.services.credit_service import CreditPoolBusyError, InsufficientCreditsError
 from backend.services.run_guard import (
@@ -893,6 +894,27 @@ def _reconcile_note(db: Session, run_id: str) -> Optional[tuple[str, Optional[in
     )
 
 
+def _notify_run(db: Session, run_id: str, **kwargs: Any) -> None:
+    """Alert on a closed run (``notify_generation``); never raises.
+
+    The run is re-read here, inside the guard, so a failed read can't send a
+    finished run into the worker's failure path.
+
+    Args:
+        db: Session to read and write through.
+        run_id: The run that just reached its terminal state.
+        **kwargs: Passed to ``notify_generation`` (``ok``, ``refunded``, ``count``,
+            ``user_id``).
+    """
+    try:
+        run = db.get(Run, run_id)
+    except Exception:  # noqa: BLE001 - alerts must never break the caller
+        logger.exception(f"Could not read run {run_id} for its alert")
+        return
+    if run is not None:
+        notify_generation(db, run, **kwargs)
+
+
 def _reconcilable(cutoff: datetime, now: datetime) -> Any:
     """SQL predicate for runs the reconciler may claim.
 
@@ -1125,6 +1147,13 @@ def _reconcile_run(
         db, run_id, project_id, f"{RECONCILED_PREFIX} {reason}. {note}", restore
     ):
         return False, refunded, needs_review
+    if not superseded:
+        # NOTIFICATIONS: the reaper failed a stranded run (after its final commit). A
+        # superseded run was replaced by the user's newer generation: no alert. The
+        # refund clause holds only when this pass refunded the whole charge: the
+        # ``refund_credits`` call in ``_reconcile_note`` (reference_type
+        # "run_reconcile_refund") returned refunded=True with nothing delivered.
+        _notify_run(db, run_id, ok=False, refunded=bool(refunded and delivered == 0))
     return True, refunded, needs_review
 
 
@@ -1427,6 +1456,7 @@ async def run_generation_background(
             logs.append(LogEntry(timestamp=timestamp, message=refund_message))
 
         # Capture token usage and cost (Task #32)
+        finished = False
         try:
             cost_tracker = get_default_tracker()
             project_cost = cost_tracker.get_project_cost(project_id)
@@ -1452,7 +1482,7 @@ async def run_generation_background(
             # Token fields are already set per-run by sync_run_token_usage inside
             # _generate_with_template_quantities.  get_project_cost returns all-time
             # project totals, not per-run, so we must not overwrite them here.
-            _finish_run(
+            finished = _finish_run(
                 db,
                 run_id,
                 status=run_status,
@@ -1475,7 +1505,12 @@ async def run_generation_background(
                 if (placeholder_count > 0 or posts_created < expected_count)
                 else "succeeded"
             )
-            _finish_run(db, run_id, status=run_status, logs=[log.model_dump() for log in logs])
+            finished = _finish_run(
+                db, run_id, status=run_status, logs=[log.model_dump() for log in logs]
+            )
+
+        if finished:  # NOTIFICATIONS: after the run's terminal commit, only if we closed it
+            _notify_run(db, run_id, ok=True, count=succeeded_count, user_id=user_id)
 
         logger.info(f"Background generation completed successfully for run {run_id}")
 
@@ -1540,7 +1575,20 @@ async def run_generation_background(
             _restore_after_failed_run(db, project_id, prior_status, run_id)
 
         # Update run status to failed
-        _finish_run(db, run_id, status="failed", error_message=error_message)
+        if _finish_run(db, run_id, status="failed", error_message=error_message):
+            # NOTIFICATIONS: after the terminal commit, only if this worker closed the run
+            # (a reaper that closed it first alerts instead; the key is per run). The
+            # refund clause holds only for a whole-charge refund in this path:
+            # ``_settle_failed_run_outcome`` returns a ``REFUNDED_MARKER`` note (its
+            # ``refund_credits(..., reference_type="run_refund")`` call, or that refund
+            # already in the ledger) only when nothing was delivered.
+            _notify_run(
+                db,
+                run_id,
+                ok=False,
+                refunded=delivered_posts is None and refund_note is not None,
+                user_id=user_id,
+            )
 
     finally:
         db.close()

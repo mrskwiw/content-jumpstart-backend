@@ -206,6 +206,7 @@ def deduct_credits(
     require_spendable(db)
 
     _ensure_lots_backfilled(db, user)
+    balance_before = pool_balance(db)  # NOTIFICATIONS: credits_low needs the crossing
 
     # Bug #316: credits are ONE shared pool per instance. Spend FEFO across every
     # user's lots (guarded atomic UPDATEs, never negative); the transaction below
@@ -237,6 +238,11 @@ def deduct_credits(
     db.add(transaction)
     db.commit()
     db.refresh(transaction)
+
+    # After the spend's commit; never raises (NOTIFICATIONS spec §7.1).
+    from backend.services.notification_events import check_credits_low
+
+    check_credits_low(db, balance_before)
 
     return transaction
 

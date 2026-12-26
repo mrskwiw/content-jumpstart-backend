@@ -35,6 +35,7 @@ from backend.services.distribution.publishers import (
     get_publisher,
 )
 from backend.services import request_records
+from backend.services.notification_events import notify_publish_outcome
 from backend.services.platform_compliance import GENERIC_MAX_CHARS, check_compliance
 from backend.services.settings_service import encrypt_value
 from backend.services.tracking import tag_urls_in_text
@@ -921,8 +922,12 @@ def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
     return sp
 
 
-def _send_claimed(db: Session, sp: ScheduledPost) -> ScheduledPost:
-    """Publish a post this caller has claimed, and record the outcome."""
+def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) -> ScheduledPost:
+    """Publish a post this caller has claimed, and record the outcome.
+
+    ``automatic=True`` only from the scheduler (``process_due``): the outcome is then
+    alerted after its commit (NOTIFICATIONS spec §7.1). Manual publishes alert nothing.
+    """
     # Everything through the send runs with the row already committed as 'posting':
     # an unexpected error must fail it (retryable), never strand it there (final review).
     # Bookkeeping after a send stays outside — failing a post that went out would invite
@@ -937,8 +942,11 @@ def _send_claimed(db: Session, sp: ScheduledPost) -> ScheduledPost:
         sp.retry_count += 1
         db.commit()
         db.refresh(sp)
+        notify_publish_outcome(db, sp, automatic=automatic, outcome_unknown=False)
         return sp
     if sent is None:
+        # A pre-send check failed the post and committed it (_prepare_and_send).
+        notify_publish_outcome(db, sp, automatic=automatic, outcome_unknown=False)
         return sp
     content_to_publish, result = sent
 
@@ -971,6 +979,9 @@ def _send_claimed(db: Session, sp: ScheduledPost) -> ScheduledPost:
             sp.retry_count = MAX_RETRIES  # type: ignore[assignment]  # legacy Column()
     db.commit()
     db.refresh(sp)
+    notify_publish_outcome(
+        db, sp, automatic=automatic, outcome_unknown=bool(result.outcome_unknown)
+    )
     return sp
 
 
@@ -1063,7 +1074,11 @@ def _platform_label(platform: str) -> str:
 
 
 def fail_stale_posting(
-    db: Session, now: Optional[datetime] = None, *, only_id: Optional[str] = None
+    db: Session,
+    now: Optional[datetime] = None,
+    *,
+    only_id: Optional[str] = None,
+    automatic: bool = False,
 ) -> int:
     """Fail every post stuck in ``posting`` past its lease; return how many (BUGS #293).
 
@@ -1072,7 +1087,9 @@ def fail_stale_posting(
     is never re-published: it becomes ``failed`` with the retry budget exhausted, and the
     user checks the platform before retrying by hand. Rows claimed before the lease column
     existed have no ``claimed_at``; their scheduled time stands in for it. ``only_id``
-    limits the sweep to one post (publish-now's check).
+    limits the sweep to one post (publish-now's check). ``automatic=True`` (the cron)
+    alerts each post it failed, after the commit, as ``publish_outcome_unknown``: the
+    post may be live (NOTIFICATIONS spec §7.1); publish-now's check alerts nothing.
 
     Conditional UPDATEs (one per platform, for the reason text), so it is safe against a
     concurrent sweep or a late outcome: a publish that finishes after the sweep still
@@ -1087,6 +1104,9 @@ def fail_stale_posting(
     )
     if only_id is not None:
         is_stale += (ScheduledPost.id == only_id,)
+    stale_ids = (
+        [str(i) for (i,) in db.query(ScheduledPost.id).filter(*is_stale).all()] if automatic else []
+    )
     recovered = 0
     for (platform,) in db.query(ScheduledPost.platform).filter(*is_stale).distinct().all():
         reason = (
@@ -1111,6 +1131,13 @@ def fail_stale_posting(
     db.commit()
     if recovered:
         logger.warning("Failed %d scheduled post(s) stuck in 'posting'", recovered)
+    for sp_id in stale_ids if recovered else []:
+        # populate_existing: the bulk UPDATE bypassed any copy in the identity map.
+        swept = (
+            db.query(ScheduledPost).populate_existing().filter(ScheduledPost.id == sp_id).first()
+        )
+        if swept is not None and swept.status == "failed":
+            notify_publish_outcome(db, swept, automatic=True, outcome_unknown=True)
     return recovered
 
 
@@ -1152,7 +1179,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
     # processed/published/failed/retried count only posts this tick claimed; "skipped" is
     # those another worker claimed first (BUGS #290), "recovered" the stranded ones failed.
     summary = {"published": 0, "failed": 0, "retried": 0, "processed": 0, "skipped": 0}
-    summary["recovered"] = fail_stale_posting(db, now)
+    summary["recovered"] = fail_stale_posting(db, now, automatic=True)
 
     pending: List[ScheduledPost] = (
         _due_query(db, ["pending"])
@@ -1165,7 +1192,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
         if not _claim(db, sp, cron=True):
             summary["skipped"] += 1
             continue
-        _send_claimed(db, sp)
+        _send_claimed(db, sp, automatic=True)
         summary["processed"] += 1
         summary["published" if sp.status == "posted" else "failed"] += 1
 
@@ -1182,7 +1209,7 @@ def process_due(db: Session, limit: int = 25) -> dict:
         if not _claim(db, sp, cron=True):
             summary["skipped"] += 1
             continue
-        _send_claimed(db, sp)
+        _send_claimed(db, sp, automatic=True)
         summary["processed"] += 1
         summary["retried"] += 1
         if sp.status == "posted":

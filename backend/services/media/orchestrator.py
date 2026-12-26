@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, aliased
 from backend.models.deliverable import Deliverable
 from backend.models.media import MediaAsset, MediaJob
 from backend.services import request_records
+from backend.services.notification_events import notify_media
 from backend.services.media import cost
 from backend.services.media.providers import MediaKind, get_provider
 from backend.services.media.storage import StorageError, StoredObject, get_storage
@@ -648,6 +649,11 @@ def _mark_failed(db: Session, job: MediaJob, error: Optional[str], *, terminal: 
     job.error_message = error
     job.retry_count = MAX_RETRIES if terminal else job.retry_count + 1
     db.commit()
+    if terminal:
+        # NOTIFICATIONS (spec §7.1): only a terminal failure alerts, after its commit.
+        # No refund happens in this transaction (the visual refund sweep runs later in
+        # process_due), so the refund sentence is dropped.
+        notify_media(db, job, ok=False, refunded=False)
     if job.retry_count >= MAX_RETRIES:
         _fail_descendants(db, job)
     return job
@@ -791,6 +797,7 @@ def _finalize(db: Session, job: MediaJob, result) -> None:
     db.commit()
 
     if is_last:
+        notify_media(db, job, ok=True)  # NOTIFICATIONS: the final success, after its commit
         _create_deliverable(db, job, asset)
     else:
         _unblock_child(db, job, asset)
