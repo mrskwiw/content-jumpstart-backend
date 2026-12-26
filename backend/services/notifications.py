@@ -133,6 +133,16 @@ def notify(
                         )
                     )
     except IntegrityError:
+        if not db.is_active:
+            # The savepoint's own flush failed on the caller's pending rows, before the
+            # savepoint opened: the whole transaction is dead, and only a full rollback
+            # makes the session usable again (Codex review of be06de0).
+            logger.exception("notify() flush of pending rows failed for event %s", event_type)
+            try:
+                db.rollback()
+            except Exception:
+                logger.exception("notify() rollback failed for event %s", event_type)
+            return None
         # The savepoint is already rolled back. Only a clash on (user_id, dedupe_key)
         # is a quiet no-op; any other integrity failure is a real error.
         # The lookup gets its own savepoint: on Postgres a failed read aborts the

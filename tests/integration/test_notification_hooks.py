@@ -754,3 +754,25 @@ def test_failed_duplicate_lookup_keeps_the_callers_pending_rows(db_session, owne
     db_session.commit()
     db_session.expire_all()
     assert db_session.get(Client, "c-pending") is not None
+
+
+def test_a_callers_bad_pending_row_leaves_the_session_usable(db_session, owner):
+    """Codex review of be06de0: the savepoint's own flush can fail on the caller's row."""
+    from sqlalchemy import text
+
+    from backend.services.notifications import notify
+
+    db_session.add(Client(id="c-hook", user_id="u-hook", name="Duplicate"))  # PK exists
+    assert (
+        notify(
+            db_session,
+            user_id="u-hook",
+            event_type="publish_succeeded",
+            dedupe_key="publish_succeeded:sp-bad:0",
+            title="t",
+            body="b",
+            link="/dashboard",
+        )
+        is None
+    )
+    assert db_session.execute(text("SELECT 1")).scalar() == 1  # usable right away
