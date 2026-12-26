@@ -95,7 +95,7 @@ function pathOf(url: string | undefined): string {
  * @param error - any rejection value
  * @returns true for the CSRF 403, keyed on `code` rather than the prose
  */
-function isCsrfFailure(error: unknown): boolean {
+export function isCsrfFailure(error: unknown): boolean {
   if (!(error instanceof AxiosError) || error.response?.status !== 403) return false;
   const body: unknown = error.response.data;
   return typeof body === 'object' && body !== null && (body as CsrfFailureBody).code === 'csrf_failed';
@@ -119,7 +119,7 @@ function clearLocalSession(): void {
  *
  * @returns a promise that settles once the logout call has finished
  */
-function endSession(): Promise<void> {
+export function endSession(): Promise<void> {
   if (sessionEnding === null) {
     sessionEnding = (async () => {
       await authApi.logout();

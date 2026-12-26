@@ -5,11 +5,41 @@
  * Provides helper functions and wrappers to reduce boilerplate in tests.
  */
 import { ReactElement } from 'react';
+import { jest, beforeEach } from '@jest/globals';
+import { AxiosError } from 'axios';
+import { authApi } from '@/api/auth';
 import { render, RenderOptions } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
+
+/**
+ * An axios-shaped 401, the answer `GET /api/auth/me` gives when nobody is signed in.
+ *
+ * @returns a rejection `AuthProvider` treats as "signed out" (no console noise)
+ */
+export function signedOutError(): AxiosError {
+  return new AxiosError('Request failed with status code 401', '401', undefined, null, {
+    data: { detail: 'Not authenticated' },
+    status: 401,
+    statusText: 'Unauthorized',
+    headers: {},
+    config: {} as never,
+  });
+}
+
+// Every test that imports this module starts signed out: the real AuthProvider's boot
+// probe (`authApi.me`) is answered locally instead of hitting the network. A test that
+// needs a signed-in user overrides it, e.g. `jest.spyOn(authApi, 'me').mockResolvedValue(user)`.
+beforeEach(() => {
+  if (typeof authApi.me === 'function') {
+    jest.spyOn(authApi, 'me').mockRejectedValue(signedOutError());
+  } else {
+    // The test replaced `@/api/auth` with a hand-written factory that has no `me`.
+    (authApi as { me: unknown }).me = jest.fn().mockRejectedValue(signedOutError());
+  }
+});
 
 /**
  * Create a fresh QueryClient for each test.

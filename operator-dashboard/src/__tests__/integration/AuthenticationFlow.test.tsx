@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import Login from '@/pages/Login';
 import Dashboard from '@/pages/Dashboard';
+import { AxiosError } from 'axios';
 import { authApi } from '@/api/auth';
 
 jest.mock('@/api/auth');
@@ -25,6 +26,16 @@ describe('Authentication Flow Integration', () => {
     });
     localStorage.clear();
     jest.clearAllMocks();
+    // Boot probe: nobody is signed in until a test logs in.
+    mockAuthApi.me.mockRejectedValue(
+      new AxiosError('Request failed with status code 401', '401', undefined, null, {
+        data: { detail: 'Not authenticated' },
+        status: 401,
+        statusText: 'Unauthorized',
+        headers: {},
+        config: {} as never,
+      })
+    );
   });
 
   it('should complete full login flow', async () => {

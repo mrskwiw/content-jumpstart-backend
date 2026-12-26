@@ -5,6 +5,7 @@ import type { User, LoginRequest } from '@/types/api';
 import { authApi } from '@/api/auth';
 import { queryClient } from '@/providers/queryClient';
 import { readCsrfToken } from '@/api/csrf';
+import { endSession, isCsrfFailure } from '@/api/client';
 import { upgradeLegacySession } from '@/api/sessionUpgrade';
 
 interface AuthContextType {
@@ -114,9 +115,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       lastRefreshRef.current = now;
       try {
         await authApi.refresh();
-      } catch {
-        // Refresh failed silently — the 401 interceptor in client.ts will handle
-        // it on the next actual API call and redirect to login if needed.
+      } catch (error: unknown) {
+        if (isCsrfFailure(error)) {
+          // Stale cookies without a matching CSRF token (ruling R8): end the session
+          // through the client's shared once-only path (logout, clear, /login).
+          setUser(null);
+          await endSession();
+        }
+        // Any other failure is silent — the 401 interceptor in client.ts handles it
+        // on the next actual API call and redirects to login if needed.
       }
     };
 

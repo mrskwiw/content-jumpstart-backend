@@ -8,13 +8,19 @@ import { AxiosError } from 'axios';
 import { AuthProvider, useAuth } from '../AuthContext';
 import { authApi } from '@/api/auth';
 import { upgradeLegacySession } from '@/api/sessionUpgrade';
+import { endSession } from '@/api/client';
 import { queryClient } from '@/providers/queryClient';
 import type { User } from '@/types/api';
 
 jest.mock('@/api/auth');
 jest.mock('@/api/sessionUpgrade');
+jest.mock('@/api/client', () => ({
+  ...jest.requireActual<typeof import('@/api/client')>('@/api/client'),
+  endSession: jest.fn(),
+}));
 
 const mockedAuthApi = authApi as jest.Mocked<typeof authApi>;
+const mockedEndSession = endSession as jest.MockedFunction<typeof endSession>;
 const mockedUpgrade = upgradeLegacySession as jest.MockedFunction<typeof upgradeLegacySession>;
 
 const userA: User = {
@@ -220,5 +226,51 @@ describe('AuthContext (cookie sessions)', () => {
 
     expect(mockedAuthApi.refresh).toHaveBeenCalledTimes(1);
     expect(mockedAuthApi.refresh).toHaveBeenCalledWith();
+  });
+  describe('activity refresh', () => {
+    /** An axios-shaped 403 with the given error code. */
+    function forbidden(code: string): AxiosError {
+      return new AxiosError('Request failed with status code 403', '403', undefined, null, {
+        data: { detail: 'denied', code },
+        status: 403,
+        statusText: '403',
+        headers: {},
+        config: {} as never,
+      });
+    }
+
+    /** Boot signed in, then click after the debounce window has passed. */
+    async function clickAfterInterval(): Promise<ReturnType<typeof renderHook<ReturnType<typeof useAuth>, unknown>>> {
+      mockedAuthApi.me.mockResolvedValue(userA);
+      const hook = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(hook.result.current.isAuthenticated).toBe(true));
+      const realNow = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(realNow + 31 * 60 * 1000);
+      await act(async () => {
+        window.dispatchEvent(new Event('click'));
+      });
+      return hook;
+    }
+
+    it('csrf_failed ends the session once through the client path and signs out', async () => {
+      mockedAuthApi.refresh.mockRejectedValue(forbidden('csrf_failed'));
+      mockedEndSession.mockResolvedValue(undefined);
+
+      const { result } = await clickAfterInterval();
+
+      expect(mockedAuthApi.refresh).toHaveBeenCalledTimes(1);
+      expect(mockedEndSession).toHaveBeenCalledTimes(1);
+      expect(result.current.isAuthenticated).toBe(false);
+    });
+
+    it('any other refresh failure stays silent and keeps the session', async () => {
+      mockedAuthApi.refresh.mockRejectedValue(forbidden('something_else'));
+
+      const { result } = await clickAfterInterval();
+
+      expect(mockedAuthApi.refresh).toHaveBeenCalledTimes(1);
+      expect(mockedEndSession).not.toHaveBeenCalled();
+      expect(result.current.isAuthenticated).toBe(true);
+    });
   });
 });
