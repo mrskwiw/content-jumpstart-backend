@@ -114,7 +114,7 @@ def pool_available(db: Session, now: datetime | None = None) -> int:
     return int(total or 0)
 
 
-def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
+def consume_pool(db: Session, amount: int, now: datetime | None = None) -> int:
     """Draw ``amount`` credits from the instance-wide pool, FEFO across ALL users.
 
     Credits are one shared pool per instance (Bug #316), so whose lot is drawn
@@ -126,6 +126,10 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
     spend is retried against fresh state. Raises :class:`InsufficientCreditsError`
     when the pool cannot cover ``amount``, or :class:`CreditPoolBusyError` after
     ``MAX_POOL_ATTEMPTS`` lost races; neither leaves a partial debit behind.
+
+    Returns:
+        The live-lot pool total the successful attempt drew from (before this debit),
+        read under the lots' row locks (NOTIFICATIONS ``credits_low``).
     """
     if amount <= 0:
         raise ValueError("consume amount must be positive")
@@ -168,7 +172,7 @@ def consume_pool(db: Session, amount: int, now: datetime | None = None) -> None:
             db.flush()
             for lot in lots:  # Core UPDATEs bypassed the identity map
                 db.expire(lot)
-            return
+            return available
         for lot_id, take in applied:  # undo this attempt's partial debits
             db.execute(
                 update(CreditLot)

@@ -173,7 +173,8 @@ def test_a_failed_balance_snapshot_never_blocks_the_spend():
         credit_service.deduct_credits(db, "ops", 50, "spend")
     assert credit_lots.pool_available(db) == 70
     assert db.query(CreditTransaction).count() == 1
-    assert db.query(Notification).count() == 0
+    # The check needs no balance read: the debit hands it the pair.
+    assert [r.dedupe_key.split(":")[0] for r in db.query(Notification).all()] == ["credits_low"]
 
 
 def test_check_credits_low_with_a_balance_read_before():
@@ -192,3 +193,24 @@ def test_check_credits_low_with_a_balance_read_before():
     assert [r.body for r in db.query(Notification).all()] == [
         "Your workspace has 40 credits left. Add credits so scheduled work doesn't stop."
     ]
+
+
+def test_credits_low_sees_its_own_crossing_when_another_spend_commits_first():
+    """Both spends commit before either check: the pair comes from the debit itself."""
+    from backend.services import credit_service
+    from backend.services.notification_events import check_credits_low
+
+    db = _pool_db(105)
+    credit_service.deduct_credits(db, "ops", 1, "warm up")  # backfill: 104 in lots
+    calls = []
+    with patch(
+        "backend.services.notification_events.check_credits_low",
+        side_effect=lambda *a, **k: calls.append((a, k)),
+    ):
+        credit_service.deduct_credits(db, "ops", 10, "a")  # 104 -> 94: crosses
+        credit_service.deduct_credits(db, "ops", 10, "b")  # 94 -> 84
+    assert db.query(Notification).count() == 0
+    for args, kwargs in calls:  # the checks run late, after both commits
+        check_credits_low(*args, **kwargs)
+    rows = db.query(Notification).all()
+    assert len(rows) == 1 and "94 credits left" in rows[0].body

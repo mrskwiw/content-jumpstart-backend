@@ -250,9 +250,10 @@ def check_credits_low(
 
     Args:
         db: Session to read and write through.
-        balance_before: The pool balance before the spend, if the caller read it.
-        spent: The credits the spend took; with no ``balance_before`` it is derived
-            as ``balance_after + spent``. With neither, nothing is checked.
+        balance_before: The pool balance before the spend, if known.
+        spent: The credits the spend took. With ``balance_before`` the balance after is
+            ``balance_before - spent`` (no read); without it, ``balance_before`` is
+            derived as the pool read now plus ``spent``. With neither, nothing is checked.
     """
     try:
         from backend.config import settings
@@ -261,7 +262,10 @@ def check_credits_low(
         threshold = int(settings.CREDITS_LOW_THRESHOLD)
         if balance_before is not None and balance_before < threshold:
             return
-        balance_after = pool_balance(db)
+        if balance_before is not None and spent is not None:
+            balance_after = balance_before - int(spent)
+        else:
+            balance_after = pool_balance(db)
         if balance_before is None:
             if spent is None:
                 return

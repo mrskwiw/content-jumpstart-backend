@@ -212,7 +212,8 @@ def deduct_credits(
     # is still attributed to the acting user. consume_pool leaves no partial
     # debit on failure; translate to this module's error for the caller contract.
     try:
-        credit_lots.consume_pool(db, amount)
+        # The pool total it drew from, under the lots' row locks (credits_low below).
+        balance_before = credit_lots.consume_pool(db, amount)
     except credit_lots.InsufficientCreditsError:
         raise InsufficientCreditsError(
             f"Insufficient credits. Required: {amount}, Available: {pool_balance(db)}"
@@ -238,13 +239,13 @@ def deduct_credits(
     db.commit()
     db.refresh(transaction)
 
-    # After the spend's commit; never raises (NOTIFICATIONS spec §7.1). The balance
-    # before is derived from the debit (after + amount) rather than read before the
-    # spend: a pre-spend read would add a failure point to every spend, and a savepoint
-    # around it would flush the caller's pending rows early (Codex review of 1debee6).
+    # After the spend's commit; never raises (NOTIFICATIONS spec §7.1). The before/after
+    # pair comes from the debit itself (consume_pool's locked total), so the check adds
+    # no read that could fail a spend and sees this spend's own crossing even when
+    # another spend commits first (Codex reviews of 1debee6 and 4823687).
     from backend.services.notification_events import check_credits_low
 
-    check_credits_low(db, spent=amount)
+    check_credits_low(db, balance_before, spent=amount)
 
     return transaction
 
