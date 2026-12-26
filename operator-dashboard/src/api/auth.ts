@@ -3,6 +3,9 @@ import apiClient, { resetSessionState } from './client';
 import { clearLegacyTokens } from './sessionUpgrade';
 import type { User, LoginRequest, LoginResponse, RegisterRequest } from '@/types/api';
 
+/** Longest the logout POST may take before the local sign-out proceeds without it. */
+export const LOGOUT_TIMEOUT_MS = 5000;
+
 /** Backend `UserResponse` (alias_generator → camelCase). */
 interface BackendUser {
   id: string;
@@ -170,11 +173,25 @@ export const authApi = {
    * a failure is logged and swallowed so the local sign-out always completes.
    */
   logout: async (): Promise<void> => {
+    // Bounded (finding: logout must not hang the UI): after LOGOUT_TIMEOUT_MS the
+    // request is aborted and the local sign-out goes ahead regardless.
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`Logout timed out after ${LOGOUT_TIMEOUT_MS} ms`));
+      }, LOGOUT_TIMEOUT_MS);
+    });
     try {
-      await apiClient.post('/api/auth/logout');
+      await Promise.race([
+        apiClient.post('/api/auth/logout', undefined, { timeout: LOGOUT_TIMEOUT_MS, signal: controller.signal }),
+        timedOut,
+      ]);
     } catch (error: unknown) {
       console.warn('Server-side logout failed; clearing local session anyway', error);
     } finally {
+      clearTimeout(timer);
       clearLegacyTokens();
       localStorage.removeItem('user');
     }

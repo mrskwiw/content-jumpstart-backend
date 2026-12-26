@@ -103,6 +103,19 @@ export function isCsrfFailure(error: unknown): boolean {
 }
 
 /**
+ * Whether a failed refresh means the session is really over: HTTP 401 (no valid
+ * refresh token) or the 403 `csrf_failed` (stale cookies). A network error, 5xx or
+ * 429 is not: the refresh token may still be valid, so the session is kept.
+ *
+ * @param error - the refresh call's rejection
+ * @returns true only for the two auth failures that should end the session
+ */
+export function isSessionAuthFailure(error: unknown): boolean {
+  if (isCsrfFailure(error)) return true;
+  return error instanceof AxiosError && error.response?.status === 401;
+}
+
+/**
  * Remove every locally cached piece of the old session. The tokens are legacy
  * (pre-cookie) leftovers; `user` is the first-paint cache.
  */
@@ -243,6 +256,13 @@ class ApiClient {
     }
 
     if (status === 401 && originalRequest._retry !== true && !NO_REFRESH_PATHS.has(path)) {
+      // No readable cj_csrf means no live cookie session (it lives as long as cj_rt),
+      // so the boot probe's 401 is already the answer: skip a refresh that can only
+      // fail, and whose failure response would clear cookies a concurrent login just
+      // set. The legacy upgrade refreshes with a body token on its own, not here.
+      if (path === ME_PATH && readCsrfToken() === null) {
+        throw error;
+      }
       originalRequest._retry = true;
       try {
         await this.refreshSession();
@@ -251,10 +271,16 @@ class ApiClient {
           // Boot probe: signed out is an answer, not a failure — AuthContext shows
           // the login page itself. Stale cookies still get cleared (spec §7.5).
           if (isCsrfFailure(refreshError)) await authApi.logout();
-          throw error;
+          // A refresh that could not be answered (network, 5xx, 429) is not "signed
+          // out": surface it so boot keeps the cached user instead of signing out.
+          throw isSessionAuthFailure(refreshError) ? error : refreshError;
         }
-        await endSession();
-        throw refreshError;
+        if (isSessionAuthFailure(refreshError)) {
+          await endSession();
+          throw refreshError;
+        }
+        // Transient refresh failure: keep the session; the caller sees its own error.
+        throw error;
       }
       return this.client(originalRequest);
     }

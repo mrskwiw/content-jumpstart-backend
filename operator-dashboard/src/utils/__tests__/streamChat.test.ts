@@ -2,9 +2,25 @@ import { TextEncoder, TextDecoder } from 'util';
 import { streamChat, type ChatStreamEvent } from '../streamChat';
 import { authApi } from '@/api/auth';
 import { endSession } from '@/api/client';
+import { AxiosError } from 'axios';
 
 jest.mock('@/api/auth', () => ({ authApi: { refresh: jest.fn() } }));
-jest.mock('@/api/client', () => ({ endSession: jest.fn() }));
+jest.mock('@/api/client', () => ({
+  ...jest.requireActual<typeof import('@/api/client')>('@/api/client'),
+  endSession: jest.fn(),
+}));
+
+/** An axios-shaped rejection from `authApi.refresh()`; no response = network error. */
+function refreshError(status: number | null): AxiosError {
+  if (status === null) return new AxiosError('Network Error', AxiosError.ERR_NETWORK);
+  return new AxiosError(`Request failed with status code ${status}`, String(status), undefined, null, {
+    data: { detail: 'x' },
+    status,
+    statusText: String(status),
+    headers: {},
+    config: {} as never,
+  });
+}
 
 // jsdom lacks the web-streams / encoding globals that streamChat relies on.
 (globalThis as unknown as { TextEncoder: typeof TextEncoder }).TextEncoder ??= TextEncoder;
@@ -108,15 +124,45 @@ describe('streamChat', () => {
     expect(endSession).not.toHaveBeenCalled();
   });
 
-  it('ends the session when the cookie refresh fails', async () => {
+  it('ends the session once when the cookie refresh fails with 401', async () => {
     global.fetch = jest.fn().mockResolvedValue(fakeResponse(401, [])) as unknown as typeof fetch;
-    (authApi.refresh as jest.Mock).mockRejectedValue(new Error('no session'));
+    (authApi.refresh as jest.Mock).mockRejectedValue(refreshError(401));
 
     const events: ChatStreamEvent[] = [];
     await streamChat({ message: 'hi' }, { onEvent: (e) => events.push(e) });
 
     expect(endSession).toHaveBeenCalledTimes(1);
     expect(events[0].type).toBe('error');
+  });
+
+  it('ends the session when the cookie refresh fails csrf_failed', async () => {
+    global.fetch = jest.fn().mockResolvedValue(fakeResponse(401, [])) as unknown as typeof fetch;
+    const csrf = refreshError(403);
+    (csrf.response as { data: unknown }).data = { code: 'csrf_failed' };
+    (authApi.refresh as jest.Mock).mockRejectedValue(csrf);
+
+    await streamChat({ message: 'hi' }, { onEvent: () => undefined });
+
+    expect(endSession).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a 503', 503],
+    ['a 429', 429],
+    ['a network error', null],
+  ])('keeps the session when the cookie refresh fails with %s', async (_label, status) => {
+    const fetchMock = jest.fn().mockResolvedValue(fakeResponse(401, []));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    (authApi.refresh as jest.Mock).mockRejectedValue(refreshError(status));
+
+    const events: ChatStreamEvent[] = [];
+    await streamChat({ message: 'hi' }, { onEvent: (e) => events.push(e) });
+
+    expect(endSession).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'error' });
+    expect((events[0] as { error: string }).error).not.toMatch(/session has ended/i);
   });
 
   it('ends the session on a csrf_failed 403', async () => {

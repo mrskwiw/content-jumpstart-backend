@@ -6,12 +6,13 @@
  * or a POST body. This helper POSTs to `/api/assistant/chat/stream` on the session
  * cookies (plus the `X-CSRF-Token` echo), reads the `ReadableStream` response,
  * parses SSE frames, and dispatches typed events to callbacks. On a 401 it
- * refreshes the cookie session once and retries; if that fails, or the server
- * answers `csrf_failed`, it ends the session like every other request.
+ * refreshes the cookie session once and retries; if that fails with 401 or
+ * `csrf_failed`, or the server answers `csrf_failed`, it ends the session like every
+ * other request. Any other refresh failure only fails this turn.
  */
 import { getApiBaseUrl } from '@/utils/env';
 import { authApi } from '@/api/auth';
-import { endSession } from '@/api/client';
+import { endSession, isSessionAuthFailure } from '@/api/client';
 import { cookieFetchHeaders, isCsrfFailureResponse } from '@/api/csrf';
 
 /** One event emitted by the backend stream (see chat_service.stream_chat). */
@@ -95,10 +96,16 @@ export async function streamChat(
     if (response.status === 401) {
       try {
         await authApi.refresh();
-      } catch {
-        // The session is gone: the same end-of-session path as every other request.
-        await endSession();
-        handlers.onEvent({ type: 'error', error: 'Your session has ended. Please sign in again.' });
+      } catch (refreshError: unknown) {
+        if (isSessionAuthFailure(refreshError)) {
+          // The session is gone: the same end-of-session path as every other request.
+          await endSession();
+          handlers.onEvent({ type: 'error', error: 'Your session has ended. Please sign in again.' });
+          return;
+        }
+        // Network error, 5xx or 429: the refresh token may still be good, so keep
+        // the session and fail only this turn.
+        handlers.onEvent({ type: 'error', error: 'Could not reach the assistant.' });
         return;
       }
       response = await openStream(body, handlers.signal);

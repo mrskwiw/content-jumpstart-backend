@@ -227,6 +227,123 @@ describe('AuthContext (cookie sessions)', () => {
     expect(mockedAuthApi.refresh).toHaveBeenCalledTimes(1);
     expect(mockedAuthApi.refresh).toHaveBeenCalledWith();
   });
+  describe('boot races and non-401 failures', () => {
+    /** An axios-shaped failure with the given status; `null` = no response (network). */
+    function failure(status: number | null): AxiosError {
+      if (status === null) return new AxiosError('Network Error', AxiosError.ERR_NETWORK);
+      return new AxiosError(`Request failed with status code ${status}`, String(status), undefined, null, {
+        data: { detail: 'x' },
+        status,
+        statusText: String(status),
+        headers: {},
+        config: {} as never,
+      });
+    }
+
+    /** Make `/me` hang until the returned callbacks answer it. */
+    function deferMe(): { resolve: (u: User) => void; reject: (e: unknown) => void } {
+      const handle: { resolve: (u: User) => void; reject: (e: unknown) => void } = {
+        resolve: () => undefined,
+        reject: () => undefined,
+      };
+      mockedAuthApi.me.mockImplementation(
+        () =>
+          new Promise<User>((resolve, reject) => {
+            handle.resolve = resolve;
+            handle.reject = reject;
+          })
+      );
+      return handle;
+    }
+
+    it('a login that resolves during an in-flight boot is not undone by the boot 401', async () => {
+      const me = deferMe();
+      mockedAuthApi.login.mockResolvedValue({ user: userB, mfa_setup_required: false });
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(mockedAuthApi.me).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await result.current.login({ email: 'b@example.com', password: TEST_PASSWORD });
+      });
+      await act(async () => {
+        me.reject(unauthorized());
+      });
+
+      expect(result.current.user).toEqual(userB);
+      expect(result.current.isLoading).toBe(false);
+      expect(localStorage.getItem('user')).toBe(JSON.stringify(userB));
+    });
+
+    it('a late /me naming the old user does not replace a login made during boot', async () => {
+      const me = deferMe();
+      mockedAuthApi.login.mockResolvedValue({ user: userB, mfa_setup_required: false });
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(mockedAuthApi.me).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await result.current.login({ email: 'b@example.com', password: TEST_PASSWORD });
+      });
+      await act(async () => {
+        me.resolve(userA);
+      });
+
+      expect(result.current.user).toEqual(userB);
+      expect(localStorage.getItem('user')).toBe(JSON.stringify(userB));
+    });
+
+    it('a logout during boot stays signed out when /me answers late', async () => {
+      localStorage.setItem('user', JSON.stringify(userA));
+      document.cookie = 'cj_csrf=abc; path=/';
+      const me = deferMe();
+      mockedAuthApi.logout.mockImplementation(async () => {
+        localStorage.removeItem('user');
+      });
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(result.current.user).toEqual(userA));
+      await waitFor(() => expect(mockedAuthApi.me).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await result.current.logout();
+      });
+      await act(async () => {
+        me.resolve(userA);
+      });
+
+      expect(result.current.user).toBeNull();
+      expect(localStorage.getItem('user')).toBeNull();
+    });
+
+    it.each([
+      ['a 503', 503],
+      ['a network error', null],
+    ])('boot: /me failing with %s keeps the shown cached user', async (_label, status) => {
+      localStorage.setItem('user', JSON.stringify(userA));
+      document.cookie = 'cj_csrf=abc; path=/';
+      mockedAuthApi.me.mockRejectedValue(failure(status));
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(mockedAuthApi.me).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.user).toEqual(userA);
+      expect(localStorage.getItem('user')).toBe(JSON.stringify(userA));
+    });
+
+    it('boot: /me 401 with a shown cached user still signs out', async () => {
+      localStorage.setItem('user', JSON.stringify(userA));
+      document.cookie = 'cj_csrf=abc; path=/';
+      mockedAuthApi.me.mockRejectedValue(unauthorized());
+
+      const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
+      await waitFor(() => expect(result.current.user).toBeNull());
+
+      expect(localStorage.getItem('user')).toBeNull();
+    });
+  });
+
   describe('activity refresh', () => {
     /** An axios-shaped 403 with the given error code. */
     function forbidden(code: string): AxiosError {

@@ -56,6 +56,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const lastRefreshRef = useRef<number>(Date.now());
   const isAuthenticatedRef = useRef<boolean>(false);
+  // Session generation: login() and logout() advance it, and the boot probe drops
+  // its answer when it moved on, so a /me that started before a login or logout
+  // can never undo it (a late 401 signing out, or a late 200 signing back in).
+  const sessionGenerationRef = useRef<number>(0);
 
   useEffect(() => {
     isAuthenticatedRef.current = user !== null;
@@ -68,8 +72,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
 
     const boot = async (): Promise<void> => {
+      const generation = sessionGenerationRef.current;
+      /** True once the boot answer no longer applies (unmounted, or a login/logout ran). */
+      const isStale = (): boolean => cancelled || sessionGenerationRef.current !== generation;
+
       const cached = readCachedUser();
-      if (cached !== null && readCsrfToken() !== null) {
+      const cachedShown = cached !== null && readCsrfToken() !== null;
+      if (cachedShown) {
         setUser(cached);
         setIsLoading(false);
       }
@@ -78,7 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         const me = await authApi.me();
-        if (cancelled) return;
+        if (isStale()) return;
         if (cached !== null && cached.id !== me.id) {
           // Another user's session replaced the cached one: drop their cached data.
           queryClient.clear();
@@ -86,9 +95,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.setItem('user', JSON.stringify(me));
         setUser(me);
       } catch (error: unknown) {
-        if (cancelled) return;
+        if (isStale()) return;
         if (!isUnauthorized(error)) {
           console.error('Failed to load the session:', error);
+          // A network error or 5xx is not "signed out": keep the cached user that
+          // is already shown; the next request's 401 handling decides for real.
+          if (cachedShown) return;
         }
         localStorage.removeItem('user');
         setUser(null);
@@ -149,6 +161,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error('Login failed: response missing user data.');
       }
 
+      // A completed login wins over a boot probe still in flight.
+      sessionGenerationRef.current += 1;
       // The tokens are httpOnly cookies now; only the user is stored.
       localStorage.setItem('user', JSON.stringify(response.user));
 
@@ -157,6 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // read from the session-lived singleton QueryClient (cross-user cache boundary).
       queryClient.clear();
       setUser(response.user);
+      setIsLoading(false);
     } catch (error) {
       console.error('Login failed:', error);
       throw error;
@@ -164,10 +179,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
+    // Signing out wins over a boot probe still in flight (a late /me must not
+    // repopulate the user).
+    sessionGenerationRef.current += 1;
     try {
       await authApi.logout();
     } finally {
       setUser(null);
+      setIsLoading(false);
       // Clear all cached per-user query data so the next operator to log in on this
       // same tab cannot read the previous user's clients/projects/balance/etc. from
       // the session-lived singleton QueryClient.

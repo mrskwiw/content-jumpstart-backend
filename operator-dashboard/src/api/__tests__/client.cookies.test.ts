@@ -23,6 +23,10 @@ interface Reply {
   status: number;
   data?: unknown;
   delayMs?: number;
+  /** Reject like a dropped connection (an AxiosError with no response). */
+  networkError?: boolean;
+  /** Never answer (a hung server). */
+  hang?: boolean;
 }
 
 type Handler = (req: SeenRequest, callIndex: number) => Reply;
@@ -94,8 +98,14 @@ describe('apiClient cookie sessions', () => {
       calls[key] = index + 1;
       const handler = handlers[key];
       const reply: Reply = handler ? handler(req, index) : { status: 200, data: { ok: true } };
+      if (reply.hang === true) {
+        await new Promise<never>(() => undefined);
+      }
       if (reply.delayMs !== undefined) {
         await new Promise((resolve) => setTimeout(resolve, reply.delayMs));
+      }
+      if (reply.networkError === true) {
+        throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config, null, undefined);
       }
       const response: AxiosResponse = {
         data: reply.data ?? '',
@@ -278,6 +288,7 @@ describe('apiClient cookie sessions', () => {
     });
 
     it('a /me 401 refreshes and retries, and on refresh failure rejects without navigating', async () => {
+      setCookie('cj_csrf', 'abc');
       handlers['GET /api/auth/me'] = () => ({ status: 401 });
       handlers['POST /api/auth/refresh'] = () => ({ status: 401 });
 
@@ -289,6 +300,7 @@ describe('apiClient cookie sessions', () => {
     });
 
     it('a /me 401 whose refresh fails csrf_failed clears the stale cookies via logout, without navigating', async () => {
+      setCookie('cj_csrf', 'abc');
       handlers['GET /api/auth/me'] = () => ({ status: 401 });
       handlers['POST /api/auth/refresh'] = () => ({ status: 403, data: CSRF_FAILED });
 
@@ -299,12 +311,99 @@ describe('apiClient cookie sessions', () => {
     });
 
     it('a /me 401 recovers when the refresh succeeds', async () => {
+      setCookie('cj_csrf', 'abc');
       handlers['GET /api/auth/me'] = (_req, i) => (i === 0 ? { status: 401 } : { status: 200, data: { id: 'u1' } });
       handlers['POST /api/auth/refresh'] = () => ({ status: 204 });
 
       const { data } = await apiClient.get('/api/auth/me');
 
       expect(data).toEqual({ id: 'u1' });
+    });
+  });
+
+  describe('refresh failures that are not auth failures (keep the session)', () => {
+    it('a 503 from the refresh rejects the original 401 and does not log out', async () => {
+      setCookie('cj_csrf', 'abc');
+      handlers['GET /api/a'] = () => ({ status: 401, data: { detail: 'expired' } });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 503, data: { detail: 'down' } });
+
+      await expect(apiClient.get('/api/a')).rejects.toMatchObject({ response: { status: 401 } });
+
+      expect(seenFor('POST /api/auth/logout')).toHaveLength(0);
+      expect(navigations).toEqual([]);
+    });
+
+    it('a network error on the refresh rejects the original 401 and does not log out', async () => {
+      setCookie('cj_csrf', 'abc');
+      handlers['GET /api/a'] = () => ({ status: 401 });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 0, networkError: true });
+
+      await expect(apiClient.get('/api/a')).rejects.toMatchObject({ response: { status: 401 } });
+
+      expect(seenFor('POST /api/auth/logout')).toHaveLength(0);
+      expect(navigations).toEqual([]);
+    });
+
+    it('a 429 from the refresh keeps the session too', async () => {
+      handlers['GET /api/a'] = () => ({ status: 401 });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 429 });
+
+      await apiClient.get('/api/a').catch(() => undefined);
+
+      expect(seenFor('POST /api/auth/logout')).toHaveLength(0);
+    });
+
+    it('a /me 401 whose refresh 503s rejects with the 503 (not a sign-out answer) and does not log out', async () => {
+      setCookie('cj_csrf', 'abc');
+      handlers['GET /api/auth/me'] = () => ({ status: 401 });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 503 });
+
+      await expect(apiClient.get('/api/auth/me')).rejects.toMatchObject({ response: { status: 503 } });
+
+      expect(seenFor('POST /api/auth/logout')).toHaveLength(0);
+    });
+  });
+
+  describe('/me without a cj_csrf cookie', () => {
+    it('a /me 401 with no cj_csrf makes no refresh request', async () => {
+      handlers['GET /api/auth/me'] = () => ({ status: 401 });
+
+      await expect(apiClient.get('/api/auth/me')).rejects.toMatchObject({ response: { status: 401 } });
+
+      expect(seenFor('POST /api/auth/refresh')).toHaveLength(0);
+      expect(seenFor('POST /api/auth/logout')).toHaveLength(0);
+      expect(seenFor('GET /api/auth/me')).toHaveLength(1);
+    });
+
+    it('the legacy upgrade (refresh with a body token) still goes out without a cj_csrf cookie', async () => {
+      handlers['POST /api/auth/refresh'] = () => ({ status: 204 });
+
+      await apiClient.post('/api/auth/refresh', { refresh_token: 'legacy' });
+
+      expect(seenFor('POST /api/auth/refresh')).toHaveLength(1);
+    });
+  });
+
+  describe('a hung logout', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('a never-answering logout still navigates to /login after the 5 s timeout', async () => {
+      jest.useFakeTimers();
+      handlers['GET /api/a'] = () => ({ status: 401 });
+      handlers['POST /api/auth/refresh'] = () => ({ status: 401 });
+      handlers['POST /api/auth/logout'] = () => ({ status: 200, hang: true });
+
+      const outcome = apiClient.get('/api/a').catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(navigations).toEqual([]);
+
+      await jest.advanceTimersByTimeAsync(1);
+      await outcome;
+
+      expect(seenFor('POST /api/auth/logout')).toHaveLength(1);
+      expect(navigations).toEqual(['/login']);
     });
   });
 

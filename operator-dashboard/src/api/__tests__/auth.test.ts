@@ -89,7 +89,11 @@ describe('Auth API', () => {
       await authApi.logout();
 
       expect(apiClient.post).toHaveBeenCalledTimes(1);
-      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/logout');
+      expect(apiClient.post).toHaveBeenCalledWith(
+        '/api/auth/logout',
+        undefined,
+        expect.objectContaining({ timeout: 5000 })
+      );
       expectStorageCleared();
     });
 
@@ -107,13 +111,43 @@ describe('Auth API', () => {
       warn.mockRestore();
     });
 
+    it('a never-answering logout gives up after 5 s and still clears local state', async () => {
+      jest.useFakeTimers();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        seedStorage('r1');
+        mockedApiClient.post.mockImplementation(() => new Promise<never>(() => undefined));
+        let settled = false;
+        const done = authApi.logout().then(() => {
+          settled = true;
+        });
+
+        await jest.advanceTimersByTimeAsync(4_999);
+        expect(settled).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        await done;
+
+        expect(settled).toBe(true);
+        expectStorageCleared();
+        const config = mockedApiClient.post.mock.calls[0][2] as { signal?: AbortSignal };
+        expect(config.signal?.aborted).toBe(true);
+      } finally {
+        warn.mockRestore();
+        jest.useRealTimers();
+      }
+    });
+
     it('logout without a stored token still calls the server (the cookies are the session)', async () => {
       seedStorage(null);
       mockedApiClient.post.mockResolvedValue({ data: {} } as unknown as AxiosResponse);
 
       await authApi.logout();
 
-      expect(apiClient.post).toHaveBeenCalledWith('/api/auth/logout');
+      expect(apiClient.post).toHaveBeenCalledWith(
+        '/api/auth/logout',
+        undefined,
+        expect.objectContaining({ timeout: 5000 })
+      );
       expectStorageCleared();
     });
   });
