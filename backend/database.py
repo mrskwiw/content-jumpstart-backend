@@ -226,6 +226,35 @@ def ensure_media_visual_columns(conn, inspector) -> None:
             print(f">> Index idx_media_jobs_post_id not created: {e}")
 
 
+NOTIFICATION_TABLES = (
+    "notifications",
+    "notification_email_outbox",
+    "notification_preferences",
+)
+
+
+def ensure_notifications_rls(conn, dialect: str, tables: set) -> None:
+    """Enable deny-all RLS on the NOTIFICATIONS tables on Postgres. Idempotent.
+
+    create_all builds these tables on existing databases but not their RLS, which
+    schema.sql gives fresh ones. Each table is handled alone; a failure is logged and
+    the boot continues.
+    """
+    from sqlalchemy import text
+
+    if dialect != "postgresql":
+        return
+    for table in NOTIFICATION_TABLES:
+        if table not in tables:
+            continue
+        try:
+            conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            logger.error("RLS on %s not enabled", table, exc_info=True)
+
+
 def ensure_team_invites_rls(conn, dialect: str, tables: set) -> None:
     """Enable deny-all RLS on ``team_invites`` (BUGS #320) on Postgres. Idempotent.
 
@@ -773,6 +802,7 @@ def init_db():
 
         ensure_media_visual_columns(conn, inspector)
         ensure_team_invites_rls(conn, engine.dialect.name, set(inspector.get_table_names()))
+        ensure_notifications_rls(conn, engine.dialect.name, set(inspector.get_table_names()))
 
         # BUGS #286 backstop: at most one refund per generation run, whichever path
         # (worker partial, worker failure, reconciler) records it first. Idempotent,

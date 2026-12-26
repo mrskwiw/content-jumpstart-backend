@@ -133,7 +133,19 @@ def notify(
                         )
                     )
     except IntegrityError:
-        # Duplicate (user_id, dedupe_key): the savepoint is already rolled back.
+        # The savepoint is already rolled back. Only a clash on (user_id, dedupe_key)
+        # is a quiet no-op; any other integrity failure is a real error.
+        try:
+            with db.no_autoflush:
+                duplicate = (
+                    db.query(Notification.id)
+                    .filter(Notification.user_id == user_id, Notification.dedupe_key == dedupe_key)
+                    .first()
+                )
+        except Exception:
+            duplicate = None
+        if duplicate is None:
+            logger.exception("notify() integrity error for event %s", event_type)
         return None
     except Exception:
         logger.exception("notify() failed for event %s", event_type)
@@ -142,7 +154,10 @@ def notify(
         db.commit()
     except Exception:
         # A failed commit leaves the session unusable until rolled back.
-        db.rollback()
+        try:
+            db.rollback()
+        except Exception:
+            logger.exception("notify() rollback failed for event %s", event_type)
         logger.exception("notify() commit failed for event %s", event_type)
         return None
     return notification

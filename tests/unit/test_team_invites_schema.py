@@ -106,3 +106,31 @@ def test_boot_rls_failure_is_logged_as_an_error(caplog):
     assert any(
         r.levelno == logging.ERROR and "team_invites" in r.getMessage() for r in caplog.records
     )
+
+
+def test_boot_enables_rls_on_notification_tables_for_postgres_only():
+    from backend.database import ensure_notifications_rls
+
+    tables = {"notifications", "notification_email_outbox", "notification_preferences"}
+    conn = MagicMock()
+    ensure_notifications_rls(conn, "postgresql", tables)
+    sql = " ".join(str(c.args[0]) for c in conn.execute.call_args_list)
+    for t in tables:
+        assert f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY" in sql
+
+    conn = MagicMock()
+    ensure_notifications_rls(conn, "sqlite", tables)
+    conn.execute.assert_not_called()
+
+    conn = MagicMock()
+    ensure_notifications_rls(conn, "postgresql", set())
+    conn.execute.assert_not_called()
+
+
+def test_notifications_rls_failure_does_not_stop_startup():
+    from backend.database import ensure_notifications_rls
+
+    conn = MagicMock()
+    conn.execute.side_effect = RuntimeError("no privilege")
+    ensure_notifications_rls(conn, "postgresql", {"notifications"})  # must not raise
+    conn.rollback.assert_called()

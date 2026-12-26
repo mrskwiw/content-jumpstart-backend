@@ -118,3 +118,8 @@ def test_render_refund_clause_toggle():
 def test_render_unknown_event_raises():
     with pytest.raises(ValueError):
         render("nope")
+
+
+def test_render_kind_does_not_match_bare_head():
+    assert render("media_finished", kind="overhead_shot")[0] == "Your media is ready"
+    assert render("media_finished", kind="headline")[0] == "Your media is ready"

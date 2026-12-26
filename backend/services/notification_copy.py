@@ -45,22 +45,21 @@ def _kind(value: Any) -> str:
     raw = str(value or "").lower()
     if "image" in raw:
         return "image"
-    if "video" in raw or "talking" in raw or "head" in raw:
+    if "video" in raw or "talking" in raw:
         return "video"
     return "media"
 
 
-def _publish(fields: dict[str, Any]) -> tuple[str, str, str, str]:
+def _publish(fields: dict[str, Any]) -> tuple[str, str, str]:
     return (
         platform_label(fields.get("platform")),
         _name(fields.get("client"), FALLBACK_CLIENT),
-        _name(fields.get("project"), FALLBACK_PROJECT),
         str(fields.get("n", "several")),
     )
 
 
 def _publish_failed(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
-    platform, client, _, n = _publish(f)
+    platform, client, n = _publish(f)
     return (
         "A scheduled post didn't publish",
         f"Your {platform} post for {client} couldn't be published after {n} tries. "
@@ -69,7 +68,7 @@ def _publish_failed(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
 
 
 def _publish_unknown(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
-    platform, client, _, _ = _publish(f)
+    platform, client, _ = _publish(f)
     return (
         "Check whether your post went out",
         f"We sent your {platform} post for {client} but couldn't confirm it was published. "
@@ -78,7 +77,7 @@ def _publish_unknown(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
 
 
 def _publish_ok(f: dict[str, Any], refunded: bool) -> tuple[str, str]:
-    platform, client, _, _ = _publish(f)
+    platform, client, _ = _publish(f)
     return "Post published", f"Your {platform} post for {client} is live."
 
 

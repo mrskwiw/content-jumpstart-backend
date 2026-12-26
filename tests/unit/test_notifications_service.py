@@ -135,3 +135,33 @@ def test_notify_commit_failure_swallowed(db, caplog):
             assert _send(db) is None
     assert any(r.levelno == logging.ERROR for r in caplog.records)
     assert _send(db, key="after") is not None
+
+
+def test_notify_non_dedupe_integrity_error_logged(db, caplog):
+    from sqlalchemy.exc import IntegrityError
+
+    _user(db)
+    err = IntegrityError("INSERT", {}, Exception("FOREIGN KEY constraint failed"))
+    with patch.object(db, "flush", side_effect=err):
+        with caplog.at_level(logging.ERROR):
+            assert _send(db) is None
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+def test_notify_dedupe_clash_logs_no_error(db, caplog):
+    _user(db)
+    assert _send(db) is not None
+    with caplog.at_level(logging.ERROR):
+        assert _send(db) is None
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_notify_rollback_failure_in_commit_handler_swallowed(db, caplog):
+    _user(db)
+    with (
+        patch.object(db, "commit", side_effect=RuntimeError("down")),
+        patch.object(db, "rollback", side_effect=RuntimeError("rollback down")),
+    ):
+        with caplog.at_level(logging.ERROR):
+            assert _send(db) is None
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
