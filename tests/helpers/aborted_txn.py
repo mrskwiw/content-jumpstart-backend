@@ -29,6 +29,7 @@ class AbortedTxn:
         self._armed: str | None = None
         event.listen(self.engine, "before_cursor_execute", self._before_execute)
         event.listen(self.engine, "rollback", self._on_rollback)
+        event.listen(self.engine, "rollback_savepoint", self._on_rollback_savepoint)
 
     def _before_execute(self, _conn: Any, _cursor: Any, statement: str, params: Any, *_a: Any):
         """Refuse every statement while the transaction is aborted (or the armed one)."""
@@ -58,6 +59,10 @@ class AbortedTxn:
         self.failures += 1
         raise OperationalError("SELECT ...", {}, Exception("server closed the connection"))
 
+    def _on_rollback_savepoint(self, _conn: Any, _name: Any, _context: Any) -> None:
+        """``ROLLBACK TO SAVEPOINT`` also ends the aborted state, as on Postgres."""
+        self._on_rollback(_conn)
+
     def arm(self, match: str) -> None:
         """Fail the next statement containing ``match`` and abort the transaction."""
         self._armed = match
@@ -71,3 +76,4 @@ class AbortedTxn:
         """Remove the listeners."""
         event.remove(self.engine, "before_cursor_execute", self._before_execute)
         event.remove(self.engine, "rollback", self._on_rollback)
+        event.remove(self.engine, "rollback_savepoint", self._on_rollback_savepoint)

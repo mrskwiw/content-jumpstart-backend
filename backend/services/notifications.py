@@ -135,21 +135,19 @@ def notify(
     except IntegrityError:
         # The savepoint is already rolled back. Only a clash on (user_id, dedupe_key)
         # is a quiet no-op; any other integrity failure is a real error.
+        # The lookup gets its own savepoint: on Postgres a failed read aborts the
+        # transaction, and rolling back to the savepoint recovers it without discarding
+        # the caller's own pending work.
         try:
-            with db.no_autoflush:
+            with db.no_autoflush, db.begin_nested():
                 duplicate = (
                     db.query(Notification.id)
                     .filter(Notification.user_id == user_id, Notification.dedupe_key == dedupe_key)
                     .first()
                 )
         except Exception:
-            # This lookup runs in the outer transaction: on Postgres a failure aborts it,
-            # so roll back (the caller has just committed; nothing else is pending).
+            logger.exception("notify() duplicate lookup failed for event %s", event_type)
             duplicate = None
-            try:
-                db.rollback()
-            except Exception:
-                logger.exception("notify() rollback failed for event %s", event_type)
         if duplicate is None:
             logger.exception("notify() integrity error for event %s", event_type)
         return None

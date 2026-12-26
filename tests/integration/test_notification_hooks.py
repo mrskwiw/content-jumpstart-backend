@@ -731,3 +731,26 @@ def test_expired_mapped_lot_with_an_aborted_read_never_raises(db_session, owner,
     events.notify_credits_expiring(db_session, lot)  # its reads fail; must not raise
     assert aborted.rollbacks >= 1
     assert db_session.query(User).count() == 1
+
+
+def test_failed_duplicate_lookup_keeps_the_callers_pending_rows(db_session, owner, aborted):
+    """Codex review of 01b13c1: the lookup recovers in its own savepoint, not a full rollback."""
+    from backend.services.notifications import notify
+
+    kw = dict(
+        user_id="u-hook",
+        event_type="publish_succeeded",
+        dedupe_key="publish_succeeded:sp-keep:0",
+        title="t",
+        body="b",
+        link="/dashboard",
+    )
+    assert notify(db_session, **kw) is not None
+    db_session.add(Client(id="c-pending", user_id="u-hook", name="Pending Co"))
+    db_session.flush()
+    aborted.arm("SELECT notifications.id")
+    assert notify(db_session, **kw) is None
+    assert aborted.failures == 1 and not aborted.aborted
+    db_session.commit()
+    db_session.expire_all()
+    assert db_session.get(Client, "c-pending") is not None
