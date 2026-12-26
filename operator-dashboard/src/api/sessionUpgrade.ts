@@ -14,6 +14,15 @@ const LEGACY_ACCESS_KEY = 'access_token';
 const LEGACY_REFRESH_KEY = 'refresh_token';
 
 /**
+ * Drop the pre-cookie token keys from `localStorage`. The one place the legacy key
+ * names live, so the rest of the app never mentions them.
+ */
+export function clearLegacyTokens(): void {
+  localStorage.removeItem(LEGACY_ACCESS_KEY);
+  localStorage.removeItem(LEGACY_REFRESH_KEY);
+}
+
+/**
  * Swap a legacy `localStorage` refresh token for session cookies, once.
  *
  * Sends the stored token in the refresh body; the server answers 204 and sets the
@@ -27,8 +36,7 @@ const LEGACY_REFRESH_KEY = 'refresh_token';
 export async function upgradeLegacySession(): Promise<LegacyUpgradeResult> {
   const refreshToken = localStorage.getItem(LEGACY_REFRESH_KEY);
   if (refreshToken === null || refreshToken === '') {
-    localStorage.removeItem(LEGACY_ACCESS_KEY);
-    localStorage.removeItem(LEGACY_REFRESH_KEY);
+    clearLegacyTokens();
     return 'none';
   }
 
@@ -39,7 +47,6 @@ export async function upgradeLegacySession(): Promise<LegacyUpgradeResult> {
     console.warn('Legacy session upgrade failed; signing in again is required', error);
     return 'failed';
   } finally {
-    localStorage.removeItem(LEGACY_ACCESS_KEY);
-    localStorage.removeItem(LEGACY_REFRESH_KEY);
+    clearLegacyTokens();
   }
 }

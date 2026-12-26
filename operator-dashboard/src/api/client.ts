@@ -12,6 +12,7 @@ import { CSRF_HEADER_NAME, readCsrfToken } from './csrf';
 // calls authApi.logout(). Both sides only touch the other inside functions, never at
 // module evaluation, so the cycle is safe under ESM live bindings and CJS (jest).
 import { authApi } from './auth';
+import { clearLegacyTokens } from './sessionUpgrade';
 
 const API_URL = getApiBaseUrl();
 const USE_MOCKS = getUseMocksEnabled();
@@ -106,8 +107,7 @@ export function isCsrfFailure(error: unknown): boolean {
  * (pre-cookie) leftovers; `user` is the first-paint cache.
  */
 function clearLocalSession(): void {
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
+  clearLegacyTokens();
   localStorage.removeItem('user');
 }
 

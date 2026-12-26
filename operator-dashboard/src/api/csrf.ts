@@ -29,3 +29,35 @@ export function readCsrfToken(): string | null {
   }
   return null;
 }
+
+/**
+ * Headers every raw `fetch` write needs on cookie auth: the JSON content type and,
+ * when signed in, the CSRF echo. Never an `Authorization` header (the session rides
+ * the httpOnly cookies the browser sends itself).
+ *
+ * @returns a fresh header record; `X-CSRF-Token` is present only when the cookie is
+ */
+export function cookieFetchHeaders(): Record<string, string> {
+  const token = readCsrfToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token !== null ? { [CSRF_HEADER_NAME]: token } : {}),
+  };
+}
+
+/**
+ * Whether a `fetch` response is the backend's CSRF rejection (403 `code: "csrf_failed"`).
+ * Reads a clone, so the caller can still consume the body.
+ *
+ * @param response - the response to inspect
+ * @returns true only for the CSRF 403
+ */
+export async function isCsrfFailureResponse(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false;
+  try {
+    const body: unknown = await response.clone().json();
+    return typeof body === 'object' && body !== null && (body as { code?: unknown }).code === 'csrf_failed';
+  } catch {
+    return false;
+  }
+}

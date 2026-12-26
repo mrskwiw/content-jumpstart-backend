@@ -3,6 +3,8 @@ import { X, Send, Plus, Sparkles, History, Trash2 } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { streamChat, type ChatStreamEvent } from '@/utils/streamChat';
 import { assistantApi, type ConversationSummary } from '@/api/assistant';
+import { endSession } from '@/api/client';
+import { cookieFetchHeaders, isCsrfFailureResponse } from '@/api/csrf';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -46,15 +48,17 @@ export default function AIAssistantSidebar() {
 
   const loadContextSuggestions = useCallback(async () => {
     try {
-      const token = localStorage.getItem('access_token');
+      // Session rides the httpOnly cookies (same origin); only the CSRF echo is ours.
       const response = await fetch('/api/assistant/context', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        credentials: 'same-origin',
+        headers: cookieFetchHeaders(),
         body: JSON.stringify({ page: getCurrentPage(), data: {} }),
       });
+      if (await isCsrfFailureResponse(response)) {
+        await endSession();
+        return;
+      }
       if (response.ok) {
         const data = await response.json();
         setSuggestions(data.suggestions || []);

@@ -2,13 +2,17 @@
  * Authenticated SSE client for the AI assistant streaming endpoint.
  *
  * The shared axios client and the `useSSE` hook can't be used here: `useSSE`
- * wraps `EventSource`, which is GET-only and can't send an Authorization header
- * or a POST body. This helper POSTs to `/api/assistant/chat/stream` with the
- * Bearer token, reads the `ReadableStream` response, parses SSE frames, and
- * dispatches typed events to callbacks. On a 401 it refreshes the token once and
- * retries (mirroring the axios interceptor).
+ * wraps `EventSource`, which is GET-only and can't send a custom header
+ * or a POST body. This helper POSTs to `/api/assistant/chat/stream` on the session
+ * cookies (plus the `X-CSRF-Token` echo), reads the `ReadableStream` response,
+ * parses SSE frames, and dispatches typed events to callbacks. On a 401 it
+ * refreshes the cookie session once and retries; if that fails, or the server
+ * answers `csrf_failed`, it ends the session like every other request.
  */
 import { getApiBaseUrl } from '@/utils/env';
+import { authApi } from '@/api/auth';
+import { endSession } from '@/api/client';
+import { cookieFetchHeaders, isCsrfFailureResponse } from '@/api/csrf';
 
 /** One event emitted by the backend stream (see chat_service.stream_chat). */
 export type ChatStreamEvent =
@@ -38,37 +42,11 @@ function buildUrl(): string {
   return base ? `${base}${STREAM_PATH}` : STREAM_PATH;
 }
 
-async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = localStorage.getItem('refresh_token');
-  if (!refreshToken) return null;
-  const base = getApiBaseUrl();
-  const url = base ? `${base}/api/auth/refresh` : '/api/auth/refresh';
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data.access_token) {
-      localStorage.setItem('access_token', data.access_token);
-      if (data.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
-      return data.access_token as string;
-    }
-  } catch {
-    // fall through to null
-  }
-  return null;
-}
-
-async function openStream(body: string, token: string | null, signal?: AbortSignal): Promise<Response> {
+async function openStream(body: string, signal?: AbortSignal): Promise<Response> {
   return fetch(buildUrl(), {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    credentials: 'same-origin',
+    headers: cookieFetchHeaders(),
     body,
     signal,
   });
@@ -111,16 +89,24 @@ export async function streamChat(
     context: params.context ?? {},
   });
 
-  let token = localStorage.getItem('access_token');
   let response: Response;
   try {
-    response = await openStream(body, token, handlers.signal);
+    response = await openStream(body, handlers.signal);
     if (response.status === 401) {
-      const refreshed = await refreshAccessToken();
-      if (refreshed) {
-        token = refreshed;
-        response = await openStream(body, token, handlers.signal);
+      try {
+        await authApi.refresh();
+      } catch {
+        // The session is gone: the same end-of-session path as every other request.
+        await endSession();
+        handlers.onEvent({ type: 'error', error: 'Your session has ended. Please sign in again.' });
+        return;
       }
+      response = await openStream(body, handlers.signal);
+    }
+    if (await isCsrfFailureResponse(response)) {
+      await endSession();
+      handlers.onEvent({ type: 'error', error: 'Your session has ended. Please sign in again.' });
+      return;
     }
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;

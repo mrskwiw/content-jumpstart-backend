@@ -145,17 +145,16 @@ describe('Authentication Flow Integration', () => {
     expect(localStorage.getItem('access_token')).toBeNull();
   });
 
-  it('should persist authentication across page reloads', () => {
-    // Set up authenticated state
-    localStorage.setItem('access_token', 'existing-token');
-    localStorage.setItem('user', JSON.stringify({
+  it('should persist authentication across page reloads', async () => {
+    // A reload signs in again from the session cookies: /me answers with the user.
+    mockAuthApi.me.mockResolvedValue({
       id: 'user-1',
       email: 'test@example.com',
-      full_name: 'Test User',
-      is_active: true,
-      is_superuser: false,
-      created_at: '2024-01-01T00:00:00Z',
-    }));
+      fullName: 'Test User',
+      isActive: true,
+      isSuperuser: false,
+      createdAt: '2024-01-01T00:00:00Z',
+    });
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -170,22 +169,21 @@ describe('Authentication Flow Integration', () => {
     // Should be authenticated (not redirected to login). The Dashboard renders the
     // text in multiple places ("Operator Dashboard" heading + "Welcome to the
     // Operator Dashboard"), so assert at least one match rather than a unique one.
-    expect(screen.getAllByText(/dashboard|overview/i).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/dashboard|overview/i)).length).toBeGreaterThan(0);
   });
 
   it('should complete logout flow', async () => {
     const user = userEvent.setup();
 
-    // Set up authenticated state
-    localStorage.setItem('access_token', 'test-token');
-    localStorage.setItem('user', JSON.stringify({
+    // Set up authenticated state: /me answers with the user.
+    mockAuthApi.me.mockResolvedValue({
       id: 'user-1',
       email: 'test@example.com',
-      full_name: 'Test User',
-      is_active: true,
-      is_superuser: false,
-      created_at: '2024-01-01T00:00:00Z',
-    }));
+      fullName: 'Test User',
+      isActive: true,
+      isSuperuser: false,
+      createdAt: '2024-01-01T00:00:00Z',
+    });
 
     mockAuthApi.logout.mockResolvedValue(undefined);
 

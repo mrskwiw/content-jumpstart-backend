@@ -1,4 +1,6 @@
 import apiClient, { resetSessionState } from './client';
+// Circular like client.ts: only called inside functions, never at module evaluation.
+import { clearLegacyTokens } from './sessionUpgrade';
 import type { User, LoginRequest, LoginResponse, RegisterRequest } from '@/types/api';
 
 /** Backend `UserResponse` (alias_generator → camelCase). */
@@ -173,8 +175,7 @@ export const authApi = {
     } catch (error: unknown) {
       console.warn('Server-side logout failed; clearing local session anyway', error);
     } finally {
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
+      clearLegacyTokens();
       localStorage.removeItem('user');
     }
   },

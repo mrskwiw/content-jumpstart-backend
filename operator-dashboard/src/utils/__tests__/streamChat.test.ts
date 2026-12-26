@@ -1,5 +1,10 @@
 import { TextEncoder, TextDecoder } from 'util';
 import { streamChat, type ChatStreamEvent } from '../streamChat';
+import { authApi } from '@/api/auth';
+import { endSession } from '@/api/client';
+
+jest.mock('@/api/auth', () => ({ authApi: { refresh: jest.fn() } }));
+jest.mock('@/api/client', () => ({ endSession: jest.fn() }));
 
 // jsdom lacks the web-streams / encoding globals that streamChat relies on.
 (globalThis as unknown as { TextEncoder: typeof TextEncoder }).TextEncoder ??= TextEncoder;
@@ -29,9 +34,13 @@ function sse(obj: Record<string, unknown>): string {
 
 describe('streamChat', () => {
   const realFetch = global.fetch;
-  beforeEach(() => localStorage.setItem('access_token', 'tok'));
+  beforeEach(() => {
+    document.cookie = 'cj_csrf=csrf-tok; Path=/';
+    jest.clearAllMocks();
+  });
   afterEach(() => {
     global.fetch = realFetch;
+    document.cookie = 'cj_csrf=; Max-Age=0; Path=/';
     jest.restoreAllMocks();
   });
 
@@ -64,7 +73,7 @@ describe('streamChat', () => {
     expect(events[0].type).toBe('error');
   });
 
-  it('sends the conversation id and Bearer token', async () => {
+  it('sends the conversation id, CSRF token and cookies, never a Bearer token', async () => {
     const fetchMock = jest
       .fn()
       .mockResolvedValue(fakeResponse(200, [sse({ type: 'complete' })]));
@@ -73,10 +82,59 @@ describe('streamChat', () => {
     await streamChat({ message: 'hi', conversationId: 'c9' }, { onEvent: () => {} });
 
     const init = fetchMock.mock.calls[0][1];
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    const headers = init.headers as Record<string, string>;
+    expect(headers).not.toHaveProperty('Authorization');
+    expect(headers['X-CSRF-Token']).toBe('csrf-tok');
+    expect(init.credentials).toBe('same-origin');
     expect(JSON.parse(init.body as string)).toMatchObject({
       message: 'hi',
       conversation_id: 'c9',
     });
+  });
+  it('refreshes the cookie session once on a 401, then retries the stream', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(fakeResponse(401, []))
+      .mockResolvedValueOnce(fakeResponse(200, [sse({ type: 'complete' })]));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    (authApi.refresh as jest.Mock).mockResolvedValue(undefined);
+
+    const events: ChatStreamEvent[] = [];
+    await streamChat({ message: 'hi' }, { onEvent: (e) => events.push(e) });
+
+    expect(authApi.refresh).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(events.map((e) => e.type)).toEqual(['complete']);
+    expect(endSession).not.toHaveBeenCalled();
+  });
+
+  it('ends the session when the cookie refresh fails', async () => {
+    global.fetch = jest.fn().mockResolvedValue(fakeResponse(401, [])) as unknown as typeof fetch;
+    (authApi.refresh as jest.Mock).mockRejectedValue(new Error('no session'));
+
+    const events: ChatStreamEvent[] = [];
+    await streamChat({ message: 'hi' }, { onEvent: (e) => events.push(e) });
+
+    expect(endSession).toHaveBeenCalledTimes(1);
+    expect(events[0].type).toBe('error');
+  });
+
+  it('ends the session on a csrf_failed 403', async () => {
+    const res = {
+      status: 403,
+      ok: false,
+      body: null,
+      clone() {
+        return this;
+      },
+      json: async () => ({ code: 'csrf_failed' }),
+    } as unknown as Response;
+    global.fetch = jest.fn().mockResolvedValue(res) as unknown as typeof fetch;
+
+    const events: ChatStreamEvent[] = [];
+    await streamChat({ message: 'hi' }, { onEvent: (e) => events.push(e) });
+
+    expect(endSession).toHaveBeenCalledTimes(1);
+    expect(events[0].type).toBe('error');
   });
 });

@@ -12,9 +12,10 @@ import * as privacyApi from '@/api/privacyApi';
 
 const logout = jest.fn<() => Promise<void>>();
 let isSuperuser = false;
+let isAuthenticated = false;
 
 jest.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { isSuperuser }, logout }),
+  useAuth: () => ({ user: { isSuperuser }, isAuthenticated, logout }),
 }));
 
 jest.mock('../MFAPanel', () => ({ MFAPanel: () => null }));
@@ -155,13 +156,14 @@ describe('SecurityTab - session status (Bug #307)', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => localStorage.clear());
 
-  it('shows Authenticated when access_token is stored', () => {
-    localStorage.setItem('access_token', 'abc');
+  it('shows Authenticated when the session is signed in', () => {
+    isAuthenticated = true;
     renderWithRouter(<SecurityTab />);
     expect(screen.getByText('Authenticated')).toBeInTheDocument();
   });
 
-  it('shows Not authenticated when no access_token', () => {
+  it('shows Not authenticated when signed out', () => {
+    isAuthenticated = false;
     renderWithRouter(<SecurityTab />);
     expect(screen.getByText('Not authenticated')).toBeInTheDocument();
   });
