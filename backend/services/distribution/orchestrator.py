@@ -903,6 +903,9 @@ def _prepare_and_send(db: Session, sp: ScheduledPost, claim_token: Optional[str]
     # worker took the post over meanwhile, send nothing (BUGS #355).
     if not _still_claimed(db, sp.id, claim_token):
         logger.warning("Scheduled post %s was taken over before sending; not sent", sp.id)
+        if _reconcile_from_ledger(db, sp.id):  # it is already live: show it as posted
+            db.commit()
+            db.refresh(sp)
         return _ABORTED
     return content_to_publish, publisher.publish(
         content_to_publish,
@@ -983,13 +986,41 @@ def _has_published_ledger_row():
 
 
 def _still_claimed(db: Session, sp_id: Any, claim_token: Optional[str]) -> bool:
-    """Whether the row is still ``posting`` under ``claim_token`` (checked right before a send)."""
+    """Whether this worker may send: the row is still ``posting`` under ``claim_token`` and
+    no success is recorded for it yet (checked right before a send)."""
     row = (
         db.query(ScheduledPost.status, ScheduledPost.claim_id)
-        .filter(ScheduledPost.id == sp_id)
+        .filter(ScheduledPost.id == sp_id, ~_has_published_ledger_row())
         .first()
     )
     return row is not None and row[0] == "posting" and row[1] == claim_token
+
+
+def _reconcile_from_ledger(db: Session, sp_id: Any) -> bool:
+    """A recorded success wins (BUGS #355): mark the post posted from its ``posted_content``
+    row, whatever a later failure or sweep wrote. Returns whether a success is recorded.
+    The caller commits."""
+    pc = (
+        db.query(PostedContent)
+        .filter(PostedContent.scheduled_post_id == sp_id)
+        .order_by(PostedContent.posted_at.desc())
+        .first()
+    )
+    if pc is None:
+        return False
+    db.query(ScheduledPost).filter(
+        ScheduledPost.id == sp_id, ScheduledPost.status != "posted"
+    ).update(
+        {
+            ScheduledPost.status: "posted",
+            ScheduledPost.posted_at: pc.posted_at,
+            ScheduledPost.platform_post_id: pc.platform_post_id or None,
+            ScheduledPost.platform_url: pc.platform_url,
+            ScheduledPost.error_message: None,
+        },
+        synchronize_session=False,
+    )
+    return True
 
 
 #: ``_prepare_and_send`` result: this claim was superseded, so nothing was sent and nothing
@@ -1049,17 +1080,26 @@ def _record_outcome(
     allowed = and_(mine, ScheduledPost.status.in_(over))
     if live:
         allowed = or_(allowed, ScheduledPost.status.in_(("failed", "canceled")))
+    else:
+        # A failure never lands on a post whose success is recorded: it is live.
+        allowed = and_(allowed, ~_has_published_ledger_row())
     applied = (
         db.query(ScheduledPost)
         .filter(ScheduledPost.id == sp.id, allowed)
         .update(update, synchronize_session=False)
     ) == 1
     if not applied:
-        logger.warning(
-            "Late outcome for scheduled post %s ignored: a newer publish claimed it, or it was "
-            "cancelled (BUGS #355)",
-            sp.id,
-        )
+        if not live and _reconcile_from_ledger(db, sp.id):
+            logger.warning(
+                "Failure for scheduled post %s ignored: a success is recorded (BUGS #355)",
+                sp.id,
+            )
+        else:
+            logger.warning(
+                "Late outcome for scheduled post %s ignored: a newer publish claimed it, or it "
+                "was cancelled (BUGS #355)",
+                sp.id,
+            )
     return applied
 
 
@@ -1346,6 +1386,15 @@ def fail_stale_posting(
     )
     if only_id is not None:
         is_stale += (ScheduledPost.id == only_id,)
+    # A stranded row whose success is recorded is live, not unknown: mark it posted (#355).
+    recorded = [
+        i
+        for (i,) in db.query(ScheduledPost.id).filter(*is_stale, _has_published_ledger_row()).all()
+    ]
+    for sp_id in recorded:
+        _reconcile_from_ledger(db, sp_id)
+    if recorded:
+        db.commit()
     stale_ids = (
         [str(i) for (i,) in db.query(ScheduledPost.id).filter(*is_stale).all()] if automatic else []
     )

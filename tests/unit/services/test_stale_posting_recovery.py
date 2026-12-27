@@ -438,6 +438,80 @@ def test_a_post_with_a_published_ledger_row_is_never_claimed(db_session):
     assert orchestrator._claim(db_session, sp) is False
 
 
+def _ledger(db, sp_id, url="https://x/ledger"):
+    from backend.models.distribution import PostedContent
+
+    db.add(
+        PostedContent(
+            id=f"pc-{sp_id}",
+            user_id="u-sp",
+            scheduled_post_id=sp_id,
+            platform="stub",
+            platform_post_id="p-ledger",
+            platform_url=url,
+            content_hash="h",
+            posted_at=_now(),
+        )
+    )
+    db.commit()
+
+
+def test_a_success_committed_before_the_send_check_stops_the_send(db_session, monkeypatch):
+    """Codex review of de5ba0ad: A's late success is committed after B claimed the post.
+    B's final check sees the ledger, sends nothing, and the row says posted with A's link."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-ledger-first", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+    pub = _CountingPublisher()
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: pub)
+
+    def _resolve(db, row):
+        _ledger(db, "sp-ledger-first")
+        return None
+
+    monkeypatch.setattr(orchestrator, "_resolve_media_ref", _resolve)
+    orchestrator._publish(db_session, sp)
+    assert pub.calls == 0
+    db_session.refresh(sp)
+    assert sp.status == "posted"
+    assert sp.platform_url == "https://x/ledger"
+
+
+@pytest.mark.parametrize("late", [UNKNOWN, PublishResult(success=False, error="HTTP 401")])
+def test_a_failure_after_a_recorded_success_keeps_the_post_posted(db_session, monkeypatch, late):
+    """Codex review of de5ba0ad: a success is recorded while B is still sending, then B
+    fails. The post is live: the row ends posted with the recorded link, not failed."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, f"sp-fail-after-{late.outcome_unknown}", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+
+    class _Late:
+        def publish(self, *a, **k):
+            _ledger(db_session, sp.id)
+            return late
+
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _Late())
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert sp.status == "posted"
+    assert sp.platform_url == "https://x/ledger"
+
+
+def test_the_sweep_marks_a_recorded_post_posted_not_failed(db_session):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-sweep-ledger", status="posting", claimed_ago=timedelta(hours=1))
+    _ledger(db_session, "sp-sweep-ledger")
+    orchestrator.fail_stale_posting(db_session)
+    db_session.refresh(sp)
+    assert sp.status == "posted"
+    assert sp.platform_url == "https://x/ledger"
+
+
 def test_existing_database_gains_the_claim_token_column():
     assert ScheduledPost.__table__.columns["claim_id"].nullable
     eng = create_engine("sqlite://")
