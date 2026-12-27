@@ -1355,6 +1355,30 @@ def _platform_label(platform: str) -> str:
     return PLATFORM_LABELS.get(platform, platform.capitalize())
 
 
+def _heal_recorded_successes(
+    db: Session, *, is_stale: tuple[Any, ...], only_id: Optional[str] = None
+) -> int:
+    """Mark posted every row whose success is recorded but which still says stranded
+    ``posting``, ``failed`` or ``canceled`` (BUGS #355): overlapping outcome transactions,
+    or data from before the claim token, can leave a live post looking unpublished. Nothing
+    is sent. Commits; returns how many rows were healed."""
+    from sqlalchemy import and_, or_
+
+    q = db.query(ScheduledPost.id).filter(
+        _has_published_ledger_row(),
+        or_(and_(*is_stale), ScheduledPost.status.in_(("failed", "canceled"))),
+    )
+    if only_id is not None:
+        q = q.filter(ScheduledPost.id == only_id)
+    ids = [i for (i,) in q.all()]
+    for sp_id in ids:
+        _reconcile_from_ledger(db, sp_id)
+    if ids:
+        db.commit()
+        logger.warning("Marked %d scheduled post(s) posted from their recorded success", len(ids))
+    return len(ids)
+
+
 def fail_stale_posting(
     db: Session,
     now: Optional[datetime] = None,
@@ -1386,15 +1410,9 @@ def fail_stale_posting(
     )
     if only_id is not None:
         is_stale += (ScheduledPost.id == only_id,)
-    # A stranded row whose success is recorded is live, not unknown: mark it posted (#355).
-    recorded = [
-        i
-        for (i,) in db.query(ScheduledPost.id).filter(*is_stale, _has_published_ledger_row()).all()
-    ]
-    for sp_id in recorded:
-        _reconcile_from_ledger(db, sp_id)
-    if recorded:
-        db.commit()
+    _heal_recorded_successes(db, is_stale=is_stale, only_id=only_id)
+    # A success can commit after the heal pass: the failure never lands on one (#355).
+    is_stale += (~_has_published_ledger_row(),)
     stale_ids = (
         [str(i) for (i,) in db.query(ScheduledPost.id).filter(*is_stale).all()] if automatic else []
     )

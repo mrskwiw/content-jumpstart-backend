@@ -512,6 +512,60 @@ def test_the_sweep_marks_a_recorded_post_posted_not_failed(db_session):
     assert sp.platform_url == "https://x/ledger"
 
 
+@pytest.mark.parametrize("status", ["failed", "canceled"])
+def test_the_sweep_heals_a_row_left_failed_beside_a_recorded_success(db_session, status):
+    """Codex review of 9dfcbe45: overlapping transactions (or data from before #355) can
+    leave a live post failed/canceled. The sweep, run every tick, marks it posted with
+    its link and sends nothing."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, f"sp-heal-{status}", status=status)
+    _ledger(db_session, sp.id)
+    orchestrator.fail_stale_posting(db_session)
+    db_session.refresh(sp)
+    assert sp.status == "posted"
+    assert sp.platform_url == "https://x/ledger"
+    assert sp.error_message is None
+
+
+def test_the_sweep_leaves_a_failed_row_without_a_recorded_success_alone(db_session):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-plain-failed", status="failed")
+    orchestrator.fail_stale_posting(db_session)
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+
+
+def test_the_sweep_failure_never_lands_on_a_recorded_success(db_session, monkeypatch):
+    """The heal pass and the failure update are separate statements: a success committed
+    between them must not be overwritten with failed (nor alerted)."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-between", status="posting", claimed_ago=timedelta(hours=1))
+    real = orchestrator._heal_recorded_successes
+
+    landed = []
+
+    def _heal_then_success_lands(db, **kw):
+        out = real(db, **kw)
+        if not landed:  # A's success commits once, right after the first heal pass
+            _ledger(db, "sp-between")
+            landed.append(True)
+        return out
+
+    monkeypatch.setattr(orchestrator, "_heal_recorded_successes", _heal_then_success_lands)
+    alerts = []
+    monkeypatch.setattr(orchestrator, "notify_publish_outcome", lambda *a, **k: alerts.append(k))
+    orchestrator.fail_stale_posting(db_session)
+    db_session.refresh(sp)
+    assert sp.status == "posting"  # untouched; the next tick heals it
+    assert alerts == []
+    orchestrator.fail_stale_posting(db_session)
+    db_session.refresh(sp)
+    assert sp.status == "posted"
+
+
 def test_existing_database_gains_the_claim_token_column():
     assert ScheduledPost.__table__.columns["claim_id"].nullable
     eng = create_engine("sqlite://")
