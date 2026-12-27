@@ -184,6 +184,7 @@ MEDIA_VISUAL_COLUMNS = (
     ("media_jobs", "post_id", "VARCHAR"),
     ("media_jobs", "credits_charged", "INTEGER NOT NULL DEFAULT 0"),
     ("scheduled_posts", "claimed_at", "TIMESTAMP WITH TIME ZONE"),  # BUGS #293 publish lease
+    ("scheduled_posts", "claim_id", "VARCHAR(36)"),  # BUGS #355 per-claim token
     # BUGS #320 fix round 1: re-invite email throttle. For a database that already
     # built team_invites from an earlier v13 build; create_all includes it otherwise.
     ("team_invites", "last_emailed_at", "TIMESTAMP WITH TIME ZONE"),

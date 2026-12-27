@@ -35,7 +35,10 @@ from backend.services.distribution.publishers import (
     get_publisher,
 )
 from backend.services import request_records
-from backend.services.notification_events import notify_publish_outcome, rollback_quietly
+from backend.services.notification_events import (
+    notify_publish_outcome,
+    rollback_quietly,
+)
 from backend.services.platform_compliance import GENERIC_MAX_CHARS, check_compliance
 from backend.services.settings_service import encrypt_value
 from backend.services.tracking import tag_urls_in_text
@@ -52,7 +55,11 @@ def _utm_tagging_enabled() -> bool:
     Off by default so enabling it is an explicit per-instance choice — it rewrites
     the URLs in a user's post, which should never happen silently.
     """
-    return os.getenv("DISTRIBUTION_UTM_TAGGING", "").strip().lower() in ("1", "true", "yes")
+    return os.getenv("DISTRIBUTION_UTM_TAGGING", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
 
 
 def _publishable_content(sp: ScheduledPost, *, disclose: bool = False) -> str:
@@ -379,7 +386,11 @@ def schedule_post(
     rid = request_records.record_id(user_id, SCHEDULE_SCOPE, idempotency_key)
     for _ in range(2):  # the second pass is after releasing a record whose post is gone
         existing, attempt = request_records.claim_attempt(
-            db, user_id=user_id, scope=SCHEDULE_SCOPE, key=idempotency_key, req_hash=req_hash
+            db,
+            user_id=user_id,
+            scope=SCHEDULE_SCOPE,
+            key=idempotency_key,
+            req_hash=req_hash,
         )
         if existing is None:
             break
@@ -387,7 +398,10 @@ def schedule_post(
             raise ValueError("That idempotency key was already used for a different post")
         replay = (
             db.query(ScheduledPost)
-            .filter(ScheduledPost.id == existing.result_ref, ScheduledPost.user_id == user_id)
+            .filter(
+                ScheduledPost.id == existing.result_ref,
+                ScheduledPost.user_id == user_id,
+            )
             .first()
         )
         if replay is not None:
@@ -623,7 +637,16 @@ _MEDIA_REF_PREFIX = "media-asset://"
 # (TikTok, YouTube). LinkedIn, X (twitter) and Bluesky attach images as of
 # MEDIA-FOLLOWUPS Tasks 4-6. "stub" is the dry-run publisher.
 IMAGE_PLATFORMS = frozenset(
-    {"facebook", "instagram", "threads", "pinterest", "linkedin", "twitter", "bluesky", "stub"}
+    {
+        "facebook",
+        "instagram",
+        "threads",
+        "pinterest",
+        "linkedin",
+        "twitter",
+        "bluesky",
+        "stub",
+    }
 )
 
 
@@ -816,8 +839,25 @@ def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
 _CLAIMABLE_STATUSES = frozenset({"pending", "failed"})
 
 
-def _prepare_and_send(db: Session, sp: ScheduledPost) -> Optional[tuple[str, PublishResult]]:
+def _fail_before_send(db: Session, sp: ScheduledPost, token: Optional[str], reason: str) -> None:
+    """Record a pre-send failure (nothing was sent) for the current claim, and commit."""
+    _record_outcome(
+        db,
+        sp,
+        token,
+        {ScheduledPost.status: "failed", ScheduledPost.error_message: reason},
+    )
+    db.commit()
+    db.refresh(sp)
+
+
+def _prepare_and_send(
+    db: Session, sp: ScheduledPost, claim_token: Optional[str]
+) -> Optional[tuple[str, PublishResult]]:
     """Run every pre-send step for a claimed post, then send it.
+
+    ``claim_token`` is this claim's ``claim_id``: a pre-send failure is recorded only while the
+    claim is current (``_record_outcome``, BUGS #355).
 
     Returns the content sent and the publisher's result, or None when a pre-send check
     failed the post (already recorded and committed)."""
@@ -834,19 +874,15 @@ def _prepare_and_send(db: Session, sp: ScheduledPost) -> Optional[tuple[str, Pub
     try:
         _gate_compliance(sp.platform, content_to_publish)
     except ValueError as e:
-        sp.status = "failed"
-        sp.error_message = str(e)
-        sp.retry_count += 1
-        db.commit()
+        _fail_before_send(db, sp, claim_token, str(e))
         return None
 
     cred = _load_credential(db, sp.user_id, sp.platform, sp.client_id)
     can_dry_run = sp.platform == "stub" or dry_run_enabled()
     if cred is None and not can_dry_run:
-        sp.status = "failed"
-        sp.error_message = f"No active credential connected for '{sp.platform}'"
-        sp.retry_count += 1
-        db.commit()
+        _fail_before_send(
+            db, sp, claim_token, f"No active credential connected for '{sp.platform}'"
+        )
         return None
 
     # Refresh the token first if it's expiring and a refresh path exists; falls
@@ -861,10 +897,7 @@ def _prepare_and_send(db: Session, sp: ScheduledPost) -> Optional[tuple[str, Pub
     try:
         media_url = _resolve_media_ref(db, sp)
     except ValueError as e:
-        sp.status = "failed"
-        sp.error_message = str(e)
-        sp.retry_count += 1
-        db.commit()
+        _fail_before_send(db, sp, claim_token, str(e))
         return None
 
     return content_to_publish, publisher.publish(
@@ -920,12 +953,74 @@ def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
                 ScheduledPost.scheduled_for >= _now() - RETRY_WINDOW,
             )
     claimed = q.update(
-        {ScheduledPost.status: "posting", ScheduledPost.claimed_at: _now()},
+        {
+            ScheduledPost.status: "posting",
+            ScheduledPost.claimed_at: _now(),
+            # BUGS #355: this claim's token; every outcome write requires it.
+            ScheduledPost.claim_id: _uuid(),
+        },
         synchronize_session=False,
     )
     db.commit()
     db.refresh(sp)
     return claimed == 1
+
+
+#: Statuses a success may replace: a live post is recorded even over a later cancel.
+_LIVE_OVER = frozenset({"posting", "failed", "canceled"})
+
+
+def _record_outcome(
+    db: Session,
+    sp: ScheduledPost,
+    token: Optional[str],
+    values: dict[Any, Any],
+    *,
+    count_attempt: bool = True,
+    exhaust_retries: bool = False,
+    over: frozenset[str] = frozenset({"posting", "failed"}),
+) -> bool:
+    """Write a claimed post's outcome, only while ``token`` is still its claim (BUGS #355).
+
+    A worker that outlived its lease may finish after the sweep failed the row and a newer
+    claim took it over; that worker's result must not overwrite the newer claim's row. The
+    write is one conditional UPDATE on ``claim_id``. A late result whose claim is still the
+    current one (only swept) is recorded as before (BUGS #293).
+
+    ``retry_count`` (the row's attempt version) is moved forward in SQL, never written from
+    the loaded row, so it only ever goes up: +1 per attempt, and to at least ``MAX_RETRIES``
+    when ``exhaust_retries`` (an unknown outcome the cron must never re-send).
+
+    ``over`` is the statuses the write may replace: a failure never undoes a cancel the user
+    made after the sweep; a success (the post is live) passes ``_LIVE_OVER`` to record it.
+
+    Any unflushed change on ``sp`` is discarded first. Returns whether the write applied;
+    ``sp`` is refreshed either way. The caller commits.
+    """
+    from sqlalchemy import case
+
+    db.expire(sp)  # never let a stale in-memory row be flushed over the claim's row
+    update = dict(values)
+    if count_attempt:
+        bumped = ScheduledPost.retry_count + 1
+        update[ScheduledPost.retry_count] = (
+            case((bumped < MAX_RETRIES, MAX_RETRIES), else_=bumped) if exhaust_retries else bumped
+        )
+    mine = (
+        ScheduledPost.claim_id == token if token is not None else ScheduledPost.claim_id.is_(None)
+    )
+    applied = (
+        db.query(ScheduledPost)
+        .filter(ScheduledPost.id == sp.id, mine, ScheduledPost.status.in_(over))
+        .update(update, synchronize_session=False)
+    ) == 1
+    if not applied:
+        logger.warning(
+            "Late outcome for scheduled post %s ignored: a newer publish claimed it, or it was "
+            "cancelled (BUGS #355)",
+            sp.id,
+        )
+    return applied
 
 
 def _publish(db: Session, sp: ScheduledPost) -> ScheduledPost:
@@ -945,17 +1040,27 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
     # an unexpected error must fail it (retryable), never strand it there (final review).
     # Bookkeeping after a send stays outside — failing a post that went out would invite
     # a retry that posts it twice.
+    # This claim's token, read before anything can refresh ``sp`` from the database
+    # (a refresh after a takeover would hand us the newer claim's token).
+    claim_token = sp.claim_id
     try:
-        sent = _prepare_and_send(db, sp)
+        sent = _prepare_and_send(db, sp, claim_token)
     except Exception:
         logger.exception("Publishing scheduled post %s failed unexpectedly", sp.id)
         db.rollback()
-        sp.status = "failed"
-        sp.error_message = "Publishing failed unexpectedly. Try again."
-        sp.retry_count += 1
+        applied = _record_outcome(
+            db,
+            sp,
+            claim_token,
+            {
+                ScheduledPost.status: "failed",
+                ScheduledPost.error_message: "Publishing failed unexpectedly. Try again.",
+            },
+        )
         db.commit()
         db.refresh(sp)
-        notify_publish_outcome(db, sp, automatic=automatic, outcome_unknown=False)
+        if applied:
+            notify_publish_outcome(db, sp, automatic=automatic, outcome_unknown=False)
         return sp
     if sent is None:
         # A pre-send check failed the post and committed it (_prepare_and_send).
@@ -964,17 +1069,30 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
     content_to_publish, result = sent
 
     if result.success:
-        sp.status = "posted"
-        sp.posted_at = _now()
-        sp.platform_post_id = result.platform_post_id
-        sp.platform_url = result.platform_url
-        sp.error_message = None
+        # Snapshot what the ledger row needs before _record_outcome expires ``sp``.
+        user_id, platform = sp.user_id, sp.platform
+        applied = _record_outcome(
+            db,
+            sp,
+            claim_token,
+            {
+                ScheduledPost.status: "posted",
+                ScheduledPost.posted_at: _now(),
+                ScheduledPost.platform_post_id: result.platform_post_id,
+                ScheduledPost.platform_url: result.platform_url,
+                ScheduledPost.error_message: None,
+            },
+            count_attempt=False,
+            over=_LIVE_OVER,
+        )
+        # The post is live either way: record it (the duplicate guard reads this ledger),
+        # even when a newer claim owns the row and keeps its own outcome.
         db.add(
             PostedContent(
                 id=_uuid(),
-                user_id=sp.user_id,
+                user_id=user_id,
                 scheduled_post_id=sp.id,
-                platform=sp.platform,
+                platform=platform,
                 platform_post_id=result.platform_post_id or "",
                 platform_url=result.platform_url,
                 content_hash=hashlib.sha256(content_to_publish.encode("utf-8")).hexdigest(),
@@ -982,22 +1100,26 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
             )
         )
     else:
-        sp.status = "failed"
-        sp.error_message = result.error
-        if result.outcome_unknown and not str(result.error or "").startswith(_OUTCOME_UNKNOWN_LEAD):
+        error = result.error
+        if result.outcome_unknown and not str(error or "").startswith(_OUTCOME_UNKNOWN_LEAD):
             # The queue reads this lead to warn before a manual retry (is_outcome_unknown).
-            sp.error_message = f"{_OUTCOME_UNKNOWN_LEAD}: {result.error or 'no response'}"
-        sp.retry_count += 1
-        if result.outcome_unknown and sp.retry_count < MAX_RETRIES:
-            # The create was sent and may have gone live (BUGS #292): exhaust the retry
-            # budget so the cron never re-sends it. The user checks the platform first
-            # and can still retry by hand (publish-now).
-            sp.retry_count = MAX_RETRIES  # type: ignore[assignment]  # legacy Column()
+            error = f"{_OUTCOME_UNKNOWN_LEAD}: {error or 'no response'}"
+        # An unknown outcome exhausts the retry budget: the create was sent and may have
+        # gone live (BUGS #292), so the cron never re-sends it. The user checks the
+        # platform first and can still retry by hand (publish-now).
+        applied = _record_outcome(
+            db,
+            sp,
+            claim_token,
+            {ScheduledPost.status: "failed", ScheduledPost.error_message: error},
+            exhaust_retries=bool(result.outcome_unknown),
+        )
     db.commit()
     db.refresh(sp)
-    notify_publish_outcome(
-        db, sp, automatic=automatic, outcome_unknown=bool(result.outcome_unknown)
-    )
+    if applied:
+        notify_publish_outcome(
+            db, sp, automatic=automatic, outcome_unknown=bool(result.outcome_unknown)
+        )
     return sp
 
 
@@ -1285,7 +1407,10 @@ def process_due(db: Session, limit: int = 25) -> dict:
     cutoff = now - RETRY_WINDOW
     failed: List[ScheduledPost] = (
         _due_query(db, ["failed"])
-        .filter(ScheduledPost.retry_count < MAX_RETRIES, ScheduledPost.scheduled_for >= cutoff)
+        .filter(
+            ScheduledPost.retry_count < MAX_RETRIES,
+            ScheduledPost.scheduled_for >= cutoff,
+        )
         .order_by(ScheduledPost.scheduled_for.asc())
         .limit(limit)
         .all()

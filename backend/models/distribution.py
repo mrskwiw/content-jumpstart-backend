@@ -91,6 +91,9 @@ class ScheduledPost(Base):
     # BUGS #293: when the current publish claimed the row (status -> posting). A row
     # still `posting` long after this is stranded and gets swept to `failed`.
     claimed_at = Column(DateTime(timezone=True), nullable=True)
+    # BUGS #355: a fresh token per claim. Outcome writes are conditional on it, so a worker
+    # that outlived its lease never overwrites a newer claim's row.
+    claim_id = Column(String(36), nullable=True)
 
 
 class PostedContent(Base):

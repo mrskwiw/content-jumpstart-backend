@@ -171,6 +171,177 @@ def test_a_late_outcome_still_wins_over_the_sweep(db_session, monkeypatch):
     assert sp.status == "posted"
 
 
+# ── BUGS #355: a claim token, so a superseded worker never writes the row ─────
+
+
+def _expire_lease(db, sp_id):
+    db.execute(
+        text("UPDATE scheduled_posts SET claimed_at = :t WHERE id = :i"),
+        {"t": _now() - orchestrator.POSTING_LEASE - timedelta(minutes=1), "i": sp_id},
+    )
+    db.commit()
+
+
+class _Overtaken:
+    """Worker A's publisher: while A's send is in flight its lease runs out, the sweep
+    fails the row, and the user retries it (worker B, a real publish-now) with
+    ``b_result``. A's own send then returns ``a_result``."""
+
+    def __init__(self, db, sp, a_result, b_result):
+        self.db, self.sp, self.a_result, self.b_result = db, sp, a_result, b_result
+        self.calls = 0
+
+    def publish(self, *a, **k):
+        self.calls += 1
+        if self.calls > 1:  # worker B's send
+            return self.b_result
+        _expire_lease(self.db, self.sp.id)
+        orchestrator.fail_stale_posting(self.db)
+        self.db.refresh(self.sp)
+        orchestrator.publish_now(
+            self.db,
+            self.sp,
+            acknowledge_unknown=True,
+            expected_retry_count=self.sp.retry_count,
+        )
+        return self.a_result
+
+
+UNKNOWN = PublishResult(
+    success=False, error="Outcome unknown: read timed out", outcome_unknown=True
+)
+OK_B = PublishResult(success=True, platform_post_id="p-b", platform_url="https://x/b")
+
+
+def test_a_superseded_late_failure_never_overwrites_a_newer_claim(db_session, monkeypatch):
+    """Codex review of 6ec563d9 / d9f73b8c: A outlives its lease, B's retry posts the post,
+    then A's late unknown outcome arrives. The row stays posted, and replaying B's
+    confirmation sends nothing."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-overtaken", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+    pub = _Overtaken(db_session, sp, UNKNOWN, OK_B)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: pub)
+
+    orchestrator._publish(db_session, sp)
+
+    db_session.refresh(sp)
+    assert pub.calls == 2
+    assert sp.status == "posted"
+    assert sp.platform_post_id == "p-b"
+    swept_version = orchestrator.MAX_RETRIES
+    with pytest.raises(orchestrator.PublishConflict):
+        orchestrator.publish_now(
+            db_session, sp, acknowledge_unknown=True, expected_retry_count=swept_version
+        )
+    assert pub.calls == 2
+
+
+def test_a_superseded_late_success_is_recorded_but_leaves_the_row(db_session, monkeypatch):
+    """A's send did go out after B took over: the row keeps B's outcome, and A's post is
+    still recorded as published content (it is live)."""
+    from backend.models.distribution import PostedContent
+
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-late-ok", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+    ok_a = PublishResult(success=True, platform_post_id="p-a", platform_url="https://x/a")
+    pub = _Overtaken(db_session, sp, ok_a, UNKNOWN)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: pub)
+
+    orchestrator._publish(db_session, sp)
+
+    db_session.refresh(sp)
+    assert sp.status == "failed"  # B's unknown outcome stands
+    assert orchestrator.is_outcome_unknown(sp)
+    ids = {r.platform_post_id for r in db_session.query(PostedContent).all()}
+    assert "p-a" in ids
+
+
+def test_a_late_outcome_still_moves_the_attempt_version_forward(db_session, monkeypatch):
+    """No newer claim: A's late result is recorded (BUGS #293), and its retry_count only
+    ever goes up from what the sweep wrote, so an open confirmation goes stale."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-late-unknown", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+    seen = {}
+
+    class _Slow:
+        def publish(self, *a, **k):
+            _expire_lease(db_session, "sp-late-unknown")
+            orchestrator.fail_stale_posting(db_session)
+            seen["after_sweep"] = db_session.execute(
+                text("SELECT retry_count FROM scheduled_posts WHERE id = 'sp-late-unknown'")
+            ).scalar()
+            return UNKNOWN
+
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _Slow())
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+    assert sp.retry_count > seen["after_sweep"]
+
+
+@pytest.mark.parametrize(
+    "late, expected",
+    [(UNKNOWN, "canceled"), (PublishResult(success=True, platform_post_id="p"), "posted")],
+)
+def test_a_cancel_after_the_sweep_survives_a_late_failure(db_session, monkeypatch, late, expected):
+    """The user cancels the swept post while A is still sending: A's late failure leaves it
+    cancelled; a late success records the truth (it is live)."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, f"sp-cancel-{expected}", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+
+    class _Slow:
+        def publish(self, *a, **k):
+            _expire_lease(db_session, sp.id)
+            orchestrator.fail_stale_posting(db_session)
+            db_session.execute(
+                text("UPDATE scheduled_posts SET status = 'canceled' WHERE id = :i"), {"i": sp.id}
+            )
+            db_session.commit()
+            return late
+
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _Slow())
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert sp.status == expected
+
+
+def test_every_claim_gets_a_new_token(db_session):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-token", status="failed")
+    assert orchestrator._claim(db_session, sp)
+    first = sp.claim_id
+    assert first
+    db_session.execute(text("UPDATE scheduled_posts SET status = 'failed' WHERE id = 'sp-token'"))
+    db_session.commit()
+    db_session.refresh(sp)
+    assert orchestrator._claim(db_session, sp)
+    assert sp.claim_id and sp.claim_id != first
+
+
+def test_existing_database_gains_the_claim_token_column():
+    assert ScheduledPost.__table__.columns["claim_id"].nullable
+    eng = create_engine("sqlite://")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE scheduled_posts (id TEXT PRIMARY KEY, status TEXT)"))
+    for _ in range(2):  # idempotent
+        with eng.connect() as conn:
+            ensure_media_visual_columns(conn, inspect(eng))
+    assert "claim_id" in {c["name"] for c in inspect(eng).get_columns("scheduled_posts")}
+
+
 def test_existing_database_gains_the_lease_column():
     assert ScheduledPost.__table__.columns["claimed_at"].nullable
     eng = create_engine("sqlite://")

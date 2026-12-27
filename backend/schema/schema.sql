@@ -1,7 +1,7 @@
 -- ============================================================
 -- Content Jumpstart — Full PostgreSQL Schema
 -- Applied to each new customer's Supabase project by provision_customer.py
--- Last updated: 2026-12-24 (schema v4: clients.notes, BUGS #337)
+-- Last updated: 2026-12-26 (schema v6: scheduled_posts.claim_id, BUGS #355)
 -- ============================================================
 
 -- Schema version tracking (replaces SQLite PRAGMA user_version)
@@ -711,7 +711,8 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     retry_count       INTEGER NOT NULL DEFAULT 0,
     created_at        TIMESTAMP WITH TIME ZONE DEFAULT now(),
     ai_generated      BOOLEAN,                    -- COMPLIANCE-01 (app schema v10): free-text AI checkbox
-    claimed_at        TIMESTAMP WITH TIME ZONE    -- BUGS #293 (app schema v12): publish-claim lease
+    claimed_at        TIMESTAMP WITH TIME ZONE,   -- BUGS #293 (app schema v12): publish-claim lease
+    claim_id          VARCHAR(36)                 -- BUGS #355 (schema v6): token of the current claim
 );
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_user_id       ON scheduled_posts(user_id);
 CREATE INDEX IF NOT EXISTS idx_scheduled_posts_project_id    ON scheduled_posts(project_id);
@@ -720,6 +721,7 @@ CREATE INDEX IF NOT EXISTS ix_scheduled_posts_status_time    ON scheduled_posts(
 -- Existing databases predate claimed_at (the create-if-missing above leaves them as is): add it
 -- so re-running this file with psql is safe there too (BUGS #293).
 ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS claim_id VARCHAR(36);  -- BUGS #355
 
 CREATE TABLE IF NOT EXISTS posted_content (
     id                TEXT PRIMARY KEY,
@@ -937,4 +939,5 @@ CREATE INDEX IF NOT EXISTS ix_stripe_payments_package_id     ON stripe_payments(
 -- v3 (2026-08-10): foreign-key indexes (AUDIT-01 / P4)
 -- v4 (2026-12-24): clients.notes (BUGS #337; app schema v14)
 -- v5 (2026-12-25): notifications, notification_email_outbox, notification_preferences
-INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4), (5) ON CONFLICT DO NOTHING;
+-- v6 (2026-12-26): scheduled_posts.claim_id (BUGS #355: per-claim token for outcome writes)
+INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4), (5), (6) ON CONFLICT DO NOTHING;
