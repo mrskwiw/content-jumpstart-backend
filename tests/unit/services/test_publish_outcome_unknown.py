@@ -355,3 +355,67 @@ def test_stale_sweep_failure_is_flagged(db_session):
     sp.error_message = orchestrator._STALE_REASON_PREFIX + " - check LinkedIn first."
     db_session.commit()
     assert orchestrator.is_outcome_unknown(sp) is True
+
+
+def _failed_unknown(db_session):
+    _user(db_session)
+    sp = _sp(db_session)
+    sp.status = "failed"
+    sp.error_message = UNKNOWN_ERROR
+    sp.retry_count = orchestrator.MAX_RETRIES
+    db_session.commit()
+    return sp
+
+
+def test_publish_now_refuses_a_maybe_live_post_without_acknowledgement(db_session, monkeypatch):
+    """Codex review of 79e29f8b: a stale queue tab's "Publish now" must not resend a post
+    whose outcome became unknown after the tab loaded. The server, not the UI, decides."""
+    db_session.expire_on_commit = False
+    sp = _failed_unknown(db_session)
+    fake = _FixedPublisher(pub.PublishResult(success=True, platform_post_id="x"))
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+    with pytest.raises(orchestrator.PublishConflict, match="may already be"):
+        orchestrator.publish_now(db_session, sp)
+    assert fake.calls == 0
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+
+
+def test_publish_now_sends_a_maybe_live_post_once_acknowledged(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    sp = _failed_unknown(db_session)
+    fake = _FixedPublisher(pub.PublishResult(success=True, platform_post_id="x"))
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+    orchestrator.publish_now(db_session, sp, acknowledge_unknown=True)
+    assert fake.calls == 1
+    assert sp.status == "posted"
+
+
+def test_cron_claim_rechecks_the_retry_budget(db_session):
+    """Codex review of 79e29f8b: process_due selects failed rows under the cap, but another
+    publisher can exhaust a row's budget (unknown outcome) before the tick claims it."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    sp.status = "failed"
+    sp.retry_count = 1
+    db_session.commit()
+    # Another writer records an unknown outcome on the same row after the tick selected it.
+    db_session.query(ScheduledPost).filter(ScheduledPost.id == sp.id).update(
+        {ScheduledPost.retry_count: orchestrator.MAX_RETRIES}, synchronize_session=False
+    )
+    db_session.commit()
+    assert orchestrator._claim(db_session, sp, cron=True) is False
+
+
+def test_cron_claim_rechecks_the_retry_window(db_session):
+    from datetime import timedelta
+
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    sp.status = "failed"
+    sp.retry_count = 0
+    sp.scheduled_for = datetime.now(timezone.utc) - orchestrator.RETRY_WINDOW - timedelta(hours=1)
+    db_session.commit()
+    assert orchestrator._claim(db_session, sp, cron=True) is False

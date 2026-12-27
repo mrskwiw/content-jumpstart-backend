@@ -149,8 +149,17 @@ export const distributionApi = {
     const { data } = await apiClient.post<ScheduledPost>(`/api/distribution/scheduled/${id}/cancel`);
     return data;
   },
-  async publishNow(id: string): Promise<ScheduledPost> {
-    const { data } = await apiClient.post<ScheduledPost>(`/api/distribution/publish/${id}`);
+  async publishNow(
+    id: string,
+    options?: { acknowledgeUnknown?: boolean },
+  ): Promise<ScheduledPost> {
+    // acknowledgeUnknown: the user checked the platform, so re-send a post that may already
+    // be live (BUGS #354). Without it the server answers 409 for such a post.
+    const { data } = await apiClient.post<ScheduledPost>(
+      `/api/distribution/publish/${id}`,
+      undefined,
+      options?.acknowledgeUnknown ? { params: { acknowledge_unknown: true } } : undefined,
+    );
     return data;
   },
   /**

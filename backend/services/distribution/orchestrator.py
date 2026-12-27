@@ -908,6 +908,14 @@ def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
     )
     if cron:
         q = q.filter(ScheduledPost.scheduled_for <= _now())
+        if expected_status == "failed":
+            # Re-check the retry policy in the claim itself: process_due's batch locks end
+            # at its first commit, so another publisher may have exhausted this row's budget
+            # (e.g. an unknown outcome) after the tick selected it.
+            q = q.filter(
+                ScheduledPost.retry_count < MAX_RETRIES,
+                ScheduledPost.scheduled_for >= _now() - RETRY_WINDOW,
+            )
     claimed = q.update(
         {ScheduledPost.status: "posting", ScheduledPost.claimed_at: _now()},
         synchronize_session=False,
@@ -1024,13 +1032,25 @@ def _lost_claim_message(sp: ScheduledPost) -> str:
     return "This post just changed; reload and try again"
 
 
-def publish_now(db: Session, sp: ScheduledPost) -> ScheduledPost:
+def publish_now(
+    db: Session, sp: ScheduledPost, *, acknowledge_unknown: bool = False
+) -> ScheduledPost:
     """Immediately publish a scheduled post (ownership enforced by the router).
 
+    A failed post whose last create may have gone live (:func:`is_outcome_unknown`) is
+    re-sent only with ``acknowledge_unknown=True``: the user said they checked the platform
+    (BUGS #354). The check runs on the row as loaded now, so a stale queue tab can't skip it.
+
     Raises :class:`PublishConflict` when the post can't be published (see
-    :func:`ensure_publishable`) or another worker claimed it first (BUGS #290).
+    :func:`ensure_publishable`), may already be live and wasn't acknowledged, or another
+    worker claimed it first (BUGS #290).
     """
     ensure_publishable(db, sp)
+    if is_outcome_unknown(sp) and not acknowledge_unknown:
+        where = _platform_label(sp.platform)
+        raise PublishConflict(
+            f"This post may already be on {where}. Check {where}, then confirm to publish again."
+        )
     if not _claim(db, sp):
         raise PublishConflict(_lost_claim_message(sp))
     return _send_claimed(db, sp)

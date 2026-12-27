@@ -3009,6 +3009,7 @@ export interface paths {
          *     409 when it can't be published: already posted, already being published (including
          *     when another worker claims it first), or not pending/failed. A post stranded in
          *     publishing is marked failed instead, with a 409 saying to check the platform first.
+         *     A failed post that may already be live needs ``?acknowledge_unknown=true`` (BUGS #354).
          */
         post: operations["publish_now_api_distribution_publish__scheduled_post_id__post"];
         delete?: never;
@@ -14041,7 +14042,9 @@ export interface operations {
     };
     publish_now_api_distribution_publish__scheduled_post_id__post: {
         parameters: {
-            query?: never;
+            query?: {
+                acknowledge_unknown?: boolean;
+            };
             header?: never;
             path: {
                 scheduled_post_id: string;

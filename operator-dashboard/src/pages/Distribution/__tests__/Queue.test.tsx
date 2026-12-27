@@ -397,7 +397,9 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     expect(dist.publishNow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^try again$/i }));
     fireEvent.click(await screen.findByRole('button', { name: /publish again/i }));
-    await waitFor(() => expect(dist.publishNow).toHaveBeenCalledWith(unknown.id));
+    await waitFor(() =>
+      expect(dist.publishNow).toHaveBeenCalledWith(unknown.id, { acknowledgeUnknown: true }),
+    );
   });
 
   it('offers no publish action on a posted post', async () => {

@@ -140,7 +140,8 @@ def test_publish_now_that_loses_the_claim_is_409(client, db_session, fake, monke
 
 def test_publish_now_on_a_stranded_post_fails_it_and_says_why(client, db_session, fake):
     """A ``posting`` row past its lease (BUGS #293) is failed, not re-published; the user
-    is told to check the platform, and a second click is the deliberate retry."""
+    is told to check the platform. A plain second click (e.g. a stale tab) is refused; the
+    retry must say the user checked (``acknowledge_unknown``, BUGS #354)."""
     u = _user(db_session)
     stale = datetime.now(timezone.utc) - orchestrator.POSTING_LEASE - timedelta(minutes=1)
     _sp(db_session, "sp-pn-stuck", status="posting", claimed_at=stale, platform="stub")
@@ -153,7 +154,14 @@ def test_publish_now_on_a_stranded_post_fails_it_and_says_why(client, db_session
     assert fake.calls == 0
     assert _status(db_session, "sp-pn-stuck") == "failed"
 
-    again = client.post("/api/distribution/publish/sp-pn-stuck", headers=_hdr(u))
+    plain = client.post("/api/distribution/publish/sp-pn-stuck", headers=_hdr(u))
+    assert plain.status_code == 409
+    assert "may already be" in plain.json()["detail"]
+    assert fake.calls == 0
+
+    again = client.post(
+        "/api/distribution/publish/sp-pn-stuck?acknowledge_unknown=true", headers=_hdr(u)
+    )
     assert again.status_code == 200, again.text
     assert again.json()["status"] == "posted"
     assert fake.calls == 1

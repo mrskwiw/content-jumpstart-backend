@@ -42,7 +42,8 @@ interface QueueRowProps {
   /** Platforms a draft can be moved to. */
   platformOptions: string[];
   platformLabel: (platform: string) => string;
-  onPublish: () => void;
+  /** Publish now; `acknowledgeUnknown` re-sends a post that may already be live (BUGS #354). */
+  onPublish: (acknowledgeUnknown?: boolean) => void;
   /** This row's "Publish now" request is in flight. */
   publishing: boolean;
   /** The message from a failed "Publish now" for this row. */
@@ -248,7 +249,7 @@ export function QueueRow({
                 variant="secondary"
                 disabled={publishing}
                 loading={publishing}
-                onClick={mayBeLive ? () => setMode('confirmRetry') : onPublish}
+                onClick={mayBeLive ? () => setMode('confirmRetry') : () => onPublish()}
               >
                 {post.status === 'failed' ? 'Try again' : 'Publish now'}
               </Button>
@@ -322,7 +323,7 @@ export function QueueRow({
             loading={publishing}
             onClick={() => {
               setMode('view');
-              onPublish();
+              onPublish(true);
             }}
           >
             Publish again

@@ -137,7 +137,10 @@ export default function Queue() {
   });
 
   const publishNow = useMutation({
-    mutationFn: (id: string) => distributionApi.publishNow(id),
+    mutationFn: ({ id, acknowledgeUnknown }: { id: string; acknowledgeUnknown: boolean }) =>
+      acknowledgeUnknown
+        ? distributionApi.publishNow(id, { acknowledgeUnknown: true })
+        : distributionApi.publishNow(id),
     // The endpoint answers 200 even when the platform send failed (status "failed"), so the
     // toast follows the returned post's status, not the HTTP code.
     onSuccess: (post) => {
@@ -390,14 +393,14 @@ export default function Queue() {
                   limits={limits}
                   platformOptions={[...new Set(platformOptions)]}
                   platformLabel={platformLabel}
-                  publishing={publishNow.isPending && publishNow.variables === post.id}
-                  onPublish={() => {
+                  publishing={publishNow.isPending && publishNow.variables?.id === post.id}
+                  onPublish={(acknowledgeUnknown = false) => {
                     if (publishInFlight.current) return;
                     publishInFlight.current = true;
-                    publishNow.mutate(post.id);
+                    publishNow.mutate({ id: post.id, acknowledgeUnknown });
                   }}
                   publishError={
-                    publishNow.isError && publishNow.variables === post.id
+                    publishNow.isError && publishNow.variables?.id === post.id
                       ? getApiErrorMessage(publishNow.error)
                       : null
                   }
