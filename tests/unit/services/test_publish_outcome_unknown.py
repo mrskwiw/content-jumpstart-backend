@@ -386,7 +386,9 @@ def test_publish_now_sends_a_maybe_live_post_once_acknowledged(db_session, monke
     sp = _failed_unknown(db_session)
     fake = _FixedPublisher(pub.PublishResult(success=True, platform_post_id="x"))
     monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
-    orchestrator.publish_now(db_session, sp, acknowledge_unknown=True)
+    orchestrator.publish_now(
+        db_session, sp, acknowledge_unknown=True, expected_retry_count=sp.retry_count
+    )
     assert fake.calls == 1
     assert sp.status == "posted"
 
@@ -486,3 +488,15 @@ def test_stale_sweep_counts_an_attempt_past_the_cap(db_session):
     db_session.refresh(sp)
     assert sp.status == "failed"
     assert sp.retry_count == orchestrator.MAX_RETRIES + 2
+
+
+def test_acknowledgement_requires_the_attempt_version(db_session, monkeypatch):
+    """Codex review of 6ec563d9: an acknowledgement without expected_retry_count (an old
+    client, a hand-made request) could be replayed; it is refused."""
+    db_session.expire_on_commit = False
+    sp = _failed_unknown(db_session)
+    fake = _FixedPublisher(pub.PublishResult(success=True, platform_post_id="x"))
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+    with pytest.raises(orchestrator.PublishConflict, match="reload"):
+        orchestrator.publish_now(db_session, sp, acknowledge_unknown=True)
+    assert fake.calls == 0

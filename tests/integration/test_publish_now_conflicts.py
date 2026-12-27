@@ -159,8 +159,18 @@ def test_publish_now_on_a_stranded_post_fails_it_and_says_why(client, db_session
     assert "may already be" in plain.json()["detail"]
     assert fake.calls == 0
 
-    again = client.post(
+    legacy = client.post(
         "/api/distribution/publish/sp-pn-stuck?acknowledge_unknown=true", headers=_hdr(u)
+    )
+    assert legacy.status_code == 409  # no attempt version: could be a replay
+    assert fake.calls == 0
+
+    seen = client.get("/api/distribution/queue", headers=_hdr(u)).json()
+    retry_count = next(p["retry_count"] for p in seen if p["id"] == "sp-pn-stuck")
+    again = client.post(
+        "/api/distribution/publish/sp-pn-stuck"
+        f"?acknowledge_unknown=true&expected_retry_count={retry_count}",
+        headers=_hdr(u),
     )
     assert again.status_code == 200, again.text
     assert again.json()["status"] == "posted"

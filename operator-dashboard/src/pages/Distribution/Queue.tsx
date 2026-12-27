@@ -407,13 +407,13 @@ export default function Queue() {
                   platformOptions={[...new Set(platformOptions)]}
                   platformLabel={platformLabel}
                   publishing={publishNow.isPending && publishNow.variables?.id === post.id}
-                  onPublish={(acknowledgeUnknown = false) => {
+                  onPublish={(confirmed) => {
                     if (publishInFlight.current) return;
                     publishInFlight.current = true;
                     publishNow.mutate({
                       id: post.id,
-                      acknowledgeUnknown,
-                      expectedRetryCount: post.retry_count,
+                      acknowledgeUnknown: confirmed?.acknowledgeUnknown ?? false,
+                      expectedRetryCount: confirmed?.expectedRetryCount ?? post.retry_count,
                     });
                   }}
                   publishError={

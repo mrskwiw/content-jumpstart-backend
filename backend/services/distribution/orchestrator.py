@@ -1056,6 +1056,9 @@ def publish_now(
     worker claimed it first (BUGS #290).
     """
     ensure_publishable(db, sp)
+    if acknowledge_unknown and expected_retry_count is None:
+        # An unversioned acknowledgement can't say which attempt the user checked.
+        raise PublishConflict("This post just changed; reload and try again")
     if expected_retry_count is not None and sp.retry_count != expected_retry_count:
         raise PublishConflict("This post just changed; reload and try again")
     if is_outcome_unknown(sp) and not acknowledge_unknown:

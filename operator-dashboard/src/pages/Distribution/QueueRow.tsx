@@ -42,8 +42,11 @@ interface QueueRowProps {
   /** Platforms a draft can be moved to. */
   platformOptions: string[];
   platformLabel: (platform: string) => string;
-  /** Publish now; `acknowledgeUnknown` re-sends a post that may already be live (BUGS #354). */
-  onPublish: (acknowledgeUnknown?: boolean) => void;
+  /**
+   * Publish now. A confirmed retry of a post that may already be live passes
+   * `acknowledgeUnknown` and the attempt the user saw when the prompt opened (BUGS #354).
+   */
+  onPublish: (confirmed?: { acknowledgeUnknown: boolean; expectedRetryCount: number }) => void;
   /** This row's "Publish now" request is in flight. */
   publishing: boolean;
   /** The message from a failed "Publish now" for this row. */
@@ -92,19 +95,25 @@ export function QueueRow({
   const dontPublishRef = useRef<HTMLButtonElement>(null);
   // A failed post that may already be live: retrying could post it twice.
   const mayBeLive = post.status === 'failed' && post.outcome_unknown === true;
+  // The attempt the user is confirming: taken when the prompt opens, never from a refetch.
+  const [confirmingAttempt, setConfirmingAttempt] = useState<number | null>(null);
+  // Another attempt ran while the prompt was open: their platform check no longer covers it,
+  // so the prompt is shown as closed (the row is back to its normal view).
+  const shownMode: Mode =
+    mode === 'confirmRetry' && confirmingAttempt !== post.retry_count ? 'view' : mode;
   const confirmingBefore = useRef(false);
   const backedOut = useRef(false);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['queue'] });
 
   useEffect(() => {
-    if (mode === 'confirmRetry') dontPublishRef.current?.focus();
+    if (shownMode === 'confirmRetry') dontPublishRef.current?.focus();
     const confirming = mode === 'confirmCancel';
     if (confirming) keepItRef.current?.focus();
     else if (confirmingBefore.current && backedOut.current) cancelTriggerRef.current?.focus();
     if (!confirming) backedOut.current = false;
     confirmingBefore.current = confirming;
-  }, [mode]);
+  }, [mode, shownMode]);
 
   /** Closes the confirmation without cancelling and sends focus back to the trigger. */
   const keepPost = () => {
@@ -241,7 +250,7 @@ export function QueueRow({
             </a>
           )}
         </div>
-        {mode === 'view' && (
+        {shownMode === 'view' && (
           <div className="flex shrink-0 flex-wrap justify-end gap-2">
             {PUBLISHABLE.has(post.status) && (
               <Button
@@ -249,7 +258,14 @@ export function QueueRow({
                 variant="secondary"
                 disabled={publishing}
                 loading={publishing}
-                onClick={mayBeLive ? () => setMode('confirmRetry') : () => onPublish()}
+                onClick={
+                  mayBeLive
+                    ? () => {
+                        setConfirmingAttempt(post.retry_count);
+                        setMode('confirmRetry');
+                      }
+                    : () => onPublish()
+                }
               >
                 {post.status === 'failed' ? 'Try again' : 'Publish now'}
               </Button>
@@ -278,7 +294,7 @@ export function QueueRow({
         )}
       </div>
 
-      {mode === 'confirmCancel' && (
+      {shownMode === 'confirmCancel' && (
         <div
           role="alert"
           onKeyDown={(e) => {
@@ -305,7 +321,7 @@ export function QueueRow({
         </div>
       )}
 
-      {mode === 'confirmRetry' && (
+      {shownMode === 'confirmRetry' && (
         <div
           role="alert"
           onKeyDown={(e) => {
@@ -323,7 +339,8 @@ export function QueueRow({
             loading={publishing}
             onClick={() => {
               setMode('view');
-              onPublish(true);
+              if (confirmingAttempt === null) return;
+              onPublish({ acknowledgeUnknown: true, expectedRetryCount: confirmingAttempt });
             }}
           >
             Publish again
@@ -334,7 +351,7 @@ export function QueueRow({
         </div>
       )}
 
-      {mode === 'edit' && (
+      {shownMode === 'edit' && (
         <form
           className="mt-3 space-y-3 rounded-md border border-neutral-200 p-3 dark:border-neutral-700"
           aria-label={`Edit post ${post.id}`}
