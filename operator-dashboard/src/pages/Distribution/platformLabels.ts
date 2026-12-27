@@ -23,3 +23,15 @@ export function publishFailureText(platform: string): string {
   const name = PLATFORM_LABELS[platform] ?? platform;
   return `Publishing failed on ${name}. Check the connection in Settings \u2192 Connections and try again.`;
 }
+
+/**
+ * The text for a failed post whose create may have gone live anyway (lost response or a
+ * stranded publish): check the platform before retrying, so it isn't posted twice.
+ *
+ * @param platform - Backend platform id; unknown ids are shown as given.
+ * @returns A user-safe warning sentence.
+ */
+export function outcomeUnknownText(platform: string): string {
+  const name = PLATFORM_LABELS[platform] ?? platform;
+  return `This post may have been published on ${name} even though we couldn\u2019t confirm it. Check ${name} before trying again, so it isn\u2019t posted twice.`;
+}

@@ -192,3 +192,50 @@ def test_an_earlier_archive_cycles_cancellations_are_not_requeued(db_session):
     result = data_privacy_service.restore_soft_deleted_client(cl.id, db_session)
     assert _status(db_session, "sp-cycle") == "canceled"
     assert result["scheduled_posts_requeued"] == 0
+
+
+@pytest.mark.parametrize("by_project_only", [False, True])
+@pytest.mark.parametrize("status", ["failed", "pending"])
+def test_publish_now_refuses_an_archived_clients_post(client, db_session, by_project_only, status):
+    """Codex review of 76ee1fd9: archive cancels only pending posts, so a failed post of an
+    archived client stays in the queue with "Try again". A manual publish must refuse it
+    and never reach the publisher."""
+    owner = _user(db_session, f"sp-pn-{status}-{by_project_only}")
+    cl = _mk_client(db_session, owner)
+    project = _mk_project(db_session, owner, cl)
+    sp_id = f"sp-pn-{status}-{int(by_project_only)}"
+    _sp(
+        db_session,
+        owner,
+        cl,
+        project,
+        sp_id,
+        when=_now() - timedelta(minutes=5),
+        status=status,
+        by_project_only=by_project_only,
+    )
+    row = db_session.get(Client, cl.id)
+    row.is_deleted = True
+    row.deleted_at = datetime.utcnow()
+    db_session.commit()
+
+    r = client.post(f"/api/distribution/publish/{sp_id}", headers=_hdr(owner.id))
+
+    assert r.status_code == 409, r.text
+    assert "archived" in r.json()["detail"].lower()
+    assert _status(db_session, sp_id) == status
+
+
+def test_claim_refuses_an_archived_clients_post(db_session):
+    """The claim itself skips archived clients, so an archive that lands between the
+    check and the claim still publishes nothing."""
+    owner = _user(db_session, "sp-claim-arch")
+    cl = _mk_client(db_session, owner)
+    _sp(db_session, owner, cl, None, "sp-claim-arch", when=_now(), status="failed")
+    row = db_session.get(Client, cl.id)
+    row.is_deleted = True
+    row.deleted_at = datetime.utcnow()
+    db_session.commit()
+    sp = db_session.get(ScheduledPost, "sp-claim-arch")
+    assert orchestrator._claim(db_session, sp) is False
+    assert _status(db_session, "sp-claim-arch") == "failed"

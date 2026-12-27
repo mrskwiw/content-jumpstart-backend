@@ -21398,6 +21398,11 @@
             "title": "Is Active",
             "default": true
           },
+          "outcome_unknown": {
+            "type": "boolean",
+            "title": "Outcome Unknown",
+            "default": false
+          },
           "ai_generated": {
             "anyOf": [
               {

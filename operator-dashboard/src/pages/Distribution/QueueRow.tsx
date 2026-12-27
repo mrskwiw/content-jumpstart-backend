@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { distributionApi, ScheduledPost, ScheduleUpdate } from '@/api/distribution';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { charCount, DEFAULT_MAX_CHARS, isPastLocalTime, localInputToIso, toLocalInput } from './queueInput';
-import { publishFailureText } from './platformLabels';
+import { outcomeUnknownText, publishFailureText } from './platformLabels';
 
 const STATUS_VARIANT: Record<string, BadgeProps['variant']> = {
   draft: 'default',
@@ -51,7 +51,7 @@ interface QueueRowProps {
   highlighted?: boolean;
 }
 
-type Mode = 'view' | 'edit' | 'confirmCancel';
+type Mode = 'view' | 'edit' | 'confirmCancel' | 'confirmRetry';
 
 /**
  * One queued post, with its actions: publish now ("Try again" on a failed post, BUGS #351),
@@ -88,12 +88,16 @@ export function QueueRow({
   // when it opens, and back to the "Cancel post" trigger when the user backs out.
   const cancelTriggerRef = useRef<HTMLButtonElement>(null);
   const keepItRef = useRef<HTMLButtonElement>(null);
+  const dontPublishRef = useRef<HTMLButtonElement>(null);
+  // A failed post that may already be live: retrying could post it twice.
+  const mayBeLive = post.status === 'failed' && post.outcome_unknown === true;
   const confirmingBefore = useRef(false);
   const backedOut = useRef(false);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['queue'] });
 
   useEffect(() => {
+    if (mode === 'confirmRetry') dontPublishRef.current?.focus();
     const confirming = mode === 'confirmCancel';
     if (confirming) keepItRef.current?.focus();
     else if (confirmingBefore.current && backedOut.current) cancelTriggerRef.current?.focus();
@@ -206,7 +210,9 @@ export function QueueRow({
             {post.content}
           </p>
           {post.status === 'failed' && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">{publishFailureText(post.platform)}</p>
+            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+              {mayBeLive ? outcomeUnknownText(post.platform) : publishFailureText(post.platform)}
+            </p>
           )}
           {publishError && (
             <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
@@ -242,7 +248,7 @@ export function QueueRow({
                 variant="secondary"
                 disabled={publishing}
                 loading={publishing}
-                onClick={onPublish}
+                onClick={mayBeLive ? () => setMode('confirmRetry') : onPublish}
               >
                 {post.status === 'failed' ? 'Try again' : 'Publish now'}
               </Button>
@@ -294,6 +300,35 @@ export function QueueRow({
           </Button>
           <Button ref={keepItRef} size="sm" variant="secondary" onClick={keepPost}>
             Keep it
+          </Button>
+        </div>
+      )}
+
+      {mode === 'confirmRetry' && (
+        <div
+          role="alert"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setMode('view');
+          }}
+          className="mt-2 flex items-center gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-100"
+        >
+          <span className="flex-1">
+            Did you check {platformLabel(post.platform)}? If the post is already there, publishing
+            again posts it twice.
+          </span>
+          <Button
+            size="sm"
+            variant="danger"
+            loading={publishing}
+            onClick={() => {
+              setMode('view');
+              onPublish();
+            }}
+          >
+            Publish again
+          </Button>
+          <Button ref={dontPublishRef} size="sm" variant="secondary" onClick={() => setMode('view')}>
+            Don&apos;t publish
           </Button>
         </div>
       )}

@@ -902,7 +902,9 @@ def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
     if expected_status not in _CLAIMABLE_STATUSES:  # already posting/posted: never re-claim
         return False
     q = db.query(ScheduledPost).filter(
-        ScheduledPost.id == sp.id, ScheduledPost.status == expected_status
+        ScheduledPost.id == sp.id,
+        ScheduledPost.status == expected_status,
+        ~_of_archived_client(),  # an archive landing after ensure_publishable still wins
     )
     if cron:
         q = q.filter(ScheduledPost.scheduled_for <= _now())
@@ -971,6 +973,9 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
     else:
         sp.status = "failed"
         sp.error_message = result.error
+        if result.outcome_unknown and not str(result.error or "").startswith(_OUTCOME_UNKNOWN_LEAD):
+            # The queue reads this lead to warn before a manual retry (is_outcome_unknown).
+            sp.error_message = f"{_OUTCOME_UNKNOWN_LEAD}: {result.error or 'no response'}"
         sp.retry_count += 1
         if result.outcome_unknown and sp.retry_count < MAX_RETRIES:
             # The create was sent and may have gone live (BUGS #292): exhaust the retry
@@ -1003,6 +1008,11 @@ def ensure_publishable(db: Session, sp: ScheduledPost) -> None:
         raise PublishConflict("Already posted")
     if sp.status not in _CLAIMABLE_STATUSES:
         raise PublishConflict(f"A {sp.status} post can't be published")
+    archived = (
+        db.query(ScheduledPost.id).filter(ScheduledPost.id == sp.id, _of_archived_client()).first()
+    )
+    if archived is not None:
+        raise PublishConflict("This post's client is archived. Restore the client to publish it.")
 
 
 def _lost_claim_message(sp: ScheduledPost) -> str:
@@ -1026,30 +1036,35 @@ def publish_now(db: Session, sp: ScheduledPost) -> ScheduledPost:
     return _send_claimed(db, sp)
 
 
+def _of_archived_client():
+    """SQL clause: the post's client, or its project's client, is archived (BUGS #343).
+
+    The scheduler and every manual publish exclude these posts.
+    """
+    from sqlalchemy import and_, exists, or_
+
+    from backend.models.client import Client
+    from backend.models.project import Project
+
+    return or_(
+        exists().where(and_(Client.id == ScheduledPost.client_id, Client.is_deleted.is_(True))),
+        exists().where(
+            and_(
+                Project.id == ScheduledPost.project_id,
+                Client.id == Project.client_id,
+                Client.is_deleted.is_(True),
+            )
+        ),
+    )
+
+
 def _due_query(db: Session, statuses):
     """Scheduled posts in ``statuses`` that the scheduler may publish.
 
     Posts of an archived client are skipped (BUGS #343, defense in depth: the archive
     also cancels them), whether the post names the client or only one of its projects.
     """
-    from sqlalchemy import and_, exists
-
-    from backend.models.client import Client
-    from backend.models.project import Project
-
-    archived_client = exists().where(
-        and_(Client.id == ScheduledPost.client_id, Client.is_deleted.is_(True))
-    )
-    archived_project_client = exists().where(
-        and_(
-            Project.id == ScheduledPost.project_id,
-            Client.id == Project.client_id,
-            Client.is_deleted.is_(True),
-        )
-    )
-    q = db.query(ScheduledPost).filter(
-        ScheduledPost.status.in_(statuses), ~archived_client, ~archived_project_client
-    )
+    q = db.query(ScheduledPost).filter(ScheduledPost.status.in_(statuses), ~_of_archived_client())
     # Row-lock on Postgres so concurrent cron ticks skip each other's rows. The locks end at
     # the first commit (the first claim); _claim's conditional UPDATE is the real guard.
     if db.bind is not None and db.bind.dialect.name == "postgresql":
@@ -1062,6 +1077,23 @@ RETRY_WINDOW = timedelta(hours=24)
 
 #: Start of the reason ``fail_stale_posting`` writes; marks the rows that sweep failed.
 _STALE_REASON_PREFIX = "Publishing was interrupted and its outcome is unknown"
+
+#: Lead of every "the create was sent, the outcome is unknown" failure (publishers.py writes
+#: it; ``_send_claimed`` adds it when a publisher didn't).
+_OUTCOME_UNKNOWN_LEAD = "Outcome unknown"
+
+
+def is_outcome_unknown(sp: ScheduledPost) -> bool:
+    """Whether a failed post may have gone live anyway (lost response or stranded publish).
+
+    The queue asks the user to check the platform before retrying these, so a manual
+    "Try again" doesn't post twice.
+    """
+    if sp.status != "failed":
+        return False
+    msg = str(sp.error_message or "")
+    return msg.startswith(_OUTCOME_UNKNOWN_LEAD) or msg.startswith(_STALE_REASON_PREFIX)
+
 
 #: How long a publish may hold its claim before the row counts as stranded (BUGS #293).
 #: Far above a real publish (a few 30-60s HTTP calls plus LinkedIn's 14s of image retries),

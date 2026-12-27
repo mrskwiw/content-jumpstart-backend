@@ -126,6 +126,9 @@ class ScheduledPostOut(BaseModel):
     # is_active=False has exhausted retries — lets the calendar distinguish "will retry" from
     # "gave up" without reimplementing the retry policy. See Decision #220.
     is_active: bool = True
+    # Server-computed: a failed post whose create may have gone live anyway (lost response or
+    # stranded publish). The queue asks the user to check the platform before retrying it.
+    outcome_unknown: bool = False
     # COMPLIANCE-01: the stored free-text checkbox, and whether this post WILL be disclosed
     # as AI-generated when published (server-computed; the rule lives in disclosure.py).
     ai_generated: Optional[bool] = None
@@ -148,6 +151,7 @@ def _post_out(
     ``will_disclose`` precomputed in bulk (orchestrator.disclosure_for_many) to avoid N+1."""
     out = ScheduledPostOut.model_validate(sp)
     out.is_active = orchestrator.scheduled_post_is_active(sp)
+    out.outcome_unknown = orchestrator.is_outcome_unknown(sp)
     out.has_media = bool(sp.media_url)
     out.warnings = list(getattr(sp, "schedule_warnings", []))
     out.will_disclose = orchestrator._disclose(db, sp) if will_disclose is None else will_disclose

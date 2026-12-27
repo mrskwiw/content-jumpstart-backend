@@ -311,3 +311,47 @@ def test_outcome_unknown_keeps_a_higher_retry_count(db_session, monkeypatch):
     monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _FixedPublisher(_unknown()))
     orchestrator._publish(db_session, sp)
     assert sp.retry_count == 6
+
+
+def test_outcome_unknown_post_is_flagged_for_the_queue(db_session, monkeypatch):
+    """Codex review of 76ee1fd9: the queue's "Try again" must know a failed post may be
+    live, so the row can ask the user to check the platform first."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _FixedPublisher(_unknown()))
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert orchestrator.is_outcome_unknown(sp) is True
+
+
+def test_outcome_unknown_without_the_lead_is_still_flagged(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    bare = pub.PublishResult(success=False, error="read timed out", outcome_unknown=True)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _FixedPublisher(bare))
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert orchestrator.is_outcome_unknown(sp) is True
+    assert "read timed out" in sp.error_message
+
+
+def test_ordinary_failure_is_not_flagged(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    plain = pub.PublishResult(success=False, error="HTTP 401", retryable=False)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: _FixedPublisher(plain))
+    orchestrator._publish(db_session, sp)
+    db_session.refresh(sp)
+    assert orchestrator.is_outcome_unknown(sp) is False
+
+
+def test_stale_sweep_failure_is_flagged(db_session):
+    _user(db_session)
+    sp = _sp(db_session)
+    sp.status = "failed"
+    sp.error_message = orchestrator._STALE_REASON_PREFIX + " - check LinkedIn first."
+    db_session.commit()
+    assert orchestrator.is_outcome_unknown(sp) is True

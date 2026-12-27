@@ -22,6 +22,9 @@ export interface ScheduledPost {
   // Server-computed: whether the worker will still act on this post. A failed post with
   // is_active=false has exhausted its retries (retry cap or 24h window). See Decision #220.
   is_active: boolean;
+  // Server-computed: a failed post whose create may have gone live anyway (lost response or
+  // stranded publish). The queue asks the user to check the platform before retrying it.
+  outcome_unknown?: boolean;
   // COMPLIANCE-01: the free-text "AI-generated" checkbox as stored (null = unanswered,
   // treated as AI), and whether the post WILL be disclosed when published.
   ai_generated?: boolean | null;

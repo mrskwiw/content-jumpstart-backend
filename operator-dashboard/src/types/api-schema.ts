@@ -9023,6 +9023,11 @@ export interface components {
              * @default true
              */
             is_active: boolean;
+            /**
+             * Outcome Unknown
+             * @default false
+             */
+            outcome_unknown: boolean;
             /** Ai Generated */
             ai_generated?: boolean | null;
             /**

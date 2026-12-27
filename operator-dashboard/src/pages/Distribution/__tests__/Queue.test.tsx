@@ -381,6 +381,25 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     await waitFor(() => expect(dist.publishNow).toHaveBeenCalledWith(failed.id));
   });
 
+  it('asks before retrying a failed post that may already be live (Codex review of 76ee1fd9)', async () => {
+    const unknown = pendingPost({ status: 'failed', platform: 'linkedin', outcome_unknown: true });
+    dist.queue.mockResolvedValue([unknown] as never);
+    dist.publishNow.mockResolvedValue(pendingPost({ status: 'posted' }) as never);
+    renderWithProviders(<Queue />);
+    expect(await screen.findByText(/may have been published on LinkedIn/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Check the connection in Settings/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^try again$/i }));
+    expect(dist.publishNow).not.toHaveBeenCalled();
+    const keep = await screen.findByRole('button', { name: /don.t publish/i });
+    await waitFor(() => expect(keep).toHaveFocus());
+    fireEvent.click(keep);
+    expect(screen.queryByRole('button', { name: /publish again/i })).not.toBeInTheDocument();
+    expect(dist.publishNow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^try again$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /publish again/i }));
+    await waitFor(() => expect(dist.publishNow).toHaveBeenCalledWith(unknown.id));
+  });
+
   it('offers no publish action on a posted post', async () => {
     dist.queue.mockResolvedValue([pendingPost({ status: 'posted' })] as never);
     renderWithProviders(<Queue />);
