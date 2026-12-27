@@ -37,6 +37,11 @@ export default function Connections() {
     onSuccess: (url) => {
       window.location.href = url;
     },
+    // A failed start must never look like a dead button (#356).
+    onError: (error: unknown, platform) =>
+      toast.error(
+        failureMessage(`Couldn't start connecting ${PLATFORM_LABELS[platform] ?? platform}`, error),
+      ),
   });
 
   const remove = useMutation({
@@ -117,6 +122,15 @@ export default function Connections() {
         </span>
       </div>
 
+      {status.data && platforms.length > 0 && configured.size === 0 && (
+        <Alert>
+          <AlertDescription>
+            No sign-in platforms are set up on this server yet, so their cards below can&apos;t be
+            connected. You can still connect Bluesky below with an app password.
+          </AlertDescription>
+        </Alert>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {platforms.map((platform) => {
           const canConnect = configured.has(platform);
@@ -150,7 +164,7 @@ export default function Connections() {
                 </div>
                 <CardDescription>
                   {!canConnect
-                    ? 'Set this platform’s app credentials on the server to enable it.'
+                    ? `${PLATFORM_LABELS[platform] ?? platform} isn’t set up on this server yet, so it can’t be connected. The server needs this platform’s app credentials.`
                     : scopeCred
                       ? active
                         ? `${clientName(connectClientId || null)} is connected — re-auth to refresh the token.`
@@ -170,7 +184,7 @@ export default function Connections() {
                     startConnect.mutate(platform);
                   }}
                 >
-                  {scopeCred ? 'Reconnect' : 'Connect'}
+                  {!canConnect ? 'Not set up' : scopeCred ? 'Reconnect' : 'Connect'}
                 </Button>
               </CardContent>
             </Card>
@@ -346,10 +360,16 @@ function BlueskyConnect({ clientId, clientLabel }: { clientId: string; clientLab
             disabled={!canSubmit}
             loading={connect.isPending}
             onClick={connectOnce}
+            aria-describedby={canSubmit ? undefined : 'bsky-connect-hint'}
           >
             Connect
           </Button>
         </div>
+        {!canSubmit && (
+          <p id="bsky-connect-hint" className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            Enter your handle and app password to connect.
+          </p>
+        )}
         {connect.isError && (
           <p className="mt-2 text-xs text-red-600 dark:text-red-400">
             {getApiErrorMessage(

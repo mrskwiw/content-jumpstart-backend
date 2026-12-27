@@ -176,6 +176,69 @@ describe('Distribution Connections — per-client OAuth (MULTICLIENT-01)', () =>
   });
 });
 
+describe('A connect click always has a visible effect (#356)', () => {
+  const { toast } = jest.requireMock('sonner') as { toast: { error: jest.Mock } };
+  beforeEach(() => {
+    jest.clearAllMocks();
+    dist.listCredentials.mockResolvedValue([]);
+    clients.list.mockResolvedValue([]);
+  });
+
+  it('an unconfigured platform says it is not set up instead of showing a dead Connect', async () => {
+    dist.oauthStatus.mockResolvedValue({ all: ['linkedin', 'twitter'], configured: ['linkedin'] });
+    const { wrapper } = renderWithProviders();
+    render(<Connections />, { wrapper });
+
+    const notSetUp = await screen.findByRole('button', { name: 'Not set up' });
+    expect(notSetUp).toBeDisabled();
+    // Only the configured platform (LinkedIn) and Bluesky offer a "Connect" button.
+    expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(2);
+    expect(screen.getByText(/Twitter \/ X isn.t set up on this server yet/i)).toBeInTheDocument();
+  });
+
+  it('says so up front when no OAuth platform is set up, and points to Bluesky', async () => {
+    dist.oauthStatus.mockResolvedValue({ all: ['linkedin', 'twitter'], configured: [] });
+    const { wrapper } = renderWithProviders();
+    render(<Connections />, { wrapper });
+
+    expect(
+      await screen.findByText(/no sign-in platforms are set up on this server yet/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/you can still connect bluesky below/i)).toBeInTheDocument();
+  });
+
+  it('a failed OAuth start shows an error instead of nothing', async () => {
+    dist.oauthStatus.mockResolvedValue({ all: ['linkedin'], configured: ['linkedin'] });
+    dist.oauthStart.mockRejectedValue({
+      response: { status: 400, data: { detail: 'linkedin OAuth is not configured on this server' } },
+    });
+    const { wrapper } = renderWithProviders();
+    render(<Connections />, { wrapper });
+
+    // Wait for the LinkedIn card (Bluesky's disabled Connect renders before status loads).
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Connect' })[0]);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(String(toast.error.mock.calls[0][0])).toMatch(/couldn.t start connecting linkedin/i);
+  });
+
+  it('the Bluesky form says what it needs while Connect is disabled', async () => {
+    dist.oauthStatus.mockResolvedValue({ all: [], configured: [] });
+    const { wrapper } = renderWithProviders();
+    render(<Connections />, { wrapper });
+
+    const hint = await screen.findByText(/enter your handle and app password to connect/i);
+    const grid = screen.getByLabelText(/app password/i).closest('div.grid') as HTMLElement;
+    const btn = within(grid).getByRole('button', { name: 'Connect' });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('aria-describedby', hint.id);
+
+    fireEvent.change(screen.getByLabelText('Handle'), { target: { value: 'me.bsky.social' } });
+    fireEvent.change(screen.getByLabelText('App password'), { target: { value: 'pw' } });
+    expect(screen.queryByText(/enter your handle and app password to connect/i)).toBeNull();
+  });
+});
+
 describe('Bluesky Connect (#341)', () => {
   const { toast } = jest.requireMock('sonner') as { toast: { error: jest.Mock } };
   beforeEach(() => {
