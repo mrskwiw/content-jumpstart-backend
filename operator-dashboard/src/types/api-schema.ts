@@ -3010,6 +3010,8 @@ export interface paths {
          *     when another worker claims it first), or not pending/failed. A post stranded in
          *     publishing is marked failed instead, with a 409 saying to check the platform first.
          *     A failed post that may already be live needs ``?acknowledge_unknown=true`` (BUGS #354).
+         *     ``expected_retry_count`` (the row's ``retry_count`` the caller saw) makes it a 409 if
+         *     another attempt ran since.
          */
         post: operations["publish_now_api_distribution_publish__scheduled_post_id__post"];
         delete?: never;
@@ -14044,6 +14046,7 @@ export interface operations {
         parameters: {
             query?: {
                 acknowledge_unknown?: boolean;
+                expected_retry_count?: number | null;
             };
             header?: never;
             path: {

@@ -137,10 +137,23 @@ export default function Queue() {
   });
 
   const publishNow = useMutation({
-    mutationFn: ({ id, acknowledgeUnknown }: { id: string; acknowledgeUnknown: boolean }) =>
-      acknowledgeUnknown
-        ? distributionApi.publishNow(id, { acknowledgeUnknown: true })
-        : distributionApi.publishNow(id),
+    mutationFn: ({
+      id,
+      acknowledgeUnknown,
+      expectedRetryCount,
+    }: {
+      id: string;
+      acknowledgeUnknown: boolean;
+      expectedRetryCount: number;
+    }) =>
+      // The row's attempt version goes along, so a stale tab or a replayed confirmation
+      // gets a 409 instead of a second send (BUGS #354).
+      distributionApi.publishNow(
+        id,
+        acknowledgeUnknown
+          ? { acknowledgeUnknown: true, expectedRetryCount }
+          : { expectedRetryCount },
+      ),
     // The endpoint answers 200 even when the platform send failed (status "failed"), so the
     // toast follows the returned post's status, not the HTTP code.
     onSuccess: (post) => {
@@ -397,7 +410,11 @@ export default function Queue() {
                   onPublish={(acknowledgeUnknown = false) => {
                     if (publishInFlight.current) return;
                     publishInFlight.current = true;
-                    publishNow.mutate({ id: post.id, acknowledgeUnknown });
+                    publishNow.mutate({
+                      id: post.id,
+                      acknowledgeUnknown,
+                      expectedRetryCount: post.retry_count,
+                    });
                   }}
                   publishError={
                     publishNow.isError && publishNow.variables?.id === post.id

@@ -904,6 +904,9 @@ def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
     q = db.query(ScheduledPost).filter(
         ScheduledPost.id == sp.id,
         ScheduledPost.status == expected_status,
+        # retry_count is the row's attempt version: every attempt changes it, so a retry
+        # another worker ran (and recorded) since this row was read wins.
+        ScheduledPost.retry_count == sp.retry_count,
         ~_of_archived_client(),  # an archive landing after ensure_publishable still wins
     )
     if cron:
@@ -1033,19 +1036,28 @@ def _lost_claim_message(sp: ScheduledPost) -> str:
 
 
 def publish_now(
-    db: Session, sp: ScheduledPost, *, acknowledge_unknown: bool = False
+    db: Session,
+    sp: ScheduledPost,
+    *,
+    acknowledge_unknown: bool = False,
+    expected_retry_count: Optional[int] = None,
 ) -> ScheduledPost:
     """Immediately publish a scheduled post (ownership enforced by the router).
 
     A failed post whose last create may have gone live (:func:`is_outcome_unknown`) is
     re-sent only with ``acknowledge_unknown=True``: the user said they checked the platform
     (BUGS #354). The check runs on the row as loaded now, so a stale queue tab can't skip it.
+    ``expected_retry_count`` is the attempt the caller saw (the queue sends the row's
+    ``retry_count``): if another attempt ran since, the request is refused, so a confirmation
+    can't be replayed after a later uncertain publish. ``_claim`` re-checks it atomically.
 
     Raises :class:`PublishConflict` when the post can't be published (see
     :func:`ensure_publishable`), may already be live and wasn't acknowledged, or another
     worker claimed it first (BUGS #290).
     """
     ensure_publishable(db, sp)
+    if expected_retry_count is not None and sp.retry_count != expected_retry_count:
+        raise PublishConflict("This post just changed; reload and try again")
     if is_outcome_unknown(sp) and not acknowledge_unknown:
         where = _platform_label(sp.platform)
         raise PublishConflict(
@@ -1174,7 +1186,9 @@ def fail_stale_posting(
                     ScheduledPost.error_message: reason,
                     ScheduledPost.retry_count: case(
                         (ScheduledPost.retry_count < MAX_RETRIES, MAX_RETRIES),
-                        else_=ScheduledPost.retry_count,
+                        # Past the cap still counts the attempt: retry_count is the row's
+                        # attempt version (publish_now's expected_retry_count).
+                        else_=ScheduledPost.retry_count + 1,
                     ),
                 },
                 synchronize_session=False,

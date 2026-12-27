@@ -419,3 +419,70 @@ def test_cron_claim_rechecks_the_retry_window(db_session):
     sp.scheduled_for = datetime.now(timezone.utc) - orchestrator.RETRY_WINDOW - timedelta(hours=1)
     db_session.commit()
     assert orchestrator._claim(db_session, sp, cron=True) is False
+
+
+def test_claim_loses_when_another_attempt_ran_since_the_row_was_read(db_session):
+    """Codex review of 149bd037: the claim compares the attempt it read, so a retry that
+    another worker ran (and recorded) between the check and the claim wins."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    sp.status = "failed"
+    sp.retry_count = 1
+    db_session.commit()
+    db_session.query(ScheduledPost).filter(ScheduledPost.id == sp.id).update(
+        {ScheduledPost.retry_count: 2}, synchronize_session=False
+    )
+    db_session.commit()
+    assert orchestrator._claim(db_session, sp) is False
+
+
+def test_publish_now_refuses_a_stale_attempt(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    sp = _failed_unknown(db_session)
+    fake = _FixedPublisher(pub.PublishResult(success=True, platform_post_id="x"))
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+    with pytest.raises(orchestrator.PublishConflict, match="just changed"):
+        orchestrator.publish_now(
+            db_session,
+            sp,
+            acknowledge_unknown=True,
+            expected_retry_count=orchestrator.MAX_RETRIES - 1,
+        )
+    assert fake.calls == 0
+
+
+def test_a_replayed_confirmation_is_refused(db_session, monkeypatch):
+    """Two tabs confirm the same failed attempt; the first retry's outcome is unknown again.
+    The second confirmation refers to the old platform check and must not send."""
+    db_session.expire_on_commit = False
+    sp = _failed_unknown(db_session)
+    seen = sp.retry_count
+    fake = _FixedPublisher(_unknown())
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: fake)
+    orchestrator.publish_now(db_session, sp, acknowledge_unknown=True, expected_retry_count=seen)
+    assert fake.calls == 1
+    db_session.refresh(sp)
+    assert sp.retry_count > seen
+    with pytest.raises(orchestrator.PublishConflict):
+        orchestrator.publish_now(
+            db_session, sp, acknowledge_unknown=True, expected_retry_count=seen
+        )
+    assert fake.calls == 1
+
+
+def test_stale_sweep_counts_an_attempt_past_the_cap(db_session):
+    """Every attempt changes retry_count, the queue's version of a failed post."""
+    from datetime import timedelta
+
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session)
+    sp.status = "posting"
+    sp.retry_count = orchestrator.MAX_RETRIES + 1
+    sp.claimed_at = datetime.now(timezone.utc) - orchestrator.POSTING_LEASE - timedelta(minutes=1)
+    db_session.commit()
+    orchestrator.fail_stale_posting(db_session, only_id=str(sp.id))
+    db_session.refresh(sp)
+    assert sp.status == "failed"
+    assert sp.retry_count == orchestrator.MAX_RETRIES + 2

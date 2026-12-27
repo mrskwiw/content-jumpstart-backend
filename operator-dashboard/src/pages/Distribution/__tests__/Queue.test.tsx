@@ -370,7 +370,7 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
   });
 
   it('offers Try again on a failed post, which publishes it now (BUGS #351)', async () => {
-    const failed = pendingPost({ status: 'failed', platform: 'bluesky' });
+    const failed = pendingPost({ status: 'failed', platform: 'bluesky', retry_count: 3 });
     dist.queue.mockResolvedValue([failed] as never);
     dist.publishNow.mockResolvedValue(pendingPost({ status: 'posted' }) as never);
     renderWithProviders(<Queue />);
@@ -378,11 +378,11 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     expect(screen.queryByRole('button', { name: /publish now/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /cancel post/i })).toBeInTheDocument();
     fireEvent.click(retry);
-    await waitFor(() => expect(dist.publishNow).toHaveBeenCalledWith(failed.id));
+    await waitFor(() => expect(dist.publishNow).toHaveBeenCalledWith(failed.id, { expectedRetryCount: 3 }));
   });
 
   it('asks before retrying a failed post that may already be live (Codex review of 76ee1fd9)', async () => {
-    const unknown = pendingPost({ status: 'failed', platform: 'linkedin', outcome_unknown: true });
+    const unknown = pendingPost({ status: 'failed', platform: 'linkedin', outcome_unknown: true, retry_count: 4 });
     dist.queue.mockResolvedValue([unknown] as never);
     dist.publishNow.mockResolvedValue(pendingPost({ status: 'posted' }) as never);
     renderWithProviders(<Queue />);
@@ -398,7 +398,7 @@ describe('Distribution Queue: duplicate submits (BUGS #308)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^try again$/i }));
     fireEvent.click(await screen.findByRole('button', { name: /publish again/i }));
     await waitFor(() =>
-      expect(dist.publishNow).toHaveBeenCalledWith(unknown.id, { acknowledgeUnknown: true }),
+      expect(dist.publishNow).toHaveBeenCalledWith(unknown.id, { acknowledgeUnknown: true, expectedRetryCount: 4 }),
     );
   });
 

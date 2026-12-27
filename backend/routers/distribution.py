@@ -537,6 +537,7 @@ def list_queue(
 def publish_now(
     scheduled_post_id: str,
     acknowledge_unknown: bool = False,
+    expected_retry_count: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -546,6 +547,8 @@ def publish_now(
     when another worker claims it first), or not pending/failed. A post stranded in
     publishing is marked failed instead, with a 409 saying to check the platform first.
     A failed post that may already be live needs ``?acknowledge_unknown=true`` (BUGS #354).
+    ``expected_retry_count`` (the row's ``retry_count`` the caller saw) makes it a 409 if
+    another attempt ran since.
     """
     sp = (
         db.query(ScheduledPost)
@@ -558,7 +561,12 @@ def publish_now(
     if not sp:
         raise HTTPException(status_code=404, detail="Scheduled post not found")
     try:
-        published = orchestrator.publish_now(db, sp, acknowledge_unknown=acknowledge_unknown)
+        published = orchestrator.publish_now(
+            db,
+            sp,
+            acknowledge_unknown=acknowledge_unknown,
+            expected_retry_count=expected_retry_count,
+        )
     except orchestrator.PublishConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
     return _post_out(published, db)

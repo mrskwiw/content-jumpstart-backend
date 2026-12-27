@@ -151,14 +151,20 @@ export const distributionApi = {
   },
   async publishNow(
     id: string,
-    options?: { acknowledgeUnknown?: boolean },
+    options?: { acknowledgeUnknown?: boolean; expectedRetryCount?: number },
   ): Promise<ScheduledPost> {
     // acknowledgeUnknown: the user checked the platform, so re-send a post that may already
     // be live (BUGS #354). Without it the server answers 409 for such a post.
+    // expectedRetryCount: the attempt the row showed; a 409 if another attempt ran since.
+    const params: Record<string, string | number | boolean> = {};
+    if (options?.acknowledgeUnknown) params.acknowledge_unknown = true;
+    if (options?.expectedRetryCount !== undefined) {
+      params.expected_retry_count = options.expectedRetryCount;
+    }
     const { data } = await apiClient.post<ScheduledPost>(
       `/api/distribution/publish/${id}`,
       undefined,
-      options?.acknowledgeUnknown ? { params: { acknowledge_unknown: true } } : undefined,
+      Object.keys(params).length ? { params } : undefined,
     );
     return data;
   },
