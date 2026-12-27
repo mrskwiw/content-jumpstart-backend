@@ -29,7 +29,6 @@ from backend.models.distribution import (
 from backend.services.distribution import disclosure
 from backend.services.distribution.oauth import ensure_fresh_token
 from backend.services.distribution.publishers import (
-    PublishResult,
     dry_run_enabled,
     escape_little_text,
     get_publisher,
@@ -839,9 +838,12 @@ def _linked_alt_text(db: Session, sp: ScheduledPost) -> Optional[str]:
 _CLAIMABLE_STATUSES = frozenset({"pending", "failed"})
 
 
-def _fail_before_send(db: Session, sp: ScheduledPost, token: Optional[str], reason: str) -> None:
-    """Record a pre-send failure (nothing was sent) for the current claim, and commit."""
-    _record_outcome(
+def _fail_before_send(db: Session, sp: ScheduledPost, token: Optional[str], reason: str) -> Any:
+    """Record a pre-send failure (nothing was sent) for the current claim, and commit.
+
+    Returns ``None`` (recorded: alert it) or ``_ABORTED`` (superseded: nothing recorded).
+    """
+    applied = _record_outcome(
         db,
         sp,
         token,
@@ -849,18 +851,18 @@ def _fail_before_send(db: Session, sp: ScheduledPost, token: Optional[str], reas
     )
     db.commit()
     db.refresh(sp)
+    return None if applied else _ABORTED
 
 
-def _prepare_and_send(
-    db: Session, sp: ScheduledPost, claim_token: Optional[str]
-) -> Optional[tuple[str, PublishResult]]:
+def _prepare_and_send(db: Session, sp: ScheduledPost, claim_token: Optional[str]) -> Any:
     """Run every pre-send step for a claimed post, then send it.
 
     ``claim_token`` is this claim's ``claim_id``: a pre-send failure is recorded only while the
     claim is current (``_record_outcome``, BUGS #355).
 
-    Returns the content sent and the publisher's result, or None when a pre-send check
-    failed the post (already recorded and committed)."""
+    Returns the content sent and the publisher's result; ``None`` when a pre-send check
+    failed the post (recorded and committed: alert it); or ``_ABORTED`` when this claim was
+    superseded (nothing sent, nothing recorded, no alert)."""
     # Resolve the exact payload first (UTM tagging adds characters), then gate THAT —
     # a tweet near 280 chars could tip over once links are tagged, so the gate must
     # see what is actually sent, not the authored text.
@@ -874,16 +876,14 @@ def _prepare_and_send(
     try:
         _gate_compliance(sp.platform, content_to_publish)
     except ValueError as e:
-        _fail_before_send(db, sp, claim_token, str(e))
-        return None
+        return _fail_before_send(db, sp, claim_token, str(e))
 
     cred = _load_credential(db, sp.user_id, sp.platform, sp.client_id)
     can_dry_run = sp.platform == "stub" or dry_run_enabled()
     if cred is None and not can_dry_run:
-        _fail_before_send(
+        return _fail_before_send(
             db, sp, claim_token, f"No active credential connected for '{sp.platform}'"
         )
-        return None
 
     # Refresh the token first if it's expiring and a refresh path exists; falls
     # back to the current token otherwise (the live call surfaces any auth error).
@@ -897,9 +897,13 @@ def _prepare_and_send(
     try:
         media_url = _resolve_media_ref(db, sp)
     except ValueError as e:
-        _fail_before_send(db, sp, claim_token, str(e))
-        return None
+        return _fail_before_send(db, sp, claim_token, str(e))
 
+    # The pre-send steps can take a while (token refresh, signing the image): if another
+    # worker took the post over meanwhile, send nothing (BUGS #355).
+    if not _still_claimed(db, sp.id, claim_token):
+        logger.warning("Scheduled post %s was taken over before sending; not sent", sp.id)
+        return _ABORTED
     return content_to_publish, publisher.publish(
         content_to_publish,
         media_url,
@@ -941,6 +945,7 @@ def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
         # another worker ran (and recorded) since this row was read wins.
         ScheduledPost.retry_count == sp.retry_count,
         ~_of_archived_client(),  # an archive landing after ensure_publishable still wins
+        ~_has_published_ledger_row(),  # a late success already put it live (BUGS #355)
     )
     if cron:
         q = q.filter(ScheduledPost.scheduled_for <= _now())
@@ -952,18 +957,44 @@ def _claim(db: Session, sp: ScheduledPost, *, cron: bool = False) -> bool:
                 ScheduledPost.retry_count < MAX_RETRIES,
                 ScheduledPost.scheduled_for >= _now() - RETRY_WINDOW,
             )
+    # BUGS #355: this claim's token; every outcome write requires it. Kept in memory on
+    # ``sp`` (like ``schedule_warnings``), never read back from the row: if another worker
+    # took the post over before the refresh below, the row would show *its* token.
+    token = _uuid()
     claimed = q.update(
         {
             ScheduledPost.status: "posting",
             ScheduledPost.claimed_at: _now(),
-            # BUGS #355: this claim's token; every outcome write requires it.
-            ScheduledPost.claim_id: _uuid(),
+            ScheduledPost.claim_id: token,
         },
         synchronize_session=False,
     )
     db.commit()
     db.refresh(sp)
+    sp._claim_token = token if claimed == 1 else None  # type: ignore[attr-defined]
     return claimed == 1
+
+
+def _has_published_ledger_row():
+    """SQL clause: a ``posted_content`` row records this scheduled post as published."""
+    from sqlalchemy import exists
+
+    return exists().where(PostedContent.scheduled_post_id == ScheduledPost.id)
+
+
+def _still_claimed(db: Session, sp_id: Any, claim_token: Optional[str]) -> bool:
+    """Whether the row is still ``posting`` under ``claim_token`` (checked right before a send)."""
+    row = (
+        db.query(ScheduledPost.status, ScheduledPost.claim_id)
+        .filter(ScheduledPost.id == sp_id)
+        .first()
+    )
+    return row is not None and row[0] == "posting" and row[1] == claim_token
+
+
+#: ``_prepare_and_send`` result: this claim was superseded, so nothing was sent and nothing
+#: recorded. No alert.
+_ABORTED = object()
 
 
 #: Statuses a success may replace: a live post is recorded even over a later cancel.
@@ -979,6 +1010,7 @@ def _record_outcome(
     count_attempt: bool = True,
     exhaust_retries: bool = False,
     over: frozenset[str] = frozenset({"posting", "failed"}),
+    live: bool = False,
 ) -> bool:
     """Write a claimed post's outcome, only while ``token`` is still its claim (BUGS #355).
 
@@ -993,6 +1025,9 @@ def _record_outcome(
 
     ``over`` is the statuses the write may replace: a failure never undoes a cancel the user
     made after the sweep; a success (the post is live) passes ``_LIVE_OVER`` to record it.
+    ``live=True`` (a success) also lands over a ``failed``/``canceled`` row a newer claim
+    finished: the post is live, so the row says posted (with its link) and is never re-sent.
+    It never replaces a newer claim still ``posting``, nor a ``posted`` row.
 
     Any unflushed change on ``sp`` is discarded first. Returns whether the write applied;
     ``sp`` is refreshed either way. The caller commits.
@@ -1006,12 +1041,17 @@ def _record_outcome(
         update[ScheduledPost.retry_count] = (
             case((bumped < MAX_RETRIES, MAX_RETRIES), else_=bumped) if exhaust_retries else bumped
         )
+    from sqlalchemy import and_, or_
+
     mine = (
         ScheduledPost.claim_id == token if token is not None else ScheduledPost.claim_id.is_(None)
     )
+    allowed = and_(mine, ScheduledPost.status.in_(over))
+    if live:
+        allowed = or_(allowed, ScheduledPost.status.in_(("failed", "canceled")))
     applied = (
         db.query(ScheduledPost)
-        .filter(ScheduledPost.id == sp.id, mine, ScheduledPost.status.in_(over))
+        .filter(ScheduledPost.id == sp.id, allowed)
         .update(update, synchronize_session=False)
     ) == 1
     if not applied:
@@ -1042,7 +1082,7 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
     # a retry that posts it twice.
     # This claim's token, read before anything can refresh ``sp`` from the database
     # (a refresh after a takeover would hand us the newer claim's token).
-    claim_token = sp.claim_id
+    claim_token = getattr(sp, "_claim_token", None) or sp.claim_id
     try:
         sent = _prepare_and_send(db, sp, claim_token)
     except Exception:
@@ -1061,6 +1101,8 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
         db.refresh(sp)
         if applied:
             notify_publish_outcome(db, sp, automatic=automatic, outcome_unknown=False)
+        return sp
+    if sent is _ABORTED:
         return sp
     if sent is None:
         # A pre-send check failed the post and committed it (_prepare_and_send).
@@ -1084,6 +1126,7 @@ def _send_claimed(db: Session, sp: ScheduledPost, *, automatic: bool = False) ->
             },
             count_attempt=False,
             over=_LIVE_OVER,
+            live=True,
         )
         # The post is live either way: record it (the duplicate guard reads this ledger),
         # even when a newer claim owns the row and keeps its own outcome.
@@ -1141,6 +1184,13 @@ def ensure_publishable(db: Session, sp: ScheduledPost) -> None:
         raise PublishConflict("Already posted")
     if sp.status not in _CLAIMABLE_STATUSES:
         raise PublishConflict(f"A {sp.status} post can't be published")
+    live = (
+        db.query(ScheduledPost.id)
+        .filter(ScheduledPost.id == sp.id, _has_published_ledger_row())
+        .first()
+    )
+    if live is not None:
+        raise PublishConflict("Already posted")
     archived = (
         db.query(ScheduledPost.id).filter(ScheduledPost.id == sp.id, _of_archived_client()).first()
     )

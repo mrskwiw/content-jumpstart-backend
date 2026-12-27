@@ -239,9 +239,9 @@ def test_a_superseded_late_failure_never_overwrites_a_newer_claim(db_session, mo
     assert pub.calls == 2
 
 
-def test_a_superseded_late_success_is_recorded_but_leaves_the_row(db_session, monkeypatch):
-    """A's send did go out after B took over: the row keeps B's outcome, and A's post is
-    still recorded as published content (it is live)."""
+def test_a_superseded_late_success_marks_the_post_posted(db_session, monkeypatch):
+    """A's send did go out after B took over and B's outcome was unknown: A's post is live,
+    so the row says posted with A's link (no further send) and the ledger records it."""
     from backend.models.distribution import PostedContent
 
     db_session.expire_on_commit = False
@@ -256,8 +256,8 @@ def test_a_superseded_late_success_is_recorded_but_leaves_the_row(db_session, mo
     orchestrator._publish(db_session, sp)
 
     db_session.refresh(sp)
-    assert sp.status == "failed"  # B's unknown outcome stands
-    assert orchestrator.is_outcome_unknown(sp)
+    assert sp.status == "posted"
+    assert sp.platform_url == "https://x/a"
     ids = {r.platform_post_id for r in db_session.query(PostedContent).all()}
     assert "p-a" in ids
 
@@ -329,6 +329,113 @@ def test_every_claim_gets_a_new_token(db_session):
     db_session.refresh(sp)
     assert orchestrator._claim(db_session, sp)
     assert sp.claim_id and sp.claim_id != first
+
+
+def _take_over(db, sp_id):
+    """Another worker sweeps and re-claims the row (a newer claim token)."""
+    db.execute(
+        text(
+            "UPDATE scheduled_posts SET claim_id = 'newer-claim', status = 'posting' WHERE id = :i"
+        ),
+        {"i": sp_id},
+    )
+    db.commit()
+
+
+def test_a_taken_over_claim_sends_nothing(db_session, monkeypatch):
+    """Codex review of ce590673: a worker that pauses after its claim and resumes after a
+    takeover keeps its own token and stops before sending."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-takeover", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+    pub = _CountingPublisher()
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: pub)
+
+    def _resolve(db, row):
+        _take_over(db, "sp-takeover")
+        db.refresh(row)  # the paused worker's row now shows the newer claim's token
+        return None
+
+    monkeypatch.setattr(orchestrator, "_resolve_media_ref", _resolve)
+    alerts = []
+    monkeypatch.setattr(orchestrator, "notify_publish_outcome", lambda *a, **k: alerts.append(k))
+    orchestrator._publish(db_session, sp)
+    assert pub.calls == 0
+    assert alerts == []
+    row = db_session.execute(
+        text("SELECT status, claim_id FROM scheduled_posts WHERE id = 'sp-takeover'")
+    ).one()
+    assert tuple(row) == ("posting", "newer-claim")
+
+
+def test_a_superseded_presend_failure_sends_no_alert(db_session, monkeypatch):
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-presend", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+
+    def _resolve(db, row):
+        _take_over(db, "sp-presend")
+        raise ValueError("Storage unavailable")
+
+    monkeypatch.setattr(orchestrator, "_resolve_media_ref", _resolve)
+    alerts = []
+    monkeypatch.setattr(orchestrator, "notify_publish_outcome", lambda *a, **k: alerts.append(k))
+    orchestrator._publish(db_session, sp)
+    assert alerts == []
+    db_session.refresh(sp)
+    assert sp.status == "posting" and sp.claim_id == "newer-claim"
+
+
+def test_a_late_success_after_a_definitive_failure_marks_the_post_posted(db_session, monkeypatch):
+    """Codex review of ce590673: B failed for good, then A's late success arrives. The post
+    is live: the row says posted (with A's link) and no retry can send it again."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-late-win", status="pending")
+    sp.platform = "stub"
+    db_session.commit()
+    ok_a = PublishResult(success=True, platform_post_id="p-a", platform_url="https://x/a")
+    fail_b = PublishResult(success=False, error="HTTP 401", retryable=False)
+    pub = _Overtaken(db_session, sp, ok_a, fail_b)
+    monkeypatch.setattr(orchestrator, "get_publisher", lambda *a, **k: pub)
+
+    orchestrator._publish(db_session, sp)
+
+    db_session.refresh(sp)
+    assert sp.status == "posted"
+    assert sp.platform_url == "https://x/a"
+    with pytest.raises(orchestrator.PublishConflict):
+        orchestrator.publish_now(db_session, sp)
+    assert pub.calls == 2
+
+
+def test_a_post_with_a_published_ledger_row_is_never_claimed(db_session):
+    """Defense in depth: a failed row whose content is recorded as published can't be
+    claimed by a manual retry or the cron."""
+    from backend.models.distribution import PostedContent
+
+    db_session.expire_on_commit = False
+    _user(db_session)
+    sp = _sp(db_session, "sp-ledger", status="failed")
+    db_session.add(
+        PostedContent(
+            id="pc-ledger",
+            user_id="u-sp",
+            scheduled_post_id="sp-ledger",
+            platform="linkedin",
+            platform_post_id="p",
+            content_hash="h",
+            posted_at=_now(),
+        )
+    )
+    db_session.commit()
+    with pytest.raises(orchestrator.PublishConflict, match="Already posted"):
+        orchestrator.publish_now(db_session, sp)
+    assert orchestrator._claim(db_session, sp) is False
 
 
 def test_existing_database_gains_the_claim_token_column():
