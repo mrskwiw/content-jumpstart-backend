@@ -1451,6 +1451,11 @@ def fail_stale_posting(
                 .filter(ScheduledPost.id == sp_id)
                 .first()
             )
+            # A success recorded after the failure commit means the post is live: no
+            # alert, and the row says posted (BUGS #355).
+            if swept is not None and _reconcile_from_ledger(db, sp_id):
+                db.commit()
+                continue
             # Only a row this sweep failed carries its reason: a late publisher that
             # recorded a real outcome between the read and the UPDATE left its own error.
             if (

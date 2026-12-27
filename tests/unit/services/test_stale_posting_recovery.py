@@ -566,6 +566,39 @@ def test_the_sweep_failure_never_lands_on_a_recorded_success(db_session, monkeyp
     assert sp.status == "posted"
 
 
+def test_no_stale_alert_for_a_post_whose_success_lands_after_the_sweep(db_session, monkeypatch):
+    """Codex review of 5d815015: a superseded publisher's success commits between the
+    sweep's failure commit and its alert read. That post gets no alert; a second stranded
+    post with no success still does."""
+    db_session.expire_on_commit = False
+    _user(db_session)
+    _sp(db_session, "sp-late-ok", status="posting", claimed_ago=timedelta(hours=1))
+    _sp(db_session, "sp-gone", status="posting", claimed_ago=timedelta(hours=1))
+    real_commit = db_session.commit
+    fired = []
+
+    def _commit_then_success_lands():
+        real_commit()
+        if (
+            not fired
+            and db_session.execute(
+                text("SELECT status FROM scheduled_posts WHERE id = 'sp-late-ok'")
+            ).scalar()
+            == "failed"
+        ):
+            fired.append(True)
+            _ledger(db_session, "sp-late-ok")
+
+    monkeypatch.setattr(db_session, "commit", _commit_then_success_lands)
+    alerts = []
+    monkeypatch.setattr(
+        orchestrator, "notify_publish_outcome", lambda db, sp, **k: alerts.append(sp.id)
+    )
+    orchestrator.fail_stale_posting(db_session, automatic=True)
+    assert fired, "the interleaving never happened"
+    assert alerts == ["sp-gone"]
+
+
 def test_existing_database_gains_the_claim_token_column():
     assert ScheduledPost.__table__.columns["claim_id"].nullable
     eng = create_engine("sqlite://")
