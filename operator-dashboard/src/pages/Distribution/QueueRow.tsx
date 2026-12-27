@@ -97,10 +97,13 @@ export function QueueRow({
   const mayBeLive = post.status === 'failed' && post.outcome_unknown === true;
   // The attempt the user is confirming: taken when the prompt opens, never from a refetch.
   const [confirmingAttempt, setConfirmingAttempt] = useState<number | null>(null);
-  // Another attempt ran while the prompt was open: their platform check no longer covers it,
-  // so the prompt is shown as closed (the row is back to its normal view).
+  // Another attempt ran while the prompt was open, or the post is no longer a maybe-live
+  // failure (another tab published it): their platform check no longer covers it, so the
+  // prompt is shown as closed (the row is back to its normal view).
   const shownMode: Mode =
-    mode === 'confirmRetry' && confirmingAttempt !== post.retry_count ? 'view' : mode;
+    mode === 'confirmRetry' && (!mayBeLive || confirmingAttempt !== post.retry_count)
+      ? 'view'
+      : mode;
   const confirmingBefore = useRef(false);
   const backedOut = useRef(false);
 

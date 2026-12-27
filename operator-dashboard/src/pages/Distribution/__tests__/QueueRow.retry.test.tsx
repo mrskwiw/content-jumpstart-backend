@@ -62,4 +62,16 @@ describe('QueueRow maybe-live retry confirmation', () => {
     expect(screen.queryByRole('button', { name: /publish again/i })).not.toBeInTheDocument();
     expect(onPublish).not.toHaveBeenCalled();
   });
+
+  it.each(['posting', 'posted'])(
+    'closes the prompt if the post became %s at the same attempt (Codex review of d9f73b8c)',
+    (status) => {
+      const onPublish = jest.fn();
+      const { rerender } = setup(onPublish);
+      fireEvent.click(screen.getByRole('button', { name: /^try again$/i }));
+      rerender(maybeLive({ status, outcome_unknown: false }));
+      expect(screen.queryByRole('button', { name: /publish again/i })).not.toBeInTheDocument();
+      expect(onPublish).not.toHaveBeenCalled();
+    },
+  );
 });
