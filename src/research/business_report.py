@@ -7,6 +7,7 @@ Price: 50 credits (~$100-125, replaces 3-4 hours of market research)
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -37,6 +38,186 @@ def _star_count(rating: Any) -> int:
     except (TypeError, ValueError, OverflowError):
         return 0
     return max(0, min(5, value))
+
+
+# ── Bug #359: only use a review source that is the client's own business ─────
+#
+# The Google Maps search returns whatever ranks first for "<name> near <location>".
+# For a business with no listing that is a different business in the same city,
+# so its reviews must never be used. A listing counts as the client's only when
+# its name matches AND (its website or its address matches).
+
+# Words that describe what a business is or its legal form, not which business it
+# is. "Northwind Bakery" and "Upper Crust Bakery" share "bakery" but are different
+# businesses, so matching ignores these when the names have other words.
+_GENERIC_NAME_WORDS = frozenset(
+    {
+        "the",
+        "and",
+        "of",
+        "co",
+        "company",
+        "inc",
+        "incorporated",
+        "llc",
+        "ltd",
+        "limited",
+        "corp",
+        "corporation",
+        "group",
+        "pllc",
+        "pc",
+        "bakery",
+        "bakeshop",
+        "cafe",
+        "coffee",
+        "roasters",
+        "roastery",
+        "restaurant",
+        "shop",
+        "store",
+        "studio",
+        "salon",
+        "clinic",
+        "dental",
+        "dentistry",
+        "family",
+        "practice",
+        "agency",
+        "services",
+        "service",
+    }
+)
+_LEGAL_SUFFIXES = frozenset({"co", "inc", "incorporated", "llc", "ltd", "limited", "corp", "pllc"})
+
+# How many Maps candidates to check for a match. One search call returns them all.
+_MAPS_CANDIDATES = 5
+
+NO_REVIEWS_FOUND = (
+    "No reviews were found: no Google Maps listing matched this business's name "
+    "together with its website or address, so no reviews were used."
+)
+
+
+def _tokens(text: str) -> List[str]:
+    """Lower-case word tokens with apostrophes dropped ("Joe's" -> "joes").
+
+    Args:
+        text: Any free text (a business name or an address).
+
+    Returns:
+        The alphanumeric words of ``text``, in order.
+    """
+    cleaned = text.lower().replace("&", " and ")
+    cleaned = re.sub(r"['\u2019]", "", cleaned)
+    return re.findall(r"[a-z0-9]+", cleaned)
+
+
+def _names_match(client_name: str, listing_name: str) -> bool:
+    """Whether a listing's name names the client's business.
+
+    The distinctive words (those not in ``_GENERIC_NAME_WORDS``) of one name must
+    all appear in the other. When either name has no distinctive word ("The
+    Bakery"), the two names must be equal apart from legal suffixes.
+
+    Args:
+        client_name: The client's business name.
+        listing_name: The name on the Google Maps listing.
+
+    Returns:
+        True when the names refer to the same business.
+    """
+    client_tokens = _tokens(client_name)
+    listing_tokens = _tokens(listing_name)
+    if not client_tokens or not listing_tokens:
+        return False
+    client_distinct = {t for t in client_tokens if t not in _GENERIC_NAME_WORDS}
+    listing_distinct = {t for t in listing_tokens if t not in _GENERIC_NAME_WORDS}
+    if client_distinct and listing_distinct:
+        return client_distinct <= set(listing_tokens) or listing_distinct <= set(client_tokens)
+    strip = lambda toks: [t for t in toks if t not in _LEGAL_SUFFIXES]  # noqa: E731
+    return strip(client_tokens) == strip(listing_tokens)
+
+
+def _host(url: Optional[str]) -> str:
+    """The bare host of a URL or domain ("https://www.Acme.com/x" -> "acme.com").
+
+    Args:
+        url: A URL, a bare domain, or None.
+
+    Returns:
+        The lower-case host without ``www.`` or a port; "" when there is none.
+    """
+    if not url:
+        return ""
+    value = url.strip().lower()
+    value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", value)
+    host = value.split("/", 1)[0].split("?", 1)[0].split(":", 1)[0]
+    return host[4:] if host.startswith("www.") else host
+
+
+def _websites_match(client_website: Optional[str], listing_website: Optional[str]) -> bool:
+    """Whether two websites are the same site (subdomains of the client's count).
+
+    Args:
+        client_website: The client's website, if known.
+        listing_website: The website on the listing, if any.
+
+    Returns:
+        True when both hosts are present and one is the other or a subdomain of it.
+    """
+    a, b = _host(client_website), _host(listing_website)
+    if not a or not b:
+        return False
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
+def _address_matches(location: str, address: Optional[str]) -> bool:
+    """Whether a listing's address is in the client's location.
+
+    The location's first comma-separated part (normally the city) must appear as
+    whole words in the address: "Austin, TX" matches "4508 Burnet Rd, Austin, TX".
+
+    Args:
+        location: The client's location as entered ("Austin, TX").
+        address: The listing's address.
+
+    Returns:
+        True when the city words appear in the address.
+    """
+    if not address:
+        return False
+    city = _tokens(location.split(",", 1)[0])
+    if not city:
+        return False
+    return f" {' '.join(city)} " in f" {' '.join(_tokens(address))} "
+
+
+def _listing_matches(
+    company_name: str,
+    location: str,
+    website: Optional[str],
+    place: Any,
+) -> bool:
+    """Whether a Google Maps listing is the client's own business (Bug #359).
+
+    Args:
+        company_name: The client's business name.
+        location: The client's location.
+        website: The client's website, if known.
+        place: A ``GoogleMapsPlace`` (or anything with name/address/website).
+
+    Returns:
+        True only when the name matches and the website or the address matches.
+    """
+    name = getattr(place, "name", None)
+    if not isinstance(name, str) or not _names_match(company_name, name):
+        return False
+    address = getattr(place, "address", None)
+    listing_site = getattr(place, "website", None)
+    return _websites_match(
+        website, listing_site if isinstance(listing_site, str) else None
+    ) or _address_matches(location, address if isinstance(address, str) else None)
 
 
 class BusinessReportTool(ResearchTool, CommonValidationMixin):
@@ -143,6 +324,16 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
 
         inputs["max_reviews"] = max_reviews
 
+        # Optional: website — used to confirm a Maps listing is this business (Bug #359)
+        website = inputs.get("website")
+        if website is not None:
+            if not isinstance(website, str):
+                raise ValueError("website must be a string")
+            website = website.strip()
+            if len(website) > 500:
+                raise ValueError("website too long (max 500 characters)")
+            inputs["website"] = website or None
+
         return True
 
     def run_analysis(self, inputs: Dict[str, Any]) -> BusinessReportOutput:
@@ -185,8 +376,11 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             names = _re.findall(r"\bDr\.?\s+[A-Z][a-z]+\b", desc)
             known_staff_hint = ", ".join(dict.fromkeys(names))  # unique, ordered
 
-        # Step 2: Google Maps search for reviews
-        maps_data = self._search_google_maps(company_name, location, max_reviews)
+        # Step 2: Google Maps search for reviews — only from a listing that is this
+        # business (Bug #359)
+        maps_data = self._search_google_maps(
+            company_name, location, max_reviews, website=inputs.get("website")
+        )
 
         # Step 3: AI synthesis — pass known staff names so Claude can flag mismatches
         report = self._synthesize_report(
@@ -268,42 +462,66 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
         company_name: str,
         location: str,
         max_reviews: int,
+        website: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Search Google Maps for business and reviews
+        """Search Google Maps for the client's own listing and its reviews
+
+        Bug #359: the first search hit is often a different business in the same
+        city. Only a listing whose name matches the client and whose website or
+        address matches is used; otherwise no reviews are returned.
 
         Args:
             company_name: Name of company
             location: Location of company
             max_reviews: Maximum reviews to fetch
+            website: The client's website, if known (confirms the listing)
 
         Returns:
             Dictionary with:
-            - place_id: Google Maps place ID (if found)
+            - place_id: Google Maps place ID (if a matching listing was found)
             - rating: Average rating
             - total_reviews: Total review count
             - reviews: List of reviews with text, rating, date
+            - review_source: What the reviews came from, or why none were used
         """
+        no_match: Dict[str, Any] = {
+            "place_id": None,
+            "rating": None,
+            "total_reviews": None,
+            "reviews": [],
+            "review_source": NO_REVIEWS_FOUND,
+        }
         try:
             logger.info(f"Searching Google Maps for {company_name} in {location}")
 
             maps_client = get_google_maps_client()
 
-            # Search for the business
+            # Search for the business; check several candidates (one API call)
             query = f"{company_name} {location}"
-            places = maps_client.search_local_businesses(query, location, max_results=1)
+            places = maps_client.search_local_businesses(
+                query, location, max_results=_MAPS_CANDIDATES
+            )
 
             if not places:
                 logger.warning("No Google Maps listing found")
-                return {
-                    "place_id": None,
-                    "rating": None,
-                    "total_reviews": None,
-                    "reviews": [],
-                }
+                return no_match
 
-            # Get the first (best match) place
-            place = places[0]
+            place = next(
+                (p for p in places if _listing_matches(company_name, location, website, p)),
+                None,
+            )
+            if place is None:
+                logger.warning(
+                    f"Business Report: none of {len(places)} Google Maps listings matched "
+                    f"'{company_name}' in '{location}' (name plus website or address); "
+                    f"no reviews used (Bug #359)"
+                )
+                return no_match
+
             place_id = place.place_id
+            source = f"Google Maps listing: {place.name}" + (
+                f", {place.address}" if place.address else ""
+            )
 
             if not place_id:
                 logger.warning("No place_id in Google Maps result")
@@ -312,6 +530,7 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
                     "rating": place.rating,
                     "total_reviews": place.reviews_count,
                     "reviews": [],
+                    "review_source": source,
                 }
 
             # Fetch reviews for the place
@@ -333,6 +552,7 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
                 "rating": place.rating,
                 "total_reviews": place.reviews_count,
                 "reviews": reviews,
+                "review_source": source,
             }
 
             logger.info(f"Found {len(reviews)} Google Maps reviews")
@@ -341,10 +561,8 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
         except Exception as e:
             logger.warning(f"Google Maps search failed: {e}")
             return {
-                "place_id": None,
-                "rating": None,
-                "total_reviews": None,
-                "reviews": [],
+                **no_match,
+                "review_source": "No reviews were found: the Google Maps search failed.",
             }
 
     def _synthesize_report(
@@ -378,7 +596,27 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
 
         # Prepare data for AI analysis
         web_summary = self._format_web_results(web_results)
-        reviews_summary = self._format_reviews(maps_data.get("reviews", []))
+        reviews = maps_data.get("reviews", [])
+        # Bug #359: with no reviews from the client's own listing, say so plainly so
+        # the model doesn't present opinions, quotes or history as coming from reviews.
+        if reviews:
+            reviews_summary = self._format_reviews(reviews)
+            review_source = maps_data.get("review_source") or "Google Maps"
+        else:
+            review_source = maps_data.get("review_source") or NO_REVIEWS_FOUND
+            if review_source.startswith("No reviews were found"):
+                reason = review_source
+            else:
+                reason = (
+                    f"No reviews were found: the matched listing ({review_source}) has no reviews."
+                )
+            reviews_summary = (
+                "No Google Maps listing matched this business with reviews. "
+                f"{reason} Do not attribute any opinion, quote, history, rating or "
+                "reputation to customer reviews; base the analysis only on the web "
+                "results above and state that review evidence is missing."
+            )
+            review_source = reason
 
         # Build analysis prompt — include known staff hint for entity verification (Bug #148)
         prompt = self._build_analysis_prompt(
@@ -404,10 +642,15 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             analysis_json["company_name"] = company_name
             analysis_json["location"] = location
             analysis_json["web_sources_analyzed"] = len(web_results)
-            analysis_json["reviews_analyzed"] = len(maps_data.get("reviews", []))
+            analysis_json["reviews_analyzed"] = len(reviews)
             analysis_json["average_rating"] = maps_data.get("rating")
             analysis_json["total_reviews"] = maps_data.get("total_reviews")
             analysis_json["analysis_date"] = get_analysis_date()
+            analysis_json["review_source"] = review_source
+            if not reviews:
+                # Bug #359: a report with no reviews from this business can't be
+                # more than Low confidence, whatever the model said.
+                analysis_json["confidence_level"] = "Low"
 
             # Parse into Pydantic model
             report = BusinessReportOutput(**analysis_json)
@@ -429,11 +672,12 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
                 customer_pain_points=[],
                 problems_solved=[],
                 web_sources_analyzed=len(web_results),
-                reviews_analyzed=len(maps_data.get("reviews", [])),
+                reviews_analyzed=len(reviews),
                 average_rating=maps_data.get("rating"),
                 total_reviews=maps_data.get("total_reviews"),
                 analysis_date=get_analysis_date(),
                 confidence_level="Low",
+                review_source=review_source,
             )
 
     def _format_web_results(self, results: List[Dict[str, Any]]) -> str:
@@ -623,6 +867,8 @@ Return your analysis as valid JSON only:"""
             sections.append(f"- Average rating: {report.average_rating:.1f}/5.0\n")
         if report.total_reviews:
             sections.append(f"- Total reviews: {report.total_reviews}\n")
+        if report.review_source:
+            sections.append(f"- Review source: {report.review_source}\n")
         sections.append("\n")
 
         # Executive Summary
@@ -687,6 +933,8 @@ Return your analysis as valid JSON only:"""
         lines.append(f"Analysis Date: {report.analysis_date}")
         lines.append(f"Confidence Level: {report.confidence_level}")
         lines.append(f"Perception Score: {report.perception_score}/100")
+        if report.review_source:
+            lines.append(f"Review Source: {report.review_source}")
         lines.append("")
 
         # Executive Summary
