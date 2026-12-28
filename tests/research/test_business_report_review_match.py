@@ -781,3 +781,38 @@ def test_trailing_postcode_does_not_hide_the_typed_state(location: str) -> None:
 
 def test_comma_free_location_with_a_postcode_spans_address_parts() -> None:
     assert _listing_matches("Upper Crust Bakery", "Austin TX 78756", None, UPPER_CRUST) is True
+
+
+# ── Codex adversarial review, round 5 (3dccfda3) ─────────────────────────────
+
+
+def test_requested_city_beats_a_same_state_neighbour_on_the_clients_site() -> None:
+    boston = GoogleMapsPlace(place_id="ChIJ-boston", name="Acme", address="1 Main St, Boston, MA")
+    cambridge = GoogleMapsPlace(
+        place_id="ChIJ-cambridge",
+        name="Acme",
+        address="2 Main St, Cambridge, MA",
+        website="https://acme.com",
+    )
+    for order in ([boston, cambridge], [cambridge, boston]):
+        _, maps, _ = _run("Acme", "Boston, MA", order, website="acme.com")
+        assert maps.get_place_reviews.call_args.args[0] == "ChIJ-boston"
+    _, maps, _ = _run("Acme", "Boston, MA", [cambridge], website="acme.com")
+    assert maps.get_place_reviews.call_args.args[0] == "ChIJ-cambridge"
+
+
+@pytest.mark.parametrize(
+    "location, address, expected",
+    [
+        ("London, SW1A 2AA, UK", "10 Downing St, London SW1A 2AA, United Kingdom", True),
+        ("London, SW1A 2AA, UK", "1 Dundas St, London, ON N6A 1A1, Canada", False),
+        ("District 1, Ho Chi Minh City", "5 Le Loi, District 1, Ho Chi Minh City", True),
+        ("District 1, Ho Chi Minh City", "5 Le Loi, District 3, Ho Chi Minh City", False),
+        ("Sydney, Australia", "1 George St, Sydney NSW 2000, Australia", True),
+        ("Sydney, NSW", "1 George St, Sydney NSW 2000, Australia", True),
+        ("Sydney, Australia", "1 Main St, Sydney, NS B1P 1A1, Canada", False),
+    ],
+)
+def test_round5_location_parsing(location: str, address: str, expected: bool) -> None:
+    place = GoogleMapsPlace(place_id="x", name="Acme", address=address)
+    assert _listing_matches("Acme", location, None, place) is expected

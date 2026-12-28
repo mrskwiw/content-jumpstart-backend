@@ -195,6 +195,11 @@ _US_STATES = {
     "virginia": "va", "washington": "wa", "west virginia": "wv", "wisconsin": "wi",
     "wyoming": "wy", "district of columbia": "dc", "puerto rico": "pr",
 }  # fmt: skip
+_AU_STATES = {
+    "new south wales": "nsw", "victoria": "vic", "queensland": "qld",
+    "western australia": "wa", "south australia": "sa", "tasmania": "tas",
+    "australian capital territory": "act", "northern territory": "nt",
+}  # fmt: skip
 _CA_PROVINCES = {
     "alberta": "ab", "british columbia": "bc", "manitoba": "mb", "new brunswick": "nb",
     "newfoundland and labrador": "nl", "nova scotia": "ns", "ontario": "on",
@@ -206,6 +211,12 @@ _CA_PROVINCES = {
 _REGION_ALIASES = {
     **_US_STATES,
     **_CA_PROVINCES,
+    **_AU_STATES,
+    "nsw": "nsw",
+    "vic": "vic",
+    "qld": "qld",
+    "tas": "tas",
+    "act": "act",
     "us": "us",
     "usa": "us",
     "united states": "us",
@@ -227,6 +238,7 @@ _KNOWN_REGIONS = frozenset(_REGION_ALIASES.values())
 _COUNTRY_SUBREGIONS = {
     "us": frozenset(_US_STATES.values()),
     "canada": frozenset(_CA_PROVINCES.values()),
+    "australia": frozenset(_AU_STATES.values()),
 }
 
 # How many Maps candidates to check for a match. One search call returns them all.
@@ -440,16 +452,11 @@ def _location_readings(location: str) -> List[tuple[List[str], List[str]]]:
     parts = location.split(",")
     city = _tokens(parts[0])
     if len(parts) > 1:
-        region = next(
-            (
-                [w for w in _region_tokens(p) if not _is_postcode(w)]
-                for p in parts[1:]
-                if _tokens(p)
-            ),
-            [],
-        )
-        city = [w for w in city if not _is_postcode(w)] or city
-        return [(city, region)]
+        # The first later part that still has words once postcodes are dropped is
+        # the region: "London, SW1A 2AA, UK" -> "uk". The city keeps its digits
+        # ("District 1" is not "District 3").
+        regions = ([w for w in _region_tokens(p) if not _is_postcode(w)] for p in parts[1:])
+        return [(city, next((r for r in regions if r), []))]
     readings: List[tuple[List[str], List[str]]] = [(city, [])]
     without_postcode = list(city)
     while without_postcode and _is_postcode(without_postcode[-1]):
@@ -569,7 +576,7 @@ def _match_score(
     score = (
         (100 if evidence == "match" else 0)
         + (100 if site_match else 0)
-        - (60 if evidence == "elsewhere" else 0)
+        - (60 if evidence in ("elsewhere", "region") else 0)
         - (60 if site_conflict else 0)
         + 10 * name_strength
     )
