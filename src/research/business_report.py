@@ -153,10 +153,12 @@ _PLATFORM_ROUTE_WORDS = frozenset(
     {
         "company", "school", "showcase", "in", "pub", "pages", "pg", "people", "biz",
         "store", "stores", "shop", "restaurant", "restaurants", "menu", "c", "user",
-        "channel", "view", "site", "s", "u", "us", "en", "en-us", "en-gb", "business",
+        "channel", "view", "site", "s", "u", "business",
         "businesses", "profile", "profiles", "p", "book", "provider", "doctor",
     }
 )  # fmt: skip
+# Locale prefixes that some platforms put before the route ("us/store/acme").
+_PLATFORM_LOCALE_WORDS = frozenset({"us", "en", "en-us", "en-gb", "gb", "ca", "en-ca"})
 # Routes that never identify one business (search and map pages).
 _PLATFORM_NO_ID_ROUTES = frozenset({"maps", "search", "place", "url", "share", "sharer"})
 
@@ -333,9 +335,10 @@ def _site_key(url: Optional[str]) -> str:
 def _platform_page_id(path: str) -> str:
     """The business's own identifier in a shared-platform URL path, or "".
 
-    Route words are skipped, so "company/acme" -> "acme" (LinkedIn), "biz/acme-austin"
-    -> "acme-austin" (Yelp), "@acme" -> "@acme", "profile.php?id=42" -> "id=42". A path
-    with no identifier ("company/", "maps/place/…") gives "": no website evidence.
+    The route stays part of the id, so "company/acme/about" -> "company/acme" and
+    "in/acme" -> "in/acme" (LinkedIn), "biz/acme-austin" (Yelp), "@acme",
+    "profile.php?id=42" -> "id=42". A path with no identifier ("company/",
+    "maps/place/…") gives "": no website evidence.
     """
     route, _, query = path.partition("?")
     segments = [seg for seg in route.split("#", 1)[0].split("/") if seg]
@@ -344,9 +347,16 @@ def _platform_page_id(path: str) -> str:
     if segments[:1] == ["profile.php"]:
         ident = next((q for q in query.split("&") if q.startswith("id=")), "")
         return ident if len(ident) > 3 else ""
+    namespace: List[str] = []
     for seg in segments:
-        if seg not in _PLATFORM_ROUTE_WORDS:
-            return seg
+        if seg in _PLATFORM_LOCALE_WORDS and not namespace:
+            continue
+        if seg in _PLATFORM_ROUTE_WORDS:
+            namespace.append(seg)
+            continue
+        # Keep the route ("company", "in") so a person and a company page with the
+        # same slug stay different accounts.
+        return "/".join(namespace + [seg])
     return ""
 
 
@@ -395,6 +405,21 @@ def _normalize_region_words(segment: List[str]) -> List[str]:
     return segment
 
 
+def _split_trailing_region(words: List[str]) -> tuple[List[str], List[str]]:
+    """Split "portland me" / "portland oregon" into city and a recognised region.
+
+    Returns:
+        (city words, region words); the region is empty when the location does not
+        end in a recognised state, province or country, or nothing would be left
+        for the city.
+    """
+    for n in (4, 3, 2, 1):
+        tail = " ".join(words[-n:])
+        if len(words) > n and (tail in _REGION_ALIASES or tail in _KNOWN_REGIONS):
+            return words[:-n], words[-n:]
+    return words, []
+
+
 def _starts_with(segment: List[str], words: List[str]) -> bool:
     return bool(words) and segment[: len(words)] == words
 
@@ -417,6 +442,10 @@ def _location_evidence(location: str, address: Optional[str]) -> str:
     """
     parts = location.split(",")
     city = _tokens(parts[0])
+    if len(parts) == 1:
+        city, typed_region = _split_trailing_region(city)
+        if typed_region:
+            parts = [parts[0], " ".join(typed_region)]
     if not address or not city:
         return "unknown"
     region = next((_region_tokens(p) for p in parts[1:] if _tokens(p)), [])
@@ -494,12 +523,13 @@ def _match_score(
     site_match = _websites_match(website, listing_site if isinstance(listing_site, str) else None)
     if evidence == "conflict":
         return 0
-    # The client's own website is the strongest evidence, then the city, then
-    # an exact name. Without the city (no usable address, a neighbouring town in
-    # the stated region, or no region to check), only the website will do.
+    # The client's city is the strongest evidence (a shared corporate domain must
+    # not pull in another branch), then the client's own website, then an exact
+    # name. Without the city (no usable address, a neighbouring town in the stated
+    # region, or no region to check), only the website will do.
     if not site_match and evidence != "match":
         return 0
-    return (100 if site_match else 0) + (10 if evidence == "match" else 0) + name_strength
+    return (100 if evidence == "match" else 0) + (50 if site_match else 0) + name_strength
 
 
 def _listing_matches(
@@ -866,8 +896,9 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             for c in (place.reviews_count, getattr(fetched_place, "reviews_count", None))
             if isinstance(c, int)
         ]
-        if result["total_reviews"] is None and counts:
-            result["total_reviews"] = max(counts)
+        if counts or reviews:
+            # Reconcile both provider counts; never publish fewer than were analysed.
+            result["total_reviews"] = max(counts + [len(reviews)])
         if not reviews:
             # Say "no reviews" only for a count the provider confirmed as zero.
             if not counts or any(c > 0 for c in counts):
