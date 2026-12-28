@@ -816,3 +816,51 @@ def test_requested_city_beats_a_same_state_neighbour_on_the_clients_site() -> No
 def test_round5_location_parsing(location: str, address: str, expected: bool) -> None:
     place = GoogleMapsPlace(place_id="x", name="Acme", address=address)
     assert _listing_matches("Acme", location, None, place) is expected
+
+
+# ── Codex adversarial review, round 6 (7435ac17) ─────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [
+        ("1 Main St, Newcastle WA 98059, USA", False),
+        ("1 Hunter St, Newcastle NSW 2300, Australia", True),
+    ],
+)
+def test_explicit_country_beats_an_ambiguous_state_abbreviation(
+    address: str, expected: bool
+) -> None:
+    place = GoogleMapsPlace(place_id="x", name="Acme", address=address)
+    assert _listing_matches("Acme", "Newcastle, Australia", None, place) is expected
+
+
+def test_clients_site_in_a_neighbour_town_beats_a_local_listing_on_another_site() -> None:
+    cambridge = GoogleMapsPlace(
+        place_id="ChIJ-cambridge",
+        name="Acme",
+        address="2 Main St, Cambridge, MA",
+        website="acme.com",
+    )
+    boston_other = GoogleMapsPlace(
+        place_id="ChIJ-boston-other",
+        name="Acme",
+        address="1 Main St, Boston, MA",
+        website="https://other-acme.com",
+    )
+    for order in ([cambridge, boston_other], [boston_other, cambridge]):
+        _, maps, _ = _run("Acme", "Boston, MA", order, website="acme.com")
+        assert maps.get_place_reviews.call_args.args[0] == "ChIJ-cambridge"
+
+
+@pytest.mark.parametrize(
+    "location, address, expected",
+    [
+        ("London SW1A 2AA, UK", "10 Downing St, London, United Kingdom", True),
+        ("London SW1A 2AA, UK", "1 Dundas St, London, ON N6A 1A1, Canada", False),
+        ("District 1, Ho Chi Minh City", "5 Le Loi, District 3, Ho Chi Minh City", False),
+    ],
+)
+def test_postcode_typed_after_the_city(location: str, address: str, expected: bool) -> None:
+    place = GoogleMapsPlace(place_id="x", name="Acme", address=address)
+    assert _listing_matches("Acme", location, None, place) is expected

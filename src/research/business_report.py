@@ -234,6 +234,9 @@ _REGION_ALIASES = {
 # Every short region form, to recognise a state written right after the city.
 _KNOWN_REGIONS = frozenset(_REGION_ALIASES.values())
 
+# Countries, in their folded short form.
+_COUNTRIES = frozenset({"us", "uk", "canada", "australia"})
+
 # A country is consistent with an address that names one of its states/provinces.
 _COUNTRY_SUBREGIONS = {
     "us": frozenset(_US_STATES.values()),
@@ -441,6 +444,12 @@ def _is_postcode(word: str) -> bool:
     return any(ch.isdigit() for ch in word)
 
 
+def _is_city_postcode(word: str) -> bool:
+    """A postcode typed after a city name: "sw1a", "2aa", "04101" — but not the
+    short locality number in "District 1"."""
+    return _is_postcode(word) and len(word) >= 3
+
+
 def _location_readings(location: str) -> List[tuple[List[str], List[str]]]:
     """The ways to read a client location as (city words, region words).
 
@@ -456,7 +465,15 @@ def _location_readings(location: str) -> List[tuple[List[str], List[str]]]:
         # the region: "London, SW1A 2AA, UK" -> "uk". The city keeps its digits
         # ("District 1" is not "District 3").
         regions = ([w for w in _region_tokens(p) if not _is_postcode(w)] for p in parts[1:])
-        return [(city, next((r for r in regions if r), []))]
+        region = next((r for r in regions if r), [])
+        comma_readings = [(city, region)]
+        # "London SW1A 2AA, UK": also read the city without a trailing postcode.
+        bare = list(city)
+        while len(bare) > 1 and _is_city_postcode(bare[-1]):
+            bare.pop()
+        if bare != city:
+            comma_readings.append((bare, region))
+        return comma_readings
     readings: List[tuple[List[str], List[str]]] = [(city, [])]
     without_postcode = list(city)
     while without_postcode and _is_postcode(without_postcode[-1]):
@@ -501,6 +518,15 @@ def _evidence_for(city: List[str], region: List[str], segments: List[List[str]])
     # The first part is the street when the address has more than one part,
     # unless it holds no house number ("Austin, TX").
     first = 0 if len(segments) == 1 or not any(t.isdigit() for t in segments[0]) else 1
+
+    # An explicit country in the address must agree with a stated country, before
+    # any state abbreviation is read ("WA" is both Washington and Western Australia).
+    stated = " ".join(region)
+    if stated in _COUNTRIES:
+        named = {" ".join(_normalize_region_words(seg)) for seg in segments[first:]}
+        named &= _COUNTRIES
+        if named and stated not in named:
+            return "conflict"
 
     def region_in(later: List[List[str]]) -> Optional[bool]:
         if not region or not later:
@@ -576,7 +602,7 @@ def _match_score(
     score = (
         (100 if evidence == "match" else 0)
         + (100 if site_match else 0)
-        - (60 if evidence in ("elsewhere", "region") else 0)
+        - (40 if evidence in ("elsewhere", "region") else 0)
         - (60 if site_conflict else 0)
         + 10 * name_strength
     )
