@@ -8,12 +8,19 @@ A listing is used only when its name matches the client AND its website or addre
 matches. Otherwise the report says no reviews were found and its confidence is Low.
 """
 
+import dataclasses
 from typing import Any, Dict, List, Optional
 from unittest.mock import Mock, patch
 
 import pytest
 
-from src.research.business_report import BusinessReportTool, _listing_matches, _names_match
+from src.research.business_report import (
+    MAPS_SEARCH_FAILED,
+    BusinessReportTool,
+    _listing_matches,
+    _names_match,
+    _websites_match,
+)
 from src.utils.google_maps_search import GoogleMapsPlace, GoogleMapsReview, PlaceWithReviews
 
 UPPER_CRUST = GoogleMapsPlace(
@@ -47,7 +54,7 @@ CONFIDENT_ANALYSIS: Dict[str, Any] = {
 def _maps_client(places: List[GoogleMapsPlace], reviews: List[GoogleMapsReview]) -> Mock:
     maps = Mock()
     maps.search_local_businesses.return_value = places
-    maps.get_place_reviews.side_effect = lambda place_id, max_reviews=50: PlaceWithReviews(
+    maps.get_place_reviews.side_effect = lambda place_id, max_reviews=50, **_kw: PlaceWithReviews(
         place=next(p for p in places if p.place_id == place_id),
         reviews=reviews,
         total_reviews=len(reviews),
@@ -101,7 +108,7 @@ def test_client_with_no_real_listing_gets_no_reviews_and_low_confidence() -> Non
     prompt = claude.call_args.kwargs["prompt"]
     assert "Upper Crust" not in prompt
     assert "kolaches" not in prompt
-    assert "No Google Maps listing matched" in prompt
+    assert "no Google Maps listing matched this business" in prompt
 
     # The report says so and cannot claim High confidence.
     assert data["confidence_level"] == "Low"
@@ -277,7 +284,11 @@ def test_matched_listing_without_a_place_id_uses_no_reviews_and_is_low() -> None
     maps.get_place_reviews.assert_not_called()
     assert data["reviews_analyzed"] == 0
     assert data["confidence_level"] == "Low"
-    assert data["review_source"].startswith("No reviews were found")
+    # Codex review: 37 reviews exist, they just weren't retrieved. Say that, not "has no reviews".
+    assert data["review_source"].startswith("No reviews were used")
+    assert "could not be retrieved" in data["review_source"]
+    assert "has no reviews" not in data["review_source"]
+    assert data["total_reviews"] == 37
     assert "Northwind Bakery" in data["review_source"]
     assert "Do not attribute" in claude.call_args.kwargs["prompt"]
 
@@ -296,4 +307,231 @@ def test_failed_maps_search_says_so_and_is_low() -> None:
         result = tool.execute({"company_name": "Northwind Bakery", "location": "Austin, TX"})
     data = result.metadata["data"]
     assert data["confidence_level"] == "Low"
-    assert data["review_source"] == "No reviews were found: the Google Maps search failed."
+    assert data["review_source"] == MAPS_SEARCH_FAILED
+    assert "no google maps listing matched" not in data["review_source"].lower()
+
+
+# ── Codex adversarial review of e97667e8 ─────────────────────────────────────
+
+NORTHWIND_DENTAL = GoogleMapsPlace(
+    place_id="ChIJ-northwind-dental",
+    name="Northwind Dental",
+    address="210 Congress Ave, Austin, TX 78701",
+    reviews_count=88,
+    website="https://northwinddental.com/",
+)
+NORTHWIND_BAKERY = GoogleMapsPlace(
+    place_id="ChIJ-northwind-bakery",
+    name="Northwind Bakery",
+    address="900 E 6th St, Austin, TX 78702",
+    reviews_count=12,
+    website="https://northwindbakery.com/",
+)
+
+
+@pytest.mark.parametrize(
+    "client, listing",
+    [
+        ("Northwind Bakery", "Northwind Dental"),
+        ("Northwind Bakery", "Northwind Plumbing"),
+        ("Northwind Plumbing", "Northwind Bakery"),
+        ("Acme Coffee", "Acme Dental"),
+        ("東京", "大阪"),
+    ],
+)
+def test_names_with_conflicting_words_do_not_match(client: str, listing: str) -> None:
+    assert _names_match(client, listing) is False
+
+
+@pytest.mark.parametrize(
+    "client, listing",
+    [
+        ("Joe's Cafe", "Joes Coffee"),
+        ("Joe's Coffee", "Joe's Coffee Roasters"),
+        ("Café Bleu", "Cafe Bleu"),
+        ("東京", "東京"),
+        ("Northwind", "Northwind Bakery"),
+    ],
+)
+def test_equivalent_names_match(client: str, listing: str) -> None:
+    assert _names_match(client, listing) is True
+
+
+def test_same_city_lookalike_listed_first_loses_to_the_clients_own_listing() -> None:
+    result, maps, _ = _run("Northwind Bakery", "Austin, TX", [NORTHWIND_DENTAL, NORTHWIND_BAKERY])
+    maps.get_place_reviews.assert_called_once()
+    assert maps.get_place_reviews.call_args.args[0] == "ChIJ-northwind-bakery"
+    assert "Northwind Bakery" in result.metadata["data"]["review_source"]
+
+
+def test_same_city_lookalike_alone_is_not_used() -> None:
+    result, maps, _ = _run("Northwind Bakery", "Austin, TX", [NORTHWIND_DENTAL])
+    maps.get_place_reviews.assert_not_called()
+    assert result.metadata["data"]["confidence_level"] == "Low"
+
+
+def test_exact_name_outranks_a_contained_name() -> None:
+    longer = GoogleMapsPlace(
+        place_id="ChIJ-longer", name="Northwind Bakery Outlet", address="1 Oak St, Austin, TX"
+    )
+    _, maps, _ = _run("Northwind Bakery", "Austin, TX", [longer, NORTHWIND_BAKERY])
+    assert maps.get_place_reviews.call_args.args[0] == "ChIJ-northwind-bakery"
+
+
+@pytest.mark.parametrize(
+    "location, address, expected",
+    [
+        ("Portland, ME", "1 Congress St, Portland, OR 97201", False),
+        ("Portland, Maine", "1 Congress St, Portland, ME 04101", True),
+        ("Austin, TX", "500 Austin Ave, Waco, TX 76701", False),
+        ("Austin", "500 Austin Ave, Waco, TX 76701", False),
+        ("Austin, TX", "500 Main St, Austin, TX 78701, United States", True),
+        ("Austin, USA", "500 Main St, Austin, TX 78701", True),
+        ("London, UK", "10 Downing St, London SW1A 2AA", True),
+        ("London, UK", "1 Dundas St, London, ON N6A 1A1, Canada", False),
+        ("London, England", "10 Downing St, London SW1A 2AA, United Kingdom", True),
+        ("Austin, TX", "Austin, TX", True),
+    ],
+)
+def test_address_city_and_region_must_agree(location: str, address: str, expected: bool) -> None:
+    place = GoogleMapsPlace(place_id="x", name="Northwind Bakery", address=address)
+    assert _listing_matches("Northwind Bakery", location, None, place) is expected
+
+
+def test_matching_website_does_not_override_a_conflicting_state() -> None:
+    boston = GoogleMapsPlace(
+        place_id="x",
+        name="Acme",
+        address="1 Tremont St, Boston, MA 02108",
+        website="https://acme.com/",
+    )
+    assert _listing_matches("Acme", "Austin, TX", "acme.com", boston) is False
+
+
+def test_matching_website_confirms_a_neighbouring_town_in_the_same_state() -> None:
+    round_rock = GoogleMapsPlace(
+        place_id="x", name="Acme", address="1 Main St, Round Rock, TX 78664", website="acme.com"
+    )
+    assert _listing_matches("Acme", "Austin, TX", "https://www.acme.com", round_rock) is True
+    assert _listing_matches("Acme", "Austin, TX", None, round_rock) is False
+
+
+@pytest.mark.parametrize(
+    "client_site, listing_site, expected",
+    [
+        ("facebook.com/acmeAustin", "https://www.facebook.com/acmeBoston", False),
+        ("https://facebook.com/AcmeAustin/", "https://m.facebook.com/acmeaustin?ref=x", True),
+        ("facebook.com", "facebook.com/acmeaustin", False),
+        ("acme.wixsite.com/home", "other.wixsite.com", False),
+        ("acme.wixsite.com", "https://acme.wixsite.com/menu", True),
+        ("acme.com", "shop.acme.com", True),
+    ],
+)
+def test_shared_hosts_need_the_same_page(
+    client_site: str, listing_site: str, expected: bool
+) -> None:
+    assert _websites_match(client_site, listing_site) is expected
+
+
+def test_failed_review_fetch_is_reported_as_unavailable() -> None:
+    tool = BusinessReportTool(project_id="test_bug_359_review_error")
+    search = Mock()
+    search.search.return_value = Mock(results=[])
+    maps = Mock()
+    maps.search_local_businesses.return_value = [NORTHWIND_BAKERY]
+    maps.get_place_reviews.side_effect = RuntimeError("timeout")
+    with (
+        patch("src.research.business_report.get_search_client", return_value=search),
+        patch("src.research.business_report.get_google_maps_client", return_value=maps),
+        patch.object(BusinessReportTool, "_call_claude_api", return_value=dict(CONFIDENT_ANALYSIS)),
+    ):
+        result = tool.execute({"company_name": "Northwind Bakery", "location": "Austin, TX"})
+    data = result.metadata["data"]
+    assert maps.get_place_reviews.call_args.kwargs["raise_errors"] is True
+    assert "could not be retrieved" in data["review_source"]
+    assert data["confidence_level"] == "Low"
+
+
+def test_listing_count_above_zero_with_no_review_text_is_unavailable_not_none() -> None:
+    result, _, _ = _run("Northwind Bakery", "Austin, TX", [NORTHWIND_BAKERY], reviews=[])
+    assert "could not be retrieved" in result.metadata["data"]["review_source"]
+
+
+def test_listing_with_zero_reviews_says_it_has_none() -> None:
+    zero = dataclasses.replace(NORTHWIND_BAKERY, reviews_count=0)
+    result, _, _ = _run("Northwind Bakery", "Austin, TX", [zero], reviews=[])
+    assert result.metadata["data"]["review_source"].endswith("has no reviews.")
+
+
+def test_search_is_asked_to_raise_instead_of_returning_empty() -> None:
+    _, maps, _ = _run("Northwind Bakery", "Austin, TX", [NORTHWIND_BAKERY])
+    assert maps.search_local_businesses.call_args.kwargs["raise_errors"] is True
+
+
+def test_website_survives_router_validation_and_input_preparation() -> None:
+    """Codex review: BusinessReportInput had no `website`, so the API dropped it."""
+    from backend.routers.research import validate_research_params
+    from backend.services.research_service import research_service
+
+    params = validate_research_params(
+        "business_report",
+        {
+            "company_name": "Northwind Bakery",
+            "location": "Austin, TX",
+            "website": " northwindbakery.com ",
+        },
+    )
+    assert params["website"] == "northwindbakery.com"
+
+    client = Mock(name="client", location="Austin, TX", business_description="", ideal_customer="")
+    client.name = "Northwind Bakery"
+    project = Mock(platforms=["linkedin"])
+    inputs = research_service._prepare_inputs(
+        project=project, client=client, tool_name="business_report", params=params
+    )
+    assert inputs["website"] == "northwindbakery.com"
+
+    tool = BusinessReportTool(project_id="test_bug_359_api_website")
+    with patch.object(tool, "_search_google_maps", return_value={"reviews": []}) as maps:
+        with (
+            patch.object(tool, "_search_web", return_value=[]),
+            patch.object(
+                BusinessReportTool, "_call_claude_api", return_value=dict(CONFIDENT_ANALYSIS)
+            ),
+        ):
+            tool.execute(inputs)
+    assert maps.call_args.kwargs["website"] == "northwindbakery.com"
+
+
+def test_address_with_no_words_gives_no_location_evidence() -> None:
+    place = GoogleMapsPlace(place_id="x", name="Acme", address=" , ,", website="acme.com")
+    assert _listing_matches("Acme", "Austin, TX", "acme.com", place) is True
+    assert _listing_matches("Acme", "Austin, TX", None, place) is False
+
+
+class TestMapsClientRaiseErrors:
+    """The client keeps returning empty results by default; raise_errors makes failures visible."""
+
+    def test_missing_key(self) -> None:
+        from src.utils.google_maps_search import GoogleMapsClient
+
+        client = GoogleMapsClient(api_key="")
+        client.api_key = None
+        assert client.search_local_businesses("q", "Austin") == []
+        assert client.get_place_reviews("pid").reviews == []
+        with pytest.raises(RuntimeError, match="SerpAPI key"):
+            client.search_local_businesses("q", "Austin", raise_errors=True)
+        with pytest.raises(RuntimeError, match="SerpAPI key"):
+            client.get_place_reviews("pid", raise_errors=True)
+
+    def test_request_failure(self) -> None:
+        from src.utils.google_maps_search import GoogleMapsClient
+
+        client = GoogleMapsClient(api_key="test-key")
+        with patch("requests.get", side_effect=ConnectionError("down")):
+            assert client.search_local_businesses("q", "Austin") == []
+            assert client.get_place_reviews("pid").reviews == []
+            with pytest.raises(RuntimeError, match="search failed"):
+                client.search_local_businesses("q", "Austin", raise_errors=True)
+            with pytest.raises(RuntimeError, match="fetch reviews"):
+                client.get_place_reviews("pid", raise_errors=True)

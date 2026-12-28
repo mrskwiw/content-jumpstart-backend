@@ -8,6 +8,7 @@ Price: 50 credits (~$100-125, replaces 3-4 hours of market research)
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -45,7 +46,8 @@ def _star_count(rating: Any) -> int:
 # The Google Maps search returns whatever ranks first for "<name> near <location>".
 # For a business with no listing that is a different business in the same city,
 # so its reviews must never be used. A listing counts as the client's only when
-# its name matches AND (its website or its address matches).
+# its name matches AND its address is in the client's city or its website is the
+# client's own, and the client's stated state/country never conflicts with it.
 
 # Words that describe what a business is or its legal form, not which business it
 # is. "Northwind Bakery" and "Upper Crust Bakery" share "bakery" but are different
@@ -90,6 +92,123 @@ _GENERIC_NAME_WORDS = frozenset(
 )
 _LEGAL_SUFFIXES = frozenset({"co", "inc", "incorporated", "llc", "ltd", "limited", "corp", "pllc"})
 
+# Words that say what kind of business it is, folded so that two spellings of the
+# same kind compare equal ("Joe's Cafe" = "Joe's Coffee").
+_NAME_SYNONYMS = {
+    "café": "coffee",
+    "cafe": "coffee",
+    "coffeehouse": "coffee",
+    "coffeeshop": "coffee",
+    "roasters": "coffee",
+    "roastery": "coffee",
+    "bakeshop": "bakery",
+    "bakehouse": "bakery",
+    "dentistry": "dental",
+    "dentist": "dental",
+    "dentists": "dental",
+    "centre": "center",
+    "services": "service",
+}
+
+# Words that never tell two businesses apart: articles and legal forms.
+_NAME_FILLER = frozenset({"the", "and", "of", "a", "company", "group"} | _LEGAL_SUFFIXES)
+
+# Hosts many businesses share: the page (first path segment) identifies the business.
+_SHARED_HOSTS = frozenset(
+    {
+        "facebook.com",
+        "fb.com",
+        "instagram.com",
+        "linkedin.com",
+        "x.com",
+        "twitter.com",
+        "tiktok.com",
+        "youtube.com",
+        "pinterest.com",
+        "yelp.com",
+        "linktr.ee",
+        "sites.google.com",
+        "google.com",
+        "g.page",
+        "business.google.com",
+        "etsy.com",
+        "nextdoor.com",
+        "tripadvisor.com",
+        "doordash.com",
+        "ubereats.com",
+        "grubhub.com",
+        "toasttab.com",
+        "square.site",
+        "booksy.com",
+        "vagaro.com",
+        "zocdoc.com",
+    }
+)
+
+# Site builders that give each business a subdomain: only the same subdomain matches.
+_SHARED_SUBDOMAIN_HOSTS = frozenset(
+    {
+        "wixsite.com",
+        "business.site",
+        "square.site",
+        "squarespace.com",
+        "weebly.com",
+        "wordpress.com",
+        "godaddysites.com",
+        "myshopify.com",
+        "carrd.co",
+        "webflow.io",
+        "github.io",
+        "netlify.app",
+        "vercel.app",
+    }
+)
+
+_US_STATES = {
+    "alabama": "al", "alaska": "ak", "arizona": "az", "arkansas": "ar", "california": "ca",
+    "colorado": "co", "connecticut": "ct", "delaware": "de", "florida": "fl", "georgia": "ga",
+    "hawaii": "hi", "idaho": "id", "illinois": "il", "indiana": "in", "iowa": "ia",
+    "kansas": "ks", "kentucky": "ky", "louisiana": "la", "maine": "me", "maryland": "md",
+    "massachusetts": "ma", "michigan": "mi", "minnesota": "mn", "mississippi": "ms",
+    "missouri": "mo", "montana": "mt", "nebraska": "ne", "nevada": "nv",
+    "new hampshire": "nh", "new jersey": "nj", "new mexico": "nm", "new york": "ny",
+    "north carolina": "nc", "north dakota": "nd", "ohio": "oh", "oklahoma": "ok",
+    "oregon": "or", "pennsylvania": "pa", "rhode island": "ri", "south carolina": "sc",
+    "south dakota": "sd", "tennessee": "tn", "texas": "tx", "utah": "ut", "vermont": "vt",
+    "virginia": "va", "washington": "wa", "west virginia": "wv", "wisconsin": "wi",
+    "wyoming": "wy", "district of columbia": "dc", "puerto rico": "pr",
+}  # fmt: skip
+_CA_PROVINCES = {
+    "alberta": "ab", "british columbia": "bc", "manitoba": "mb", "new brunswick": "nb",
+    "newfoundland and labrador": "nl", "nova scotia": "ns", "ontario": "on",
+    "prince edward island": "pe", "quebec": "qc", "saskatchewan": "sk",
+    "northwest territories": "nt", "nunavut": "nu", "yukon": "yt",
+}  # fmt: skip
+
+# Full region and country names folded to one short form, so "Texas" = "TX".
+_REGION_ALIASES = {
+    **_US_STATES,
+    **_CA_PROVINCES,
+    "us": "us",
+    "usa": "us",
+    "united states": "us",
+    "united states of america": "us",
+    "uk": "uk",
+    "gb": "uk",
+    "united kingdom": "uk",
+    "great britain": "uk",
+    "england": "uk",
+    "scotland": "uk",
+    "wales": "uk",
+    "northern ireland": "uk",
+}
+
+# A country is consistent with an address that names one of its states/provinces.
+_COUNTRY_SUBREGIONS = {
+    "us": frozenset(_US_STATES.values()),
+    "canada": frozenset(_CA_PROVINCES.values()),
+}
+
 # How many Maps candidates to check for a match. One search call returns them all.
 _MAPS_CANDIDATES = 5
 
@@ -97,28 +216,64 @@ NO_REVIEWS_FOUND = (
     "No reviews were found: no Google Maps listing matched this business's name "
     "together with its website or address, so no reviews were used."
 )
+MAPS_SEARCH_FAILED = (
+    "No reviews were used: the Google Maps search could not be completed, so it is "
+    "unknown whether this business has a listing."
+)
 
 
 def _tokens(text: str) -> List[str]:
-    """Lower-case word tokens with apostrophes dropped ("Joe's" -> "joes").
+    """Case-folded, accent-free word tokens with apostrophes dropped ("Joe's" -> "joes").
+
+    Unicode-aware, so names in any script tokenize ("東京" -> ["東京"]).
 
     Args:
         text: Any free text (a business name or an address).
 
     Returns:
-        The alphanumeric words of ``text``, in order.
+        The words of ``text``, in order.
     """
-    cleaned = text.lower().replace("&", " and ")
+    decomposed = unicodedata.normalize("NFKD", text.replace("&", " and "))
+    cleaned = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
     cleaned = re.sub(r"['\u2019]", "", cleaned)
-    return re.findall(r"[a-z0-9]+", cleaned)
+    return re.findall(r"[^\W_]+", cleaned)
+
+
+def _name_match_strength(client_name: str, listing_name: str) -> int:
+    """How strongly a listing's name names the client's business.
+
+    After folding synonyms ("cafe" = "coffee") and dropping filler and legal words,
+    one name's words must all appear in the other: "Northwind" matches "Northwind
+    Bakery", but "Northwind Bakery" does not match "Northwind Dental" or "Northwind
+    Plumbing", because each has a word the other lacks. The shared words must
+    include a distinctive one; otherwise ("The Bakery") the names must be equal.
+
+    Args:
+        client_name: The client's business name.
+        listing_name: The name on the Google Maps listing.
+
+    Returns:
+        2 for the same name, 1 for one name contained in the other, 0 for no match.
+    """
+    client_words = _name_words(client_name)
+    listing_words = _name_words(listing_name)
+    if not client_words or not listing_words:
+        return 0
+    if client_words == listing_words:
+        return 2
+    if not any(w not in _GENERIC_NAME_WORDS for w in client_words & listing_words):
+        return 0
+    return 1 if client_words <= listing_words or listing_words <= client_words else 0
+
+
+def _name_words(name: str) -> frozenset:
+    """The words of a business name that say which business it is, synonyms folded."""
+    words = (_NAME_SYNONYMS.get(t, t) for t in _tokens(name))
+    return frozenset(w for w in words if w not in _NAME_FILLER)
 
 
 def _names_match(client_name: str, listing_name: str) -> bool:
-    """Whether a listing's name names the client's business.
-
-    The distinctive words (those not in ``_GENERIC_NAME_WORDS``) of one name must
-    all appear in the other. When either name has no distinctive word ("The
-    Bakery"), the two names must be equal apart from legal suffixes.
+    """Whether a listing's name names the client's business (see ``_name_match_strength``).
 
     Args:
         client_name: The client's business name.
@@ -127,79 +282,150 @@ def _names_match(client_name: str, listing_name: str) -> bool:
     Returns:
         True when the names refer to the same business.
     """
-    client_tokens = _tokens(client_name)
-    listing_tokens = _tokens(listing_name)
-    if not client_tokens or not listing_tokens:
-        return False
-    client_distinct = {t for t in client_tokens if t not in _GENERIC_NAME_WORDS}
-    listing_distinct = {t for t in listing_tokens if t not in _GENERIC_NAME_WORDS}
-    if client_distinct and listing_distinct:
-        return client_distinct <= set(listing_tokens) or listing_distinct <= set(client_tokens)
-    strip = lambda toks: [t for t in toks if t not in _LEGAL_SUFFIXES]  # noqa: E731
-    return strip(client_tokens) == strip(listing_tokens)
+    return _name_match_strength(client_name, listing_name) > 0
 
 
-def _host(url: Optional[str]) -> str:
-    """The bare host of a URL or domain ("https://www.Acme.com/x" -> "acme.com").
+def _site_key(url: Optional[str]) -> str:
+    """What identifies a website: its host, plus the page on a shared platform.
+
+    "https://www.Acme.com/x" -> "acme.com"; "facebook.com/AcmeAustin/" ->
+    "facebook.com/acmeaustin", because every business on Facebook shares its host.
 
     Args:
         url: A URL, a bare domain, or None.
 
     Returns:
-        The lower-case host without ``www.`` or a port; "" when there is none.
+        The lower-case key; "" when there is no host.
     """
     if not url:
         return ""
     value = url.strip().lower()
     value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", value)
-    host = value.split("/", 1)[0].split("?", 1)[0].split(":", 1)[0]
-    return host[4:] if host.startswith("www.") else host
+    host_part, _, path = value.partition("/")
+    host = host_part.split("?", 1)[0].split("#", 1)[0].split(":", 1)[0]
+    host = host[4:] if host.startswith("www.") else host
+    if host.startswith("m."):
+        host = host[2:]
+    if host in _SHARED_HOSTS:
+        page = path.split("?", 1)[0].split("#", 1)[0].strip("/").split("/", 1)[0]
+        return f"{host}/{page}" if page else ""
+    return host
 
 
 def _websites_match(client_website: Optional[str], listing_website: Optional[str]) -> bool:
-    """Whether two websites are the same site (subdomains of the client's count).
+    """Whether two websites are the same site.
+
+    A subdomain of the client's own domain counts. On a shared platform
+    (Facebook, a site builder, a booking site) the page must be the same too, and
+    a subdomain of the platform (``acme.wixsite.com``) must be the same subdomain.
 
     Args:
         client_website: The client's website, if known.
         listing_website: The website on the listing, if any.
 
     Returns:
-        True when both hosts are present and one is the other or a subdomain of it.
+        True when both sites are present and identify the same business.
     """
-    a, b = _host(client_website), _host(listing_website)
+    a, b = _site_key(client_website), _site_key(listing_website)
     if not a or not b:
         return False
-    return a == b or a.endswith("." + b) or b.endswith("." + a)
+    if a == b:
+        return True
+    if "/" in a or "/" in b:
+        return False
+    if _is_shared_subdomain(a) or _is_shared_subdomain(b):
+        return False
+    return a.endswith("." + b) or b.endswith("." + a)
 
 
-def _address_matches(location: str, address: Optional[str]) -> bool:
-    """Whether a listing's address is in the client's location.
+def _is_shared_subdomain(host: str) -> bool:
+    """Whether ``host`` is a business's subdomain on a shared site builder."""
+    return any(host.endswith("." + shared) for shared in _SHARED_SUBDOMAIN_HOSTS)
 
-    The location's first comma-separated part (normally the city) must appear as
-    whole words in the address: "Austin, TX" matches "4508 Burnet Rd, Austin, TX".
+
+def _region_tokens(region: str) -> List[str]:
+    """A state, province or country, with common aliases folded ("Texas" -> ["tx"])."""
+    return _normalize_region_words(_tokens(region))
+
+
+def _normalize_region_words(segment: List[str]) -> List[str]:
+    """Fold a leading full region name to its short form ("texas 78701" -> "tx 78701")."""
+    for n in (4, 3, 2, 1):
+        alias = _REGION_ALIASES.get(" ".join(segment[:n])) if len(segment) >= n else None
+        if alias:
+            return [alias] + segment[n:]
+    return segment
+
+
+def _starts_with(segment: List[str], words: List[str]) -> bool:
+    return bool(words) and segment[: len(words)] == words
+
+
+def _location_evidence(location: str, address: Optional[str]) -> str:
+    """How a listing's address compares with the client's location.
+
+    The location is "city[, region[, …]]". The city must be one of the address's
+    comma-separated parts (not the street, so "Austin Ave" in another city does not
+    count), and a stated region (state, province or country) must not conflict
+    with the parts that follow it: "Portland, ME" is not "Portland, OR 97201".
 
     Args:
         location: The client's location as entered ("Austin, TX").
         address: The listing's address.
 
     Returns:
-        True when the city words appear in the address.
+        "match" (city found, region consistent), "region" (another town in the
+        stated region), "unknown" (no address or no city to compare) or "conflict".
     """
-    if not address:
-        return False
-    city = _tokens(location.split(",", 1)[0])
-    if not city:
-        return False
-    return f" {' '.join(city)} " in f" {' '.join(_tokens(address))} "
+    parts = location.split(",")
+    city = _tokens(parts[0])
+    if not address or not city:
+        return "unknown"
+    region = next((_region_tokens(p) for p in parts[1:] if _tokens(p)), [])
+    segments = [_tokens(s) for s in address.split(",")]
+    segments = [s for s in segments if s]
+    if not segments:
+        return "unknown"
+    # The first part is the street when the address has more than one part,
+    # unless it holds no house number ("Austin, TX").
+    first = 0 if len(segments) == 1 or not any(t.isdigit() for t in segments[0]) else 1
+
+    def region_in(later: List[List[str]]) -> Optional[bool]:
+        if not region:
+            return None
+        if not later:
+            return None
+        normed = [_normalize_region_words(s) for s in later]
+        if any(_starts_with(s, region) for s in normed):
+            return True
+        # A country is consistent with one of its own states or provinces.
+        subregions = _COUNTRY_SUBREGIONS.get(" ".join(region), frozenset())
+        return any(s and s[0] in subregions for s in normed)
+
+    for i in range(first, len(segments)):
+        if _starts_with(segments[i], city):
+            # Text after the city in the same part ("London SW1A 2AA") is a postcode.
+            found = region_in(segments[i + 1 :])
+            return "conflict" if found is False else "match"
+        # A location typed without a comma ("austin tx") can span address parts.
+        if not region and _starts_with([t for s in segments[i:] for t in s], city):
+            return "match"
+    found_region = region_in(segments[first:])
+    return "region" if found_region else "conflict"
 
 
-def _listing_matches(
+def _match_score(
     company_name: str,
     location: str,
     website: Optional[str],
     place: Any,
-) -> bool:
-    """Whether a Google Maps listing is the client's own business (Bug #359).
+) -> int:
+    """How confidently a Google Maps listing is the client's own business (Bug #359).
+
+    A listing qualifies only when its name matches AND either its address is in the
+    client's city or its website is the client's website — and a stated region in
+    the client's location never conflicts with the address. Higher scores mean
+    stronger evidence, so the best candidate wins rather than the first.
 
     Args:
         company_name: The client's business name.
@@ -208,16 +434,45 @@ def _listing_matches(
         place: A ``GoogleMapsPlace`` (or anything with name/address/website).
 
     Returns:
-        True only when the name matches and the website or the address matches.
+        0 when the listing is not the client's; otherwise a positive score.
     """
     name = getattr(place, "name", None)
-    if not isinstance(name, str) or not _names_match(company_name, name):
-        return False
+    if not isinstance(name, str):
+        return 0
+    name_strength = _name_match_strength(company_name, name)
+    if not name_strength:
+        return 0
     address = getattr(place, "address", None)
+    evidence = _location_evidence(location, address if isinstance(address, str) else None)
     listing_site = getattr(place, "website", None)
-    return _websites_match(
-        website, listing_site if isinstance(listing_site, str) else None
-    ) or _address_matches(location, address if isinstance(address, str) else None)
+    site_match = _websites_match(website, listing_site if isinstance(listing_site, str) else None)
+    if evidence == "conflict":
+        return 0
+    if evidence == "match":
+        return name_strength * 10 + (5 if site_match else 0) + 2
+    # No usable address, a neighbouring town in the same region, or a city that
+    # can't be confirmed without a region: only the client's own website will do.
+    return name_strength * 10 + 1 if site_match else 0
+
+
+def _listing_matches(
+    company_name: str,
+    location: str,
+    website: Optional[str],
+    place: Any,
+) -> bool:
+    """Whether a Google Maps listing is the client's own business (see ``_match_score``).
+
+    Args:
+        company_name: The client's business name.
+        location: The client's location.
+        website: The client's website, if known.
+        place: A ``GoogleMapsPlace`` (or anything with name/address/website).
+
+    Returns:
+        True when the listing qualifies.
+    """
+    return _match_score(company_name, location, website, place) > 0
 
 
 class BusinessReportTool(ResearchTool, CommonValidationMixin):
@@ -491,79 +746,84 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             "reviews": [],
             "review_source": NO_REVIEWS_FOUND,
         }
+        logger.info(f"Searching Google Maps for {company_name} in {location}")
+        maps_client = get_google_maps_client()
         try:
-            logger.info(f"Searching Google Maps for {company_name} in {location}")
-
-            maps_client = get_google_maps_client()
-
             # Search for the business; check several candidates (one API call)
             query = f"{company_name} {location}"
             places = maps_client.search_local_businesses(
-                query, location, max_results=_MAPS_CANDIDATES
+                query, location, max_results=_MAPS_CANDIDATES, raise_errors=True
             )
-
-            if not places:
-                logger.warning("No Google Maps listing found")
-                return no_match
-
-            place = next(
-                (p for p in places if _listing_matches(company_name, location, website, p)),
-                None,
-            )
-            if place is None:
-                logger.warning(
-                    f"Business Report: none of {len(places)} Google Maps listings matched "
-                    f"'{company_name}' in '{location}' (name plus website or address); "
-                    f"no reviews used (Bug #359)"
-                )
-                return no_match
-
-            place_id = place.place_id
-            source = f"Google Maps listing: {place.name}" + (
-                f", {place.address}" if place.address else ""
-            )
-
-            if not place_id:
-                logger.warning("No place_id in Google Maps result")
-                return {
-                    "place_id": None,
-                    "rating": place.rating,
-                    "total_reviews": place.reviews_count,
-                    "reviews": [],
-                    "review_source": source,
-                }
-
-            # Fetch reviews for the place
-            reviews_data = maps_client.get_place_reviews(place_id, max_reviews=max_reviews)
-
-            reviews = []
-            for review in reviews_data.reviews:
-                reviews.append(
-                    {
-                        "text": review.text,
-                        "rating": review.rating,
-                        "date": review.date or "",
-                        "author": review.author,
-                    }
-                )
-
-            result = {
-                "place_id": place_id,
-                "rating": place.rating,
-                "total_reviews": place.reviews_count,
-                "reviews": reviews,
-                "review_source": source,
-            }
-
-            logger.info(f"Found {len(reviews)} Google Maps reviews")
-            return result
-
         except Exception as e:
             logger.warning(f"Google Maps search failed: {e}")
-            return {
-                **no_match,
-                "review_source": "No reviews were found: the Google Maps search failed.",
+            return {**no_match, "review_source": MAPS_SEARCH_FAILED}
+
+        # Score every candidate and keep the strongest, so an exact listing beats a
+        # same-city look-alike that happens to rank first.
+        scored = [
+            (_match_score(company_name, location, website, p), i, p)
+            for i, p in enumerate(places or [])
+        ]
+        scored = [entry for entry in scored if entry[0] > 0]
+        if not scored:
+            logger.warning(
+                f"Business Report: none of {len(places or [])} Google Maps listings matched "
+                f"'{company_name}' in '{location}' (name plus website or address); "
+                f"no reviews used (Bug #359)"
+            )
+            return no_match
+        place = max(scored, key=lambda entry: (entry[0], -entry[1]))[2]
+
+        place_id = place.place_id
+        listing = f"{place.name}" + (f", {place.address}" if place.address else "")
+        result: Dict[str, Any] = {
+            "place_id": place_id or None,
+            "rating": place.rating,
+            "total_reviews": place.reviews_count,
+            "reviews": [],
+            "review_source": f"Google Maps listing: {listing}",
+        }
+        unavailable = (
+            f"No reviews were used: the matching Google Maps listing ({listing}) was found, "
+            "but its reviews could not be retrieved, so review evidence is unavailable "
+            "(this is not evidence that the business lacks reviews)."
+        )
+
+        if not place_id:
+            logger.warning("No place_id in Google Maps result")
+            result["review_source"] = unavailable
+            return result
+
+        try:
+            reviews_data = maps_client.get_place_reviews(
+                place_id, max_reviews=max_reviews, raise_errors=True
+            )
+        except Exception as e:
+            logger.warning(f"Google Maps review fetch failed: {e}")
+            result["review_source"] = unavailable
+            return result
+
+        reviews = [
+            {
+                "text": review.text,
+                "rating": review.rating,
+                "date": review.date or "",
+                "author": review.author,
             }
+            for review in reviews_data.reviews
+        ]
+        result["reviews"] = reviews
+        if not reviews:
+            if place.reviews_count:
+                result["review_source"] = unavailable
+            else:
+                result["review_source"] = (
+                    f"No reviews were found: the matching Google Maps listing ({listing}) "
+                    "has no reviews."
+                )
+
+        logger.info(f"Found {len(reviews)} Google Maps reviews")
+        return result
 
     def _synthesize_report(
         self,
@@ -604,14 +864,15 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             review_source = maps_data.get("review_source") or "Google Maps"
         else:
             review_source = maps_data.get("review_source") or NO_REVIEWS_FOUND
-            if review_source.startswith("No reviews were found"):
+            if review_source.startswith("No reviews were"):
                 reason = review_source
             else:
                 reason = (
-                    f"No reviews were found: the matched listing ({review_source}) has no reviews."
+                    "No reviews were used: no review text was available for the "
+                    f"matched listing ({review_source})."
                 )
             reviews_summary = (
-                "No Google Maps listing matched this business with reviews. "
+                "No customer reviews are available for this analysis. "
                 f"{reason} Do not attribute any opinion, quote, history, rating or "
                 "reputation to customer reviews; base the analysis only on the web "
                 "results above and state that review evidence is missing."
