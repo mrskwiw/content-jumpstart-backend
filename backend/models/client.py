@@ -2,6 +2,8 @@
 Client model.
 """
 
+from typing import Any, Dict, Optional
+
 from sqlalchemy import Column, DateTime, ForeignKey, String, Text, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -69,6 +71,28 @@ class Client(Base, SoftDeleteMixin):
         JSON, nullable=True
     )  # Platform recommendations from platform_strategy research tool (e.g., ["linkedin", "twitter", "blog"])
     notes = Column(Text, nullable=True)  # BUGS #337: the operator's free-text "Custom Notes"
+    # BUGS #359: the client's own Google Maps listing, confirmed by an operator. The
+    # Business Report reads reviews only from this listing; it never picks one itself.
+    # status: "confirmed" (place id set) or "no_listing" (the business has none).
+    google_place_id = Column(String(255), nullable=True)
+    google_listing_name = Column(String(255), nullable=True)
+    google_listing_address = Column(String(500), nullable=True)
+    google_listing_status = Column(String(20), nullable=True)
+    google_listing_confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    google_listing_confirmed_by = Column(Text, nullable=True)  # user id
+
+    @property
+    def google_listing(self) -> Optional[Dict[str, Any]]:
+        """The confirmed Google listing as the API returns it, or None (BUGS #359)."""
+        if self.google_listing_status not in ("confirmed", "no_listing"):
+            return None
+        return {
+            "status": self.google_listing_status,
+            "place_id": self.google_place_id,
+            "name": self.google_listing_name,
+            "address": self.google_listing_address,
+            "confirmed_at": self.google_listing_confirmed_at,
+        }
 
     # Relationships (using fully qualified paths to avoid conflicts with Pydantic models in src.models)
     user = relationship("backend.models.user.User", foreign_keys=[user_id])  # TR-021: Client owner

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, Button, Input, Textarea } from '@/components/ui';
 import { AlertCircle, Plus, X, FileText, CheckCircle2, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import { ContentAuditCollector } from './ContentAuditCollector';
+import { GoogleListingPicker } from '@/components/clients/GoogleListingPicker';
 import { researchApi } from '@/api/research';
 import type { Client } from '@/types/domain';
 
@@ -1301,6 +1302,26 @@ export function ResearchDataCollectionPanel({
                   </div>
                 );
               });
+
+              // BUGS #359: reviews come only from the client's confirmed Google
+              // listing, so confirm it here before running the report.
+              if (toolId === 'business_report' && clientData?.id) {
+                items.push(
+                  <GoogleListingPicker
+                    key={`${toolId}__google_listing`}
+                    clientId={clientData.id}
+                    listing={clientData.googleListing}
+                    searchName={
+                      typeof collectedData.company_name === 'string'
+                        ? collectedData.company_name
+                        : undefined
+                    }
+                    searchLocation={
+                      typeof collectedData.location === 'string' ? collectedData.location : undefined
+                    }
+                  />
+                );
+              }
 
               return items;
             });

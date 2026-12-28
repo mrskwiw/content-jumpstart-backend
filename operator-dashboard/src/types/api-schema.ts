@@ -1736,6 +1736,64 @@ export interface paths {
         patch: operations["update_client_api_clients__client_id__patch"];
         trace?: never;
     };
+    "/api/clients/{client_id}/google-listing/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Google Listing Candidates
+         * @description List Google Maps listings the operator can confirm as this client's own.
+         *
+         *     ``name`` and ``location`` default to the client's profile. The results are
+         *     ranked and the likely one is marked ``suggested``; nothing is saved.
+         *
+         *     Rate limit: LISTING_SEARCH_LIMIT (30/hour per user; paid search)
+         *     Authorization: TR-021 - User must own client
+         *     Errors: 400 without a name and location; 503 when Maps search is not
+         *     configured; 502 when the search fails.
+         */
+        get: operations["find_google_listing_candidates_api_clients__client_id__google_listing_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clients/{client_id}/google-listing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Confirm Google Listing
+         * @description Save the client's Google listing, or record that it has none.
+         *
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
+         *     Authorization: TR-021 - User must own client
+         */
+        put: operations["confirm_google_listing_api_clients__client_id__google_listing_put"];
+        post?: never;
+        /**
+         * Clear Google Listing
+         * @description Forget the client's confirmed Google listing (reports then use no reviews).
+         *
+         *     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
+         *     Authorization: TR-021 - User must own client
+         */
+        delete: operations["clear_google_listing_api_clients__client_id__google_listing_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/clients/{client_id}/archive": {
         parameters: {
             query?: never;
@@ -6465,6 +6523,7 @@ export interface components {
             recommendedPlatforms?: string[] | null;
             /** Notes */
             notes?: string | null;
+            googleListing?: components["schemas"]["GoogleListingResponse"] | null;
             /**
              * Createdat
              * Format: date-time
@@ -6531,6 +6590,7 @@ export interface components {
             recommendedPlatforms?: string[] | null;
             /** Notes */
             notes?: string | null;
+            googleListing?: components["schemas"]["GoogleListingResponse"] | null;
             /**
              * Createdat
              * Format: date-time
@@ -7272,6 +7332,82 @@ export interface components {
             confirm: boolean;
             /** Idempotency Key */
             idempotency_key?: string | null;
+        };
+        /**
+         * GoogleListingCandidate
+         * @description One Google Maps listing an operator can confirm as the client's (BUGS #359).
+         */
+        GoogleListingCandidate: {
+            /** Placeid */
+            placeId: string;
+            /** Name */
+            name: string;
+            /** Address */
+            address?: string | null;
+            /** Website */
+            website?: string | null;
+            /** Rating */
+            rating?: number | null;
+            /** Reviewscount */
+            reviewsCount?: number | null;
+            /** Category */
+            category?: string | null;
+            /**
+             * Suggested
+             * @default false
+             */
+            suggested: boolean;
+        };
+        /**
+         * GoogleListingCandidatesResponse
+         * @description Result of GET /api/clients/{id}/google-listing/candidates (BUGS #359).
+         */
+        GoogleListingCandidatesResponse: {
+            /** Queryname */
+            queryName: string;
+            /** Querylocation */
+            queryLocation: string;
+            /** Candidates */
+            candidates: components["schemas"]["GoogleListingCandidate"][];
+        };
+        /**
+         * GoogleListingResponse
+         * @description The client's operator-confirmed Google Maps listing (BUGS #359).
+         */
+        GoogleListingResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "confirmed" | "no_listing";
+            /** Placeid */
+            placeId?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Address */
+            address?: string | null;
+            /** Confirmedat */
+            confirmedAt?: string | null;
+        };
+        /**
+         * GoogleListingUpdate
+         * @description Body of PUT /api/clients/{id}/google-listing (BUGS #359).
+         *
+         *     ``confirmed`` saves the listing the operator picked; ``no_listing`` records that
+         *     the business has no Google listing, so reports stop asking.
+         */
+        GoogleListingUpdate: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "confirmed" | "no_listing";
+            /** Place Id */
+            place_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Address */
+            address?: string | null;
         };
         /**
          * GrantCreditsRequest
@@ -12036,6 +12172,107 @@ export interface operations {
                 "application/json": components["schemas"]["ClientUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_google_listing_candidates_api_clients__client_id__google_listing_candidates_get: {
+        parameters: {
+            query?: {
+                name?: string | null;
+                location?: string | null;
+                website?: string | null;
+            };
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleListingCandidatesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_google_listing_api_clients__client_id__google_listing_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleListingUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_google_listing_api_clients__client_id__google_listing_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

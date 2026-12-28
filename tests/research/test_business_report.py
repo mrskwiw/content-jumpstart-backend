@@ -228,8 +228,8 @@ def test_business_report_no_web_results():
         mock_search.search.return_value = Mock(results=[])
         mock_search_client.return_value = mock_search
 
-        # Mock Google Maps with some reviews. Bug #359: the listing must be the
-        # client's own (matching name and address) for its reviews to be used.
+        # Mock Google Maps with some reviews. Bug #359: reviews come only from the
+        # client's confirmed listing (passed in below as the research service does).
         mock_place = Mock()
         mock_place.place_id = "ChIJ123"
         mock_place.name = "Test Company"
@@ -246,6 +246,7 @@ def test_business_report_no_web_results():
 
         mock_reviews_data = Mock()
         mock_reviews_data.reviews = [mock_review]
+        mock_reviews_data.place = mock_place
 
         mock_maps = Mock()
         mock_maps.search_local_businesses.return_value = [mock_place]
@@ -259,6 +260,8 @@ def test_business_report_no_web_results():
                 "location": "Test City",
                 "max_web_results": 10,
                 "max_reviews": 50,
+                "google_listing_status": "confirmed",
+                "google_place_id": "ChIJ123",
             }
         )
 

@@ -276,6 +276,13 @@ def anonymize_client(client_id: str, db: Session) -> Dict:
     client.ideal_customer = None
     client.main_problem_solved = None
     client.notes = None  # BUGS #337: free text about the client
+    # BUGS #359: the confirmed Google listing identifies the business.
+    client.google_place_id = None
+    client.google_listing_name = None
+    client.google_listing_address = None
+    client.google_listing_status = None
+    client.google_listing_confirmed_at = None
+    client.google_listing_confirmed_by = None
     client.is_deleted = True
     client.deleted_at = datetime.utcnow()
     db.commit()

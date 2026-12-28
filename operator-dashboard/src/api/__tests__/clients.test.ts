@@ -141,4 +141,62 @@ describe('Clients API', () => {
       expect(result.filename).toBe('profile.md');
     });
   });
+  // BUGS #359: the client's confirmed Google listing.
+  describe('Google listing', () => {
+    const saved = {
+      id: 'c1',
+      name: 'Acme',
+      createdAt: '2026-01-01T00:00:00Z',
+      googleListing: {
+        status: 'confirmed',
+        placeId: 'ChIJ-x',
+        name: 'Acme',
+        address: '1 Main St',
+        confirmedAt: '2026-12-28T15:00:00+00:00',
+      },
+    };
+
+    it('finds candidates, sending only the non-blank search fields', async () => {
+      const found = {
+        queryName: 'Acme',
+        queryLocation: 'Austin, TX',
+        candidates: [{ placeId: 'ChIJ-x', name: 'Acme', suggested: true }],
+      };
+      mockedApiClient.get.mockResolvedValue({ data: found } as AxiosResponse);
+      const result = await clientsApi.findGoogleListingCandidates('c1', {
+        name: 'Acme',
+        location: '  ',
+        website: undefined,
+      });
+      expect(apiClient.get).toHaveBeenCalledWith('/api/clients/c1/google-listing/candidates', {
+        params: { name: 'Acme' },
+      });
+      expect(result).toEqual(found);
+    });
+
+    it('rejects a candidate list in the wrong shape', async () => {
+      mockedApiClient.get.mockResolvedValue({ data: { candidates: 'nope' } } as AxiosResponse);
+      await expect(clientsApi.findGoogleListingCandidates('c1')).rejects.toThrow();
+      expect(apiClient.get).toHaveBeenCalledWith('/api/clients/c1/google-listing/candidates', {
+        params: {},
+      });
+    });
+
+    it('saves a listing and returns the client', async () => {
+      mockedApiClient.put.mockResolvedValue({ data: saved } as AxiosResponse);
+      const body = { status: 'confirmed' as const, placeId: 'ChIJ-x', name: 'Acme', address: '1 Main St' };
+      const result = await clientsApi.setGoogleListing('c1', body);
+      expect(apiClient.put).toHaveBeenCalledWith('/api/clients/c1/google-listing', body);
+      expect(result.googleListing?.placeId).toBe('ChIJ-x');
+    });
+
+    it('clears the listing', async () => {
+      mockedApiClient.delete.mockResolvedValue({
+        data: { ...saved, googleListing: null },
+      } as AxiosResponse);
+      const result = await clientsApi.clearGoogleListing('c1');
+      expect(apiClient.delete).toHaveBeenCalledWith('/api/clients/c1/google-listing');
+      expect(result.googleListing).toBeNull();
+    });
+  });
 });

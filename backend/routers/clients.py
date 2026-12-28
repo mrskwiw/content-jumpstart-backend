@@ -17,6 +17,9 @@ from backend.schemas.client import (
     ClientRestoreResponse,
     ClientResponse,
     ClientUpdate,
+    GoogleListingCandidate,
+    GoogleListingCandidatesResponse,
+    GoogleListingUpdate,
 )
 from backend.services import crud
 from backend.services.audit_service import get_client_ip, log_action
@@ -24,7 +27,12 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Client, User
-from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
+from backend.utils.http_rate_limiter import (
+    LISTING_SEARCH_LIMIT,
+    READ_LIMIT,
+    WRITE_LIMIT,
+    standard_limiter,
+)
 
 router = APIRouter()
 
@@ -141,6 +149,144 @@ async def update_client(
         ip_address=get_client_ip(request),
     )
     return updated_client
+
+
+# ── BUGS #359: the client's operator-confirmed Google listing ────────────────
+#
+# The Business Report reads reviews only from the listing confirmed here; it never
+# searches Maps and picks one itself (that picked another bakery's reviews).
+
+
+@router.get(
+    "/{client_id}/google-listing/candidates",
+    response_model=GoogleListingCandidatesResponse,
+)
+@standard_limiter.limit(LISTING_SEARCH_LIMIT)  # each call is a paid SerpAPI search
+async def find_google_listing_candidates(
+    request: Request,
+    client_id: str,
+    name: str | None = Query(default=None, max_length=200),
+    location: str | None = Query(default=None, max_length=200),
+    website: str | None = Query(default=None, max_length=500),
+    client: Client = Depends(verify_client_ownership),
+    current_user: User = Depends(get_current_user),
+):
+    """List Google Maps listings the operator can confirm as this client's own.
+
+    ``name`` and ``location`` default to the client's profile. The results are
+    ranked and the likely one is marked ``suggested``; nothing is saved.
+
+    Rate limit: LISTING_SEARCH_LIMIT (30/hour per user; paid search)
+    Authorization: TR-021 - User must own client
+    Errors: 400 without a name and location; 503 when Maps search is not
+    configured; 502 when the search fails.
+    """
+    from src.research.business_report import find_listing_candidates
+
+    query_name = (name or client.name or "").strip()
+    query_location = (location or client.location or "").strip()
+    if len(query_name) < 2 or len(query_location) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A business name and location are needed to look up the Google listing.",
+        )
+    try:
+        found = find_listing_candidates(query_name, query_location, website=website)
+    except RuntimeError as exc:
+        if "SerpAPI key" in str(exc):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Google Maps search is not configured on this instance.",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The Google Maps search failed. Please try again.",
+        ) from exc
+    return GoogleListingCandidatesResponse(
+        query_name=query_name,
+        query_location=query_location,
+        candidates=[GoogleListingCandidate(**c) for c in found],
+    )
+
+
+@router.put("/{client_id}/google-listing", response_model=ClientResponse)
+@standard_limiter.limit(WRITE_LIMIT)
+async def confirm_google_listing(
+    request: Request,
+    client_id: str,
+    body: GoogleListingUpdate,
+    client: Client = Depends(verify_client_ownership),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Save the client's Google listing, or record that it has none.
+
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
+    Authorization: TR-021 - User must own client
+    """
+    confirmed = body.status == "confirmed"
+    client.google_listing_status = body.status
+    client.google_place_id = body.place_id if confirmed else None
+    client.google_listing_name = body.name if confirmed else None
+    client.google_listing_address = body.address if confirmed else None
+    client.google_listing_confirmed_at = datetime.now(timezone.utc)
+    client.google_listing_confirmed_by = current_user.id
+    db.commit()
+    db.refresh(client)
+    log_action(
+        db,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_name=current_user.full_name or current_user.email,
+        action=(
+            f"Confirmed Google listing: {body.name or body.place_id}"
+            if confirmed
+            else "Confirmed client has no Google listing"
+        ),
+        action_type="update",
+        resource_type="client",
+        resource_id=client_id,
+        resource_name=client.name,
+        ip_address=get_client_ip(request),
+    )
+    return client
+
+
+@router.delete("/{client_id}/google-listing", response_model=ClientResponse)
+@standard_limiter.limit(WRITE_LIMIT)
+async def clear_google_listing(
+    request: Request,
+    client_id: str,
+    client: Client = Depends(verify_client_ownership),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Forget the client's confirmed Google listing (reports then use no reviews).
+
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
+    Authorization: TR-021 - User must own client
+    """
+    client.google_listing_status = None
+    client.google_place_id = None
+    client.google_listing_name = None
+    client.google_listing_address = None
+    client.google_listing_confirmed_at = None
+    client.google_listing_confirmed_by = None
+    db.commit()
+    db.refresh(client)
+    log_action(
+        db,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_name=current_user.full_name or current_user.email,
+        action="Cleared Google listing",
+        action_type="update",
+        resource_type="client",
+        resource_id=client_id,
+        resource_name=client.name,
+        ip_address=get_client_ip(request),
+    )
+    return client
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)

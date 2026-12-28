@@ -3372,6 +3372,209 @@
         }
       }
     },
+    "/api/clients/{client_id}/google-listing/candidates": {
+      "get": {
+        "tags": [
+          "Clients"
+        ],
+        "summary": "Find Google Listing Candidates",
+        "description": "List Google Maps listings the operator can confirm as this client's own.\n\n``name`` and ``location`` default to the client's profile. The results are\nranked and the likely one is marked ``suggested``; nothing is saved.\n\nRate limit: LISTING_SEARCH_LIMIT (30/hour per user; paid search)\nAuthorization: TR-021 - User must own client\nErrors: 400 without a name and location; 503 when Maps search is not\nconfigured; 502 when the search fails.",
+        "operationId": "find_google_listing_candidates_api_clients__client_id__google_listing_candidates_get",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Client Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Location"
+            }
+          },
+          {
+            "name": "website",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Website"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleListingCandidatesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/clients/{client_id}/google-listing": {
+      "put": {
+        "tags": [
+          "Clients"
+        ],
+        "summary": "Confirm Google Listing",
+        "description": "Save the client's Google listing, or record that it has none.\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client",
+        "operationId": "confirm_google_listing_api_clients__client_id__google_listing_put",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Client Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleListingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Clients"
+        ],
+        "summary": "Clear Google Listing",
+        "description": "Forget the client's confirmed Google listing (reports then use no reviews).\n\nRate limit: WRITE_LIMIT (120/minute per user; cheap write)\nAuthorization: TR-021 - User must own client",
+        "operationId": "clear_google_listing_api_clients__client_id__google_listing_delete",
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Client Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/clients/{client_id}/archive": {
       "post": {
         "tags": [
@@ -14438,6 +14641,16 @@
             ],
             "title": "Notes"
           },
+          "googleListing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleListingResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -14757,6 +14970,16 @@
               }
             ],
             "title": "Notes"
+          },
+          "googleListing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoogleListingResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "createdAt": {
             "type": "string",
@@ -16772,6 +16995,230 @@
         "additionalProperties": false,
         "type": "object",
         "title": "GenerateRequest"
+      },
+      "GoogleListingCandidate": {
+        "properties": {
+          "placeId": {
+            "type": "string",
+            "title": "Placeid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "reviewsCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewscount"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "suggested": {
+            "type": "boolean",
+            "title": "Suggested",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "placeId",
+          "name"
+        ],
+        "title": "GoogleListingCandidate",
+        "description": "One Google Maps listing an operator can confirm as the client's (BUGS #359)."
+      },
+      "GoogleListingCandidatesResponse": {
+        "properties": {
+          "queryName": {
+            "type": "string",
+            "title": "Queryname"
+          },
+          "queryLocation": {
+            "type": "string",
+            "title": "Querylocation"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/GoogleListingCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "queryName",
+          "queryLocation",
+          "candidates"
+        ],
+        "title": "GoogleListingCandidatesResponse",
+        "description": "Result of GET /api/clients/{id}/google-listing/candidates (BUGS #359)."
+      },
+      "GoogleListingResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "no_listing"
+            ],
+            "title": "Status"
+          },
+          "placeId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placeid"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "confirmedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "GoogleListingResponse",
+        "description": "The client's operator-confirmed Google Maps listing (BUGS #359)."
+      },
+      "GoogleListingUpdate": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "no_listing"
+            ],
+            "title": "Status"
+          },
+          "place_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "GoogleListingUpdate",
+        "description": "Body of PUT /api/clients/{id}/google-listing (BUGS #359).\n\n``confirmed`` saves the listing the operator picked; ``no_listing`` records that\nthe business has no Google listing, so reports stop asking."
       },
       "GrantCreditsRequest": {
         "properties": {

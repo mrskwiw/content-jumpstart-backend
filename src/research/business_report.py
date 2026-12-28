@@ -41,12 +41,17 @@ def _star_count(rating: Any) -> int:
     return max(0, min(5, value))
 
 
-# ── Bug #359: only use a review source that is the client's own business ─────
+# ── Bug #359: reviews come only from the client's confirmed Google listing ──────
 #
-# The Google Maps search returns whatever ranks first for "<name> near <location>".
-# For a business with no listing that is a different business in the same city,
-# so its reviews must never be used. A listing counts as the client's only when
-# its name matches AND its address is in the client's city or its website is the
+# A Google Maps search returns whatever ranks first for "<name> near <location>".
+# For a business with no listing that is a different business in the same city
+# (QA1227 Northwind Bakery got Upper Crust Bakery's ~1,530 reviews). So the report
+# never picks a listing: an operator confirms the client's own place id, or that it
+# has none, and the report reads reviews from that place id only.
+#
+# The matcher below only RANKS the candidates the operator is shown and marks the
+# likely one (find_listing_candidates). A listing looks like the client's when its
+# name matches AND its address is in the client's city or its website is the
 # client's own, and the client's stated state/country never conflicts with it.
 
 # Words that describe what a business is or its legal form, not which business it
@@ -244,16 +249,16 @@ _COUNTRY_SUBREGIONS = {
     "australia": frozenset(_AU_STATES.values()),
 }
 
-# How many Maps candidates to check for a match. One search call returns them all.
-_MAPS_CANDIDATES = 5
+# How many Maps candidates an operator is shown. One search call returns them all.
+_MAPS_CANDIDATES = 8
 
-NO_REVIEWS_FOUND = (
-    "No reviews were found: no Google Maps listing matched this business's name "
-    "together with its website or address, so no reviews were used."
+NO_LISTING_CONFIRMED = (
+    "No reviews were used: no Google listing has been confirmed for this client. "
+    "Confirm the client's listing in the Business Report setup or on the client "
+    "profile to include its reviews."
 )
-MAPS_SEARCH_FAILED = (
-    "No reviews were used: the Google Maps search could not be completed, so it is "
-    "unknown whether this business has a listing."
+NO_GOOGLE_LISTING = (
+    "No reviews were used: the operator confirmed that this business has no Google listing."
 )
 
 
@@ -629,6 +634,55 @@ def _listing_matches(
     return _match_score(company_name, location, website, place) > 0
 
 
+def find_listing_candidates(
+    company_name: str,
+    location: str,
+    website: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Google Maps listings an operator can confirm as the client's own (Bug #359).
+
+    One Maps search; the matcher above only orders the results and marks the most
+    likely one as ``suggested``. It never decides whose reviews are used: an
+    operator confirms the listing, and the Business Report reads only that one.
+
+    Args:
+        company_name: The client's business name.
+        location: The client's location.
+        website: The client's website, if known (improves the suggestion).
+
+    Returns:
+        Candidates (place_id, name, address, website, rating, reviews_count,
+        category, suggested), most likely first. Listings without a place id are
+        dropped, since they could never be confirmed.
+
+    Raises:
+        RuntimeError: When the Maps search could not run (no key, request failed).
+    """
+    maps_client = get_google_maps_client()
+    places = maps_client.search_local_businesses(
+        f"{company_name} {location}", location, max_results=_MAPS_CANDIDATES, raise_errors=True
+    )
+    scored = [
+        (_match_score(company_name, location, website, place), index, place)
+        for index, place in enumerate(places or [])
+        if getattr(place, "place_id", None)
+    ]
+    scored.sort(key=lambda entry: (-entry[0], entry[1]))
+    return [
+        {
+            "place_id": place.place_id,
+            "name": place.name or "",
+            "address": place.address or None,
+            "website": place.website,
+            "rating": place.rating,
+            "reviews_count": place.reviews_count,
+            "category": place.category,
+            "suggested": position == 0 and score > 0,
+        }
+        for position, (score, _, place) in enumerate(scored)
+    ]
+
+
 class BusinessReportTool(ResearchTool, CommonValidationMixin):
     """Business report generator for company analysis
 
@@ -733,15 +787,27 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
 
         inputs["max_reviews"] = max_reviews
 
-        # Optional: website — used to confirm a Maps listing is this business (Bug #359)
-        website = inputs.get("website")
-        if website is not None:
-            if not isinstance(website, str):
-                raise ValueError("website must be a string")
-            website = website.strip()
-            if len(website) > 500:
-                raise ValueError("website too long (max 500 characters)")
-            inputs["website"] = website or None
+        # Optional: the client's operator-confirmed Google listing (Bug #359). The
+        # research service sets these from the client record, never from the request.
+        status = inputs.get("google_listing_status")
+        if status not in (None, "confirmed", "no_listing"):
+            raise ValueError("google_listing_status must be 'confirmed' or 'no_listing'")
+        for key, limit in (
+            ("google_place_id", 255),
+            ("google_listing_name", 255),
+            ("google_listing_address", 500),
+        ):
+            value = inputs.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be a string")
+            value = value.strip()
+            if len(value) > limit:
+                raise ValueError(f"{key} too long (max {limit} characters)")
+            inputs[key] = value or None
+        if status == "confirmed" and not inputs.get("google_place_id"):
+            raise ValueError("google_place_id is required when the listing is confirmed")
 
         return True
 
@@ -750,7 +816,7 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
 
         Steps:
         1. Web search for company information
-        2. Google Maps search for reviews
+        2. Reviews from the client's confirmed Google listing (Bug #359)
         3. AI synthesis into structured insights
         """
         company_name = inputs["company_name"]
@@ -785,10 +851,14 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             names = _re.findall(r"\bDr\.?\s+[A-Z][a-z]+\b", desc)
             known_staff_hint = ", ".join(dict.fromkeys(names))  # unique, ordered
 
-        # Step 2: Google Maps search for reviews — only from a listing that is this
-        # business (Bug #359)
-        maps_data = self._search_google_maps(
-            company_name, location, max_reviews, website=inputs.get("website")
+        # Step 2: reviews from the client's confirmed Google listing only (Bug #359).
+        # The tool never searches Maps and picks a listing itself.
+        maps_data = self._fetch_listing_reviews(
+            status=inputs.get("google_listing_status"),
+            place_id=inputs.get("google_place_id"),
+            listing_name=inputs.get("google_listing_name"),
+            listing_address=inputs.get("google_listing_address"),
+            max_reviews=max_reviews,
         )
 
         # Step 3: AI synthesis — pass known staff names so Claude can flag mismatches
@@ -866,97 +936,64 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             logger.warning(f"Web search failed: {e}")
             return []
 
-    def _search_google_maps(
+    def _fetch_listing_reviews(
         self,
-        company_name: str,
-        location: str,
+        status: Optional[str],
+        place_id: Optional[str],
+        listing_name: Optional[str],
+        listing_address: Optional[str],
         max_reviews: int,
-        website: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Search Google Maps for the client's own listing and its reviews
+        """Fetch reviews from the client's confirmed Google listing (Bug #359).
 
-        Bug #359: the first search hit is often a different business in the same
-        city. Only a listing whose name matches the client and whose website or
-        address matches is used; otherwise no reviews are returned.
+        Reviews come only from the listing an operator confirmed for this client.
+        With no confirmed listing, or a confirmed "no listing", none are used and
+        ``review_source`` says why.
 
         Args:
-            company_name: Name of company
-            location: Location of company
-            max_reviews: Maximum reviews to fetch
-            website: The client's website, if known (confirms the listing)
+            status: "confirmed", "no_listing" or None (never confirmed).
+            place_id: The confirmed listing's Google place id.
+            listing_name: The confirmed listing's name, for the report.
+            listing_address: The confirmed listing's address, for the report.
+            max_reviews: Maximum reviews to fetch.
 
         Returns:
-            Dictionary with:
-            - place_id: Google Maps place ID (if a matching listing was found)
-            - rating: Average rating
-            - total_reviews: Total review count
-            - reviews: List of reviews with text, rating, date
-            - review_source: What the reviews came from, or why none were used
+            Dictionary with place_id, rating, total_reviews, reviews and review_source.
         """
-        no_match: Dict[str, Any] = {
+        result: Dict[str, Any] = {
             "place_id": None,
             "rating": None,
             "total_reviews": None,
             "reviews": [],
-            "review_source": NO_REVIEWS_FOUND,
+            "review_source": NO_LISTING_CONFIRMED,
         }
-        logger.info(f"Searching Google Maps for {company_name} in {location}")
-        maps_client = get_google_maps_client()
-        try:
-            # Search for the business; check several candidates (one API call)
-            query = f"{company_name} {location}"
-            places = maps_client.search_local_businesses(
-                query, location, max_results=_MAPS_CANDIDATES, raise_errors=True
-            )
-        except Exception as e:
-            logger.warning(f"Google Maps search failed: {e}")
-            return {**no_match, "review_source": MAPS_SEARCH_FAILED}
-
-        # Score every candidate and keep the strongest, so an exact listing beats a
-        # same-city look-alike that happens to rank first.
-        scored = [
-            (_match_score(company_name, location, website, p), i, p)
-            for i, p in enumerate(places or [])
-        ]
-        scored = [entry for entry in scored if entry[0] > 0]
-        if not scored:
-            logger.warning(
-                f"Business Report: none of {len(places or [])} Google Maps listings matched "
-                f"'{company_name}' in '{location}' (name plus website or address); "
-                f"no reviews used (Bug #359)"
-            )
-            return no_match
-        place = max(scored, key=lambda entry: (entry[0], -entry[1]))[2]
-
-        place_id = place.place_id
-        listing = f"{place.name}" + (f", {place.address}" if place.address else "")
-        result: Dict[str, Any] = {
-            "place_id": place_id or None,
-            "rating": place.rating,
-            "total_reviews": place.reviews_count,
-            "reviews": [],
-            "review_source": f"Google Maps listing: {listing}",
-        }
-        unavailable = (
-            f"No reviews were used: the matching Google Maps listing ({listing}) was found, "
-            "but its reviews could not be retrieved, so review evidence is unavailable "
-            "(this is not evidence that the business lacks reviews)."
-        )
-
-        if not place_id:
-            logger.warning("No place_id in Google Maps result")
-            result["review_source"] = unavailable
+        if status == "no_listing":
+            result["review_source"] = NO_GOOGLE_LISTING
+            return result
+        if status != "confirmed" or not place_id:
             return result
 
+        listing = " — ".join(x for x in (listing_name, listing_address) if x) or place_id
+        result["place_id"] = place_id
+        result["review_source"] = f"Google Maps listing confirmed for this client: {listing}"
+        unavailable = (
+            f"No reviews were used: the client's confirmed Google listing ({listing}) "
+            "could not be read, so review evidence is unavailable "
+            "(this is not evidence that the business lacks reviews)."
+        )
         try:
+            maps_client = get_google_maps_client()
             reviews_data = maps_client.get_place_reviews(
                 place_id, max_reviews=max_reviews, raise_errors=True
             )
         except Exception as e:
-            logger.warning(f"Google Maps review fetch failed: {e}")
+            logger.warning(f"Google Maps review fetch failed for confirmed listing: {e}")
             result["review_source"] = unavailable
             return result
 
+        fetched = getattr(reviews_data, "place", None)
+        rating = getattr(fetched, "rating", None)
+        count = getattr(fetched, "reviews_count", None)
         reviews = [
             {
                 "text": review.text,
@@ -967,30 +1004,18 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             for review in reviews_data.reviews
         ]
         result["reviews"] = reviews
-        fetched_place = getattr(reviews_data, "place", None)
-        counts = [
-            c
-            for c in (place.reviews_count, getattr(fetched_place, "reviews_count", None))
-            if isinstance(c, int)
-        ]
-        if counts:
-            # Reconcile both provider counts; never publish fewer than were analysed.
-            # With no provider count the total stays unknown: the rows are a capped
-            # sample, reported as reviews_analyzed, not as the business's total.
-            result["total_reviews"] = max(counts + [len(reviews)])
-        else:
-            result["total_reviews"] = None
+        result["rating"] = rating if isinstance(rating, (int, float)) else None
+        # The provider's count is the total; the rows are a capped sample.
+        result["total_reviews"] = max(count, len(reviews)) if isinstance(count, int) else None
         if not reviews:
-            # Say "no reviews" only for a count the provider confirmed as zero.
-            if not counts or any(c > 0 for c in counts):
-                result["review_source"] = unavailable
-            else:
+            if count == 0:
                 result["review_source"] = (
-                    f"No reviews were found: the matching Google Maps listing ({listing}) "
-                    "has no reviews."
+                    f"No reviews were found: the client's confirmed Google listing "
+                    f"({listing}) has no reviews."
                 )
-
-        logger.info(f"Found {len(reviews)} Google Maps reviews")
+            else:
+                result["review_source"] = unavailable
+        logger.info(f"Found {len(reviews)} Google Maps reviews on the confirmed listing")
         return result
 
     def _synthesize_report(
@@ -1031,7 +1056,7 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             reviews_summary = self._format_reviews(reviews)
             review_source = maps_data.get("review_source") or "Google Maps"
         else:
-            review_source = maps_data.get("review_source") or NO_REVIEWS_FOUND
+            review_source = maps_data.get("review_source") or NO_LISTING_CONFIRMED
             if review_source.startswith("No reviews were"):
                 reason = review_source
             else:

@@ -539,15 +539,6 @@ class BusinessReportInput(BaseModel):
         description="Location of the company (city, state or city, country). Auto-populates from client location if not provided.",
     )
 
-    website: Optional[str] = Field(
-        None,
-        max_length=500,
-        description=(
-            "The company's website. Used to confirm which Google Maps listing is the "
-            "company's own before its reviews are used (Bug #359)."
-        ),
-    )
-
     max_web_results: Optional[int] = Field(
         10,
         ge=1,

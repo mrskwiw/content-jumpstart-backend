@@ -189,6 +189,13 @@ MEDIA_VISUAL_COLUMNS = (
     # built team_invites from an earlier v13 build; create_all includes it otherwise.
     ("team_invites", "last_emailed_at", "TIMESTAMP WITH TIME ZONE"),
     ("clients", "notes", "TEXT"),  # BUGS #337: client "Custom Notes" (app schema v14)
+    # BUGS #359: operator-confirmed Google listing (app schema v15)
+    ("clients", "google_place_id", "VARCHAR(255)"),
+    ("clients", "google_listing_name", "VARCHAR(255)"),
+    ("clients", "google_listing_address", "VARCHAR(500)"),
+    ("clients", "google_listing_status", "VARCHAR(20)"),
+    ("clients", "google_listing_confirmed_at", "TIMESTAMP WITH TIME ZONE"),
+    ("clients", "google_listing_confirmed_by", "TEXT"),
 )
 
 

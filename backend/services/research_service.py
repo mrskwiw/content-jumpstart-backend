@@ -1477,6 +1477,14 @@ class ResearchService:
             location = (params.get("location") or client.location or "").strip()
             inputs["location"] = location
 
+            # Bug #359: reviews come only from the listing an operator confirmed for
+            # this client. Always taken from the client record, never from the
+            # request, so a caller can't point the report at another business.
+            inputs["google_listing_status"] = getattr(client, "google_listing_status", None)
+            inputs["google_place_id"] = getattr(client, "google_place_id", None)
+            inputs["google_listing_name"] = getattr(client, "google_listing_name", None)
+            inputs["google_listing_address"] = getattr(client, "google_listing_address", None)
+
         elif tool_name in ("content_calendar", "content_calendar_strategy"):
             # Content calendar strategy needs primary platforms
             primary_platforms = params.get("primary_platforms")

@@ -219,6 +219,9 @@ WRITE_LIMIT = "120/minute"
 INVITE_LIMIT = "30/hour"
 """Team invites per user (BUGS #320): each can email an arbitrary address."""
 
+LISTING_SEARCH_LIMIT = "30/hour"
+"""Google listing lookups per user (BUGS #359): each is a paid SerpAPI search."""
+
 
 # Create limiter instance (default for all endpoints)
 limiter = Limiter(
