@@ -104,9 +104,12 @@ describe('KeywordEditor', () => {
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: /^primary/i }));
       expect(
-        await screen.findByRole('textbox', { name: 'New primary keyword' }),
+        await screen.findByRole('textbox', { name: 'Add primary keyword' }),
       ).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Add primary keyword' })).toBeInTheDocument();
+      // Codex review: the field's name matches its visible prompt (label-in-name, for
+      // voice control), and the icon button has a different name so the two never collide.
+      expect(screen.getByRole('button', { name: 'Save new primary keyword' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add primary keyword' })).not.toBeInTheDocument();
     });
 
     it('names the inline edit input after the keyword being edited', async () => {
@@ -131,7 +134,7 @@ describe('KeywordEditor', () => {
       expect(await screen.findByText('kanban boards')).toBeInTheDocument();
       expect(screen.getByText('sprint planning')).toBeInTheDocument();
       expect(mockClients.get).toHaveBeenCalledWith('client-1');
-      expect(screen.getByRole('button', { name: /profile/i })).toHaveTextContent('2');
+      expect(screen.getByRole('button', { name: /^profile/i })).toHaveTextContent('2');
     });
 
     it('adds a keyword by writing the same client.keywords field', async () => {
@@ -158,7 +161,8 @@ describe('KeywordEditor', () => {
     it('names the profile keyword input for screen readers (#358)', async () => {
       renderPage();
       await screen.findByText('kanban boards');
-      expect(screen.getByRole('textbox', { name: 'New profile keyword' })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Add a profile keyword' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save new profile keyword' })).toBeInTheDocument();
     });
 
     it('removes a keyword from the profile list', async () => {
