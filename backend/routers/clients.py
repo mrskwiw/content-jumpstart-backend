@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from backend.middleware.auth_dependency import get_current_user
 from backend.middleware.authorization import (
@@ -23,6 +24,7 @@ from backend.schemas.client import (
 )
 from backend.services import crud
 from backend.services.audit_service import get_client_ip, log_action
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -169,6 +171,7 @@ async def find_google_listing_candidates(
     location: str | None = Query(default=None, max_length=200),
     website: str | None = Query(default=None, max_length=500),
     client: Client = Depends(verify_client_ownership),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List Google Maps listings the operator can confirm as this client's own.
@@ -181,7 +184,9 @@ async def find_google_listing_candidates(
     Errors: 400 without a name and location; 503 when Maps search is not
     configured; 502 when the search fails.
     """
+    from backend.services.web_search_factory import get_instance_search_client
     from src.research.business_report import find_listing_candidates
+    from src.utils.web_search import use_search_client
 
     query_name = (name or client.name or "").strip()
     query_location = (location or client.location or "").strip()
@@ -190,8 +195,17 @@ async def find_google_listing_candidates(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A business name and location are needed to look up the Google listing.",
         )
+    # The instance's SerpAPI key may live only in Settings, so search with the
+    # instance client, as research runs do. The provider call blocks (requests), so
+    # run it off the event loop.
+    search_client = get_instance_search_client(db)
+
+    def _search() -> list:
+        with use_search_client(search_client):
+            return find_listing_candidates(query_name, query_location, website=website)
+
     try:
-        found = find_listing_candidates(query_name, query_location, website=website)
+        found = await run_in_threadpool(_search)
     except RuntimeError as exc:
         if "SerpAPI key" in str(exc):
             raise HTTPException(
@@ -207,6 +221,50 @@ async def find_google_listing_candidates(
         query_location=query_location,
         candidates=[GoogleListingCandidate(**c) for c in found],
     )
+
+
+def _write_google_listing(
+    db: Session,
+    client: Client,
+    *,
+    status: str | None,
+    place_id: str | None,
+    name: str | None,
+    address: str | None,
+    confirmed_at: datetime | None,
+    confirmed_by: str | None,
+) -> None:
+    """Write all six listing columns in one UPDATE, then reload the client.
+
+    Setting attributes on the loaded row would write only the ones that changed
+    since it was loaded, so two overlapping saves could leave one save's place id
+    with the other's status. One statement that sets every column cannot mix them.
+
+    Args:
+        db: Database session.
+        client: The client row (reloaded after the write).
+        status: "confirmed", "no_listing" or None (cleared).
+        place_id: Google place id, only with "confirmed".
+        name: Listing name, only with "confirmed".
+        address: Listing address, only with "confirmed".
+        confirmed_at: When the choice was made, or None when cleared.
+        confirmed_by: Id of the user who made it, or None when cleared.
+    """
+    db.execute(
+        update(Client)
+        .where(Client.id == client.id)
+        .values(
+            google_listing_status=status,
+            google_place_id=place_id,
+            google_listing_name=name,
+            google_listing_address=address,
+            google_listing_confirmed_at=confirmed_at,
+            google_listing_confirmed_by=confirmed_by,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(client)
 
 
 @router.put("/{client_id}/google-listing", response_model=ClientResponse)
@@ -225,14 +283,16 @@ async def confirm_google_listing(
     Authorization: TR-021 - User must own client
     """
     confirmed = body.status == "confirmed"
-    client.google_listing_status = body.status
-    client.google_place_id = body.place_id if confirmed else None
-    client.google_listing_name = body.name if confirmed else None
-    client.google_listing_address = body.address if confirmed else None
-    client.google_listing_confirmed_at = datetime.now(timezone.utc)
-    client.google_listing_confirmed_by = current_user.id
-    db.commit()
-    db.refresh(client)
+    _write_google_listing(
+        db,
+        client,
+        status=body.status,
+        place_id=body.place_id if confirmed else None,
+        name=body.name if confirmed else None,
+        address=body.address if confirmed else None,
+        confirmed_at=datetime.now(timezone.utc),
+        confirmed_by=current_user.id,
+    )
     log_action(
         db,
         user_id=current_user.id,
@@ -266,14 +326,16 @@ async def clear_google_listing(
     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own client
     """
-    client.google_listing_status = None
-    client.google_place_id = None
-    client.google_listing_name = None
-    client.google_listing_address = None
-    client.google_listing_confirmed_at = None
-    client.google_listing_confirmed_by = None
-    db.commit()
-    db.refresh(client)
+    _write_google_listing(
+        db,
+        client,
+        status=None,
+        place_id=None,
+        name=None,
+        address=None,
+        confirmed_at=None,
+        confirmed_by=None,
+    )
     log_action(
         db,
         user_id=current_user.id,

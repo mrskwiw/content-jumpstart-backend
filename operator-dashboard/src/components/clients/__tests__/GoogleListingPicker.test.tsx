@@ -40,7 +40,7 @@ const SAVED = { id: 'c1', name: 'Acme', createdAt: '2026-01-01T00:00:00Z' } as u
 
 function renderPicker(listing: Client['googleListing'] = null) {
   return renderWithProviders(
-    <GoogleListingPicker clientId="c1" listing={listing} searchName="Northwind" searchLocation="Austin, TX" />,
+    <GoogleListingPicker clientId="c1" listing={listing} />,
   );
 }
 
@@ -67,15 +67,12 @@ describe('describeGoogleListing', () => {
 });
 
 describe('GoogleListingPicker', () => {
-  it('searches with the entered name and pre-selects the likely match', async () => {
+  it("searches with the client's profile and pre-selects the likely match", async () => {
     renderPicker();
     expect(screen.getByRole('region', { name: 'Google listing' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Find listing' }));
     const likely = await screen.findByRole('radio', { name: /QA1227 Northwind Bakery/ });
-    expect(api.findGoogleListingCandidates).toHaveBeenCalledWith('c1', {
-      name: 'Northwind',
-      location: 'Austin, TX',
-    });
+    expect(api.findGoogleListingCandidates).toHaveBeenCalledWith('c1');
     expect(likely).toBeChecked();
     expect(screen.getByText('Likely match')).toBeInTheDocument();
     expect(screen.getByText(/4.6 stars · 12 reviews/)).toBeInTheDocument();

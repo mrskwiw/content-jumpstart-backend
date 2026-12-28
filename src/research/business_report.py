@@ -257,6 +257,12 @@ NO_LISTING_CONFIRMED = (
     "Confirm the client's listing in the Business Report setup or on the client "
     "profile to include its reviews."
 )
+LISTING_FOR_ANOTHER_SUBJECT = (
+    "No reviews were used: this report's business name or location differs from the "
+    "client profile, and the client's Google listing was confirmed for the profile's "
+    "business. Run the report with the profile's name and location, or update the "
+    "profile and confirm its listing, to include reviews."
+)
 NO_GOOGLE_LISTING = (
     "No reviews were used: the operator confirmed that this business has no Google listing."
 )
@@ -790,8 +796,10 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
         # Optional: the client's operator-confirmed Google listing (Bug #359). The
         # research service sets these from the client record, never from the request.
         status = inputs.get("google_listing_status")
-        if status not in (None, "confirmed", "no_listing"):
-            raise ValueError("google_listing_status must be 'confirmed' or 'no_listing'")
+        if status not in (None, "confirmed", "no_listing", "other_subject"):
+            raise ValueError(
+                "google_listing_status must be 'confirmed', 'no_listing' or 'other_subject'"
+            )
         for key, limit in (
             ("google_place_id", 255),
             ("google_listing_name", 255),
@@ -969,6 +977,9 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
         }
         if status == "no_listing":
             result["review_source"] = NO_GOOGLE_LISTING
+            return result
+        if status == "other_subject":
+            result["review_source"] = LISTING_FOR_ANOTHER_SUBJECT
             return result
         if status != "confirmed" or not place_id:
             return result

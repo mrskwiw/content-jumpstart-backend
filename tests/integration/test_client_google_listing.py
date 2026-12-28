@@ -347,3 +347,131 @@ def test_anonymising_a_client_clears_its_listing(api, owned_client, db_session):
     db_session.expire_all()
     row = db_session.get(Client, owned_client.id)
     assert all(getattr(row, column) is None for column in COLUMNS)
+
+
+# ── Codex review of e19e6549 ─────────────────────────────────────────────────
+
+
+def test_candidates_use_the_serpapi_key_saved_in_settings(api, owned_client, monkeypatch):
+    """A key stored only in Settings (no env var) still powers the lookup."""
+    import src.utils.google_maps_search as gms
+    from src.utils.web_search import WebSearchClient
+
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    monkeypatch.setattr(gms, "_default_client", None)
+    settings_client = WebSearchClient(provider="stub", provider_keys={"serpapi": "settings-key"})
+    response = Mock()
+    response.json.return_value = {
+        "local_results": [{"place_id": "ChIJ-n", "title": "QA1227 Northwind Bakery"}]
+    }
+    with (
+        patch(
+            "backend.services.web_search_factory.get_instance_search_client",
+            return_value=settings_client,
+        ),
+        patch("requests.get", return_value=response) as http,
+    ):
+        r = api.get(f"/api/clients/{owned_client.id}/google-listing/candidates", headers=_hdr())
+    assert r.status_code == 200, r.text
+    assert http.call_args.kwargs["params"]["api_key"] == "settings-key"  # pragma: allowlist secret
+    assert r.json()["candidates"][0]["placeId"] == "ChIJ-n"
+
+
+def test_candidates_without_any_serpapi_key_say_search_is_not_configured(
+    api, owned_client, monkeypatch
+):
+    import src.utils.google_maps_search as gms
+    from src.utils.web_search import WebSearchClient
+
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    monkeypatch.setattr(gms, "_default_client", None)
+    with patch(
+        "backend.services.web_search_factory.get_instance_search_client",
+        return_value=WebSearchClient(provider="stub"),
+    ):
+        r = api.get(f"/api/clients/{owned_client.id}/google-listing/candidates", headers=_hdr())
+    assert r.status_code == 503
+
+
+def test_candidate_search_runs_off_the_event_loop(api, owned_client):
+    from fastapi.concurrency import run_in_threadpool
+
+    calls = []
+
+    async def spy(func, *args, **kwargs):
+        calls.append(func)
+        return await run_in_threadpool(func, *args, **kwargs)
+
+    with patch("backend.routers.clients.run_in_threadpool", side_effect=spy):
+        r = _candidates(api, owned_client.id, _maps([NORTHWIND]))
+    assert r.status_code == 200, r.text
+    assert len(calls) == 1
+
+
+def test_a_save_from_a_stale_row_writes_every_listing_column(api, owned_client, db_session):
+    """Load listing A in one session, clear it in another, then save B from the first.
+
+    Setting attributes on the stale row would skip the unchanged status, leaving
+    B's place id with a NULL status; one UPDATE of every column cannot.
+    """
+    from sqlalchemy.orm import Session
+
+    from backend.routers.clients import _write_google_listing
+
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-a", "name": "A"})
+    other = Session(bind=db_session.get_bind())
+    try:
+        stale = other.get(Client, owned_client.id)
+        assert stale.google_listing_status == "confirmed"
+        cleared = api.delete(f"/api/clients/{owned_client.id}/google-listing", headers=_hdr())
+        assert cleared.status_code == 200
+        _write_google_listing(
+            other,
+            stale,
+            status="confirmed",
+            place_id="ChIJ-b",
+            name="B",
+            address=None,
+            confirmed_at=datetime.now().astimezone(),
+            confirmed_by=UID,
+        )
+    finally:
+        other.close()
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    assert (row.google_listing_status, row.google_place_id, row.google_listing_name) == (
+        "confirmed",
+        "ChIJ-b",
+        "B",
+    )
+
+
+def test_cache_key_changes_when_the_listing_or_its_profile_changes():
+    from types import SimpleNamespace
+
+    from backend.routers.research import research_cache_key
+
+    def key(**changes):
+        client = SimpleNamespace(
+            google_listing_status="confirmed",
+            google_place_id="ChIJ-a",
+            name="QA1227 Northwind Bakery",
+            location="Austin, TX",
+        )
+        for name, value in changes.items():
+            setattr(client, name, value)
+        return research_cache_key("business_report", "c1", {"location": "Austin, TX"}, client)
+
+    base = key()
+    assert key() == base
+    assert key(google_place_id="ChIJ-b") != base
+    assert key(google_listing_status=None, google_place_id=None) != base
+    assert key(google_listing_status="no_listing", google_place_id=None) != base
+    assert key(location="Round Rock, TX") != base
+    assert key(name="Northwind") != base
+
+    # Other tools keep their old key: the listing is not part of it.
+    other = SimpleNamespace(google_listing_status="confirmed", google_place_id="x")
+    assert research_cache_key("seo_keyword_research", "c1", {}, other) == research_cache_key(
+        "seo_keyword_research", "c1", {}, None
+    )

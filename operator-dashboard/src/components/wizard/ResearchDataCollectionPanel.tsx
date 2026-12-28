@@ -1311,14 +1311,6 @@ export function ResearchDataCollectionPanel({
                     key={`${toolId}__google_listing`}
                     clientId={clientData.id}
                     listing={clientData.googleListing}
-                    searchName={
-                      typeof collectedData.company_name === 'string'
-                        ? collectedData.company_name
-                        : undefined
-                    }
-                    searchLocation={
-                      typeof collectedData.location === 'string' ? collectedData.location : undefined
-                    }
                   />
                 );
               }

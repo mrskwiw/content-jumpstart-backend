@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from src.research.business_report import (
+    LISTING_FOR_ANOTHER_SUBJECT,
     NO_GOOGLE_LISTING,
     NO_LISTING_CONFIRMED,
     BusinessReportTool,
@@ -207,7 +208,7 @@ def test_published_total_is_never_below_the_rows_analysed() -> None:
 @pytest.mark.parametrize(
     "extra, message",
     [
-        ({"google_listing_status": "maybe"}, "google_listing_status"),
+        ({"google_listing_status": "maybe"}, "google_listing_status must be"),
         ({"google_listing_status": "confirmed"}, "google_place_id is required"),
         ({"google_listing_status": "confirmed", "google_place_id": "  "}, "required"),
         ({"google_place_id": 42}, "google_place_id must be a string"),
@@ -303,3 +304,62 @@ def test_request_params_cannot_point_the_report_at_another_listing() -> None:
     )
     assert inputs["google_place_id"] is None
     assert inputs["google_listing_status"] is None
+
+
+# ── A report on an edited name or location (Codex review of e19e6549) ────────
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"location": "Round Rock, TX"},
+        {"company_name": "Northwind Bakery Downtown"},
+    ],
+)
+def test_edited_subject_does_not_use_the_profiles_listing(params: Dict[str, Any]) -> None:
+    from backend.services.research_service import research_service
+
+    client = _client(status="confirmed", place_id=NORTHWIND_ID, name="N", address="A")
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]),
+        client=client,
+        tool_name="business_report",
+        params=params,
+    )
+    assert inputs["google_listing_status"] == "other_subject"
+    assert inputs["google_place_id"] is None
+
+
+def test_same_subject_ignores_case_and_punctuation() -> None:
+    from backend.services.research_service import research_service
+
+    client = _client(status="confirmed", place_id=NORTHWIND_ID)
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]),
+        client=client,
+        tool_name="business_report",
+        params={"company_name": "qa1227 northwind bakery", "location": "austin tx"},
+    )
+    assert inputs["google_listing_status"] == "confirmed"
+    assert inputs["google_place_id"] == NORTHWIND_ID
+
+
+def test_unconfirmed_client_stays_unconfirmed_on_an_edited_subject() -> None:
+    from backend.services.research_service import research_service
+
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]),
+        client=_client(),
+        tool_name="business_report",
+        params={"location": "Round Rock, TX"},
+    )
+    assert inputs["google_listing_status"] is None
+
+
+def test_report_on_another_subject_uses_no_reviews_and_says_why() -> None:
+    result, maps, _ = _run({"google_listing_status": "other_subject"})
+    data = result.metadata["data"]
+    maps.get_place_reviews.assert_not_called()
+    maps.search_local_businesses.assert_not_called()
+    assert data["review_source"] == LISTING_FOR_ANOTHER_SUBJECT
+    assert data["confidence_level"] == "Low"

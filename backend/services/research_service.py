@@ -8,6 +8,7 @@ Handles:
 - Output file management
 """
 
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -100,6 +101,25 @@ except ImportError:
     import logging
 
     logger = logging.getLogger(__name__)
+
+
+def _same_subject(a: Optional[str], b: Optional[str]) -> bool:
+    """Whether two business names (or two locations) name the same thing (Bug #359).
+
+    Case, punctuation and spacing are ignored: "Austin, TX" equals "austin tx".
+
+    Args:
+        a: The report's value.
+        b: The client profile's value.
+
+    Returns:
+        True when both reduce to the same words.
+    """
+
+    def words(value: Optional[str]) -> str:
+        return " ".join(re.findall(r"\w+", (value or "").casefold()))
+
+    return words(a) == words(b)
 
 
 class ResearchService:
@@ -1480,10 +1500,22 @@ class ResearchService:
             # Bug #359: reviews come only from the listing an operator confirmed for
             # this client. Always taken from the client record, never from the
             # request, so a caller can't point the report at another business.
-            inputs["google_listing_status"] = getattr(client, "google_listing_status", None)
-            inputs["google_place_id"] = getattr(client, "google_place_id", None)
-            inputs["google_listing_name"] = getattr(client, "google_listing_name", None)
-            inputs["google_listing_address"] = getattr(client, "google_listing_address", None)
+            listing_status = getattr(client, "google_listing_status", None)
+            if listing_status and not (
+                _same_subject(company_name, client.name)
+                and _same_subject(location, client.location)
+            ):
+                # The listing was confirmed for the profile's business; a report on
+                # an edited name or location may be another business or branch.
+                inputs["google_listing_status"] = "other_subject"
+                inputs["google_place_id"] = None
+                inputs["google_listing_name"] = None
+                inputs["google_listing_address"] = None
+            else:
+                inputs["google_listing_status"] = listing_status
+                inputs["google_place_id"] = getattr(client, "google_place_id", None)
+                inputs["google_listing_name"] = getattr(client, "google_listing_name", None)
+                inputs["google_listing_address"] = getattr(client, "google_listing_address", None)
 
         elif tool_name in ("content_calendar", "content_calendar_strategy"):
             # Content calendar strategy needs primary platforms

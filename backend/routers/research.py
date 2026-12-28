@@ -187,6 +187,41 @@ _TOOL_PROMPT_VERSIONS: dict[str, str] = {
 }
 
 
+def research_cache_key(
+    tool: str, client_id: str, params: Dict[str, Any], client: Optional[Any] = None
+) -> str:
+    """The 48-hour research cache key for one run.
+
+    It covers the tool, client, request params and prompt version. A Business Report
+    also covers the client's confirmed Google listing and the profile name and
+    location it was confirmed for (Bug #359): its reviews depend on them, so a
+    changed or cleared listing must never reuse a report built from the old one.
+
+    Args:
+        tool: Research tool name.
+        client_id: The client the run is for.
+        params: The validated request params.
+        client: The client row (needed for business_report).
+
+    Returns:
+        A SHA-256 hex digest.
+    """
+    data: Dict[str, Any] = {
+        "tool": tool,
+        "client_id": client_id,
+        "params": params,
+        "prompt_v": _TOOL_PROMPT_VERSIONS.get(tool, ""),
+    }
+    if tool == "business_report" and client is not None:
+        data["google_listing"] = [
+            client.google_listing_status,
+            client.google_place_id,
+            client.name,
+            client.location,
+        ]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 class ResearchTool(BaseModel):
     """Research tool metadata"""
 
@@ -967,13 +1002,7 @@ async def run_research(
     try:
         # PERFORMANCE: Check cache before executing expensive research ($300-600 per call)
         # Cache key includes tool name, client ID, and param hash for uniqueness
-        cache_key_data = {
-            "tool": input.tool,
-            "client_id": input.client_id,
-            "params": sanitized_params,
-            "prompt_v": _TOOL_PROMPT_VERSIONS.get(input.tool, ""),
-        }
-        cache_key = hashlib.sha256(json.dumps(cache_key_data, sort_keys=True).encode()).hexdigest()
+        cache_key = research_cache_key(input.tool, input.client_id, sanitized_params, client)
 
         cached_result = (
             research_cache.get_by_key(cache_key)

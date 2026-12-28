@@ -16,10 +16,6 @@ interface GoogleListingPickerProps {
   clientId: string;
   /** The client's saved listing, if any (`client.googleListing`). */
   listing: GoogleListing | null | undefined;
-  /** Business name to search with; defaults to the client's profile on the server. */
-  searchName?: string;
-  /** Location to search with; defaults to the client's profile on the server. */
-  searchLocation?: string;
 }
 
 /**
@@ -27,14 +23,11 @@ interface GoogleListingPickerProps {
  *
  * The Business Report reads reviews only from the listing confirmed here, so it can
  * never quote another business's reviews. Searching shows the Maps results with the
- * likely match pre-selected; nothing is saved until the operator chooses.
+ * likely match pre-selected; nothing is saved until the operator chooses. It always
+ * searches with the client profile's name and location: the listing is saved for
+ * the profile's business, and a report on an edited name or location uses no reviews.
  */
-export function GoogleListingPicker({
-  clientId,
-  listing,
-  searchName,
-  searchLocation,
-}: GoogleListingPickerProps) {
+export function GoogleListingPicker({ clientId, listing }: GoogleListingPickerProps) {
   const qc = useQueryClient();
   const headingId = useId();
   const [results, setResults] = useState<GoogleListingCandidates | null>(null);
@@ -50,11 +43,7 @@ export function GoogleListingPicker({
   };
 
   const search = useMutation({
-    mutationFn: () =>
-      clientsApi.findGoogleListingCandidates(clientId, {
-        name: searchName,
-        location: searchLocation,
-      }),
+    mutationFn: () => clientsApi.findGoogleListingCandidates(clientId),
     onSuccess: (found) => {
       setResults(found);
       setChoice(found.candidates.find((c) => c.suggested)?.placeId ?? '');
