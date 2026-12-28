@@ -1,4 +1,4 @@
-import { useState, useMemo, memo, useEffect } from 'react';
+import { useState, useMemo, memo, useEffect, useId } from 'react';
 import { Plus, Minus, Coins, FileText, Calculator, TrendingUp, HelpCircle, AlertCircle, X, CheckCircle2, Sparkles, Link2, Lock } from 'lucide-react';
 import { PlatformSelector } from './PlatformSelector';
 import { TemplateDetailPanel } from './TemplateDetailPanel';
@@ -223,6 +223,8 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
   onEditClient,
 }: Props) {
   const disabledTemplateIds = useMemo(() => getDisabledTemplateIds(), []);
+  // #358: ties the visible "Custom Topics" label to its textarea for screen readers.
+  const customTopicsId = useId();
 
   const [quantities, setQuantities] = useState<Record<number, number>>(initialQuantities);
   const [includeResearch] = useState(initialIncludeResearch);
@@ -552,7 +554,10 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
         <div className="mt-4 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-4">
           <div className="flex items-center gap-2 mb-2">
             <AlertCircle className="h-4 w-4 text-amber-600" />
-            <label className="text-sm font-medium text-amber-900 dark:text-amber-100">
+            <label
+              htmlFor={customTopicsId}
+              className="text-sm font-medium text-amber-900 dark:text-amber-100"
+            >
               Custom Topics (Optional)
             </label>
           </div>
@@ -560,6 +565,7 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
             Specify topics to guide content generation. Leave empty to use research results or AI suggestions. Separate with commas.
           </p>
           <textarea
+            id={customTopicsId}
             value={rawTopicInput}
             onChange={(e) => setRawTopicInput(e.target.value)}
             onBlur={(e) => setCustomTopics(
@@ -921,6 +927,7 @@ export const TemplateQuantitySelector = memo(function TemplateQuantitySelector({
 
                 <input
                   type="number"
+                  aria-label={`Quantity for ${template.id}. ${template.name}`}
                   min="0"
                   max={storyCount !== undefined ? storyCount : 100}
                   value={quantity}

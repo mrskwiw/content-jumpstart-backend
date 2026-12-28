@@ -56,6 +56,7 @@ export function ProfileKeywordsTab({ clientId, keywords }: ProfileKeywordsTabPro
           }}
           onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
           placeholder="Add a profile keyword…"
+          aria-label="New profile keyword"
           disabled={saveMutation.isPending}
           aria-invalid={error ? true : undefined}
           className="flex-1"

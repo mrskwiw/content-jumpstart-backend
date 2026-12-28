@@ -123,12 +123,14 @@ export function KeywordTypeTab({
           onChange={(e) => setNewText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
           placeholder={`Add ${label.toLowerCase()} keyword…`}
+          aria-label={`New ${label.toLowerCase()} keyword`}
           disabled={atMax || addMutation.isPending}
           className="flex-1"
         />
         <Button
           variant="primary"
           size="sm"
+          aria-label={`Add ${label.toLowerCase()} keyword`}
           onClick={handleAdd}
           disabled={atMax || !newText.trim() || addMutation.isPending}
         >
@@ -158,6 +160,7 @@ export function KeywordTypeTab({
                 <>
                   <Input
                     autoFocus
+                    aria-label={`Edit keyword ${kw.keyword}`}
                     value={editText}
                     onChange={(e) => setEditText(e.target.value)}
                     onKeyDown={(e) => {

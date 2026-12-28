@@ -48,6 +48,26 @@ describe('TemplateQuantitySelector Component', () => {
   });
 });
 
+describe('TemplateQuantitySelector accessible names (#358)', () => {
+  it('names every template quantity input after its template', async () => {
+    renderSelector({ onContinue: jest.fn() });
+    const imagePosts = await screen.findByRole('spinbutton', { name: /image posts/i });
+    const quantities = screen.getAllByRole('spinbutton').filter((el) => el !== imagePosts);
+    // The web-qa audit found 15 unnamed quantity inputs, one per template.
+    expect(quantities).toHaveLength(15);
+    for (const input of quantities) {
+      expect(input).toHaveAccessibleName(/^Quantity for \d+\. \S/);
+    }
+  });
+
+  it('labels the Custom Topics textarea', async () => {
+    renderSelector({ onContinue: jest.fn() });
+    expect(
+      await screen.findByRole('textbox', { name: /custom topics \(optional\)/i }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('TemplateQuantitySelector image posts (MEDIA-WIZARD-02)', () => {
   it('cannot continue with no posts of either kind', async () => {
     renderSelector({ onContinue: jest.fn() });

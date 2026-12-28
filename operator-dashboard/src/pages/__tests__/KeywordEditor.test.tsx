@@ -89,6 +89,42 @@ describe('KeywordEditor', () => {
     await waitFor(() => expect(screen.getByText(/to avoid/i)).toBeInTheDocument());
   });
 
+  describe('accessible names on keyword-type tabs (#358)', () => {
+    const PRIMARY_KW = {
+      id: 7,
+      clientId: 'client-1',
+      keyword: 'project management software',
+      keywordType: 'primary',
+      source: 'manual',
+      isActive: true,
+    };
+
+    it('names the add input and the icon-only add button after the tab', async () => {
+      renderPage();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /^primary/i }));
+      expect(
+        await screen.findByRole('textbox', { name: 'New primary keyword' }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add primary keyword' })).toBeInTheDocument();
+    });
+
+    it('names the inline edit input after the keyword being edited', async () => {
+      mockKw.getKeywords.mockResolvedValue({
+        ...EMPTY_LIST,
+        primary: [PRIMARY_KW],
+        total: 1,
+      } as never);
+      renderPage();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /^primary/i }));
+      await user.click(await screen.findByRole('button', { name: 'Edit keyword' }));
+      expect(
+        screen.getByRole('textbox', { name: 'Edit keyword project management software' }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe('profile keywords (issue-029)', () => {
     it('shows the keywords stored on the client profile', async () => {
       renderPage();
@@ -117,6 +153,12 @@ describe('KeywordEditor', () => {
       await user.type(screen.getByPlaceholderText(/add a profile keyword/i), 'Kanban Boards{enter}');
       expect(await screen.findByText(/already in the list/i)).toBeInTheDocument();
       expect(mockClients.update).not.toHaveBeenCalled();
+    });
+
+    it('names the profile keyword input for screen readers (#358)', async () => {
+      renderPage();
+      await screen.findByText('kanban boards');
+      expect(screen.getByRole('textbox', { name: 'New profile keyword' })).toBeInTheDocument();
     });
 
     it('removes a keyword from the profile list', async () => {
