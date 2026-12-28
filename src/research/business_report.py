@@ -129,6 +129,9 @@ _SHARED_HOSTS = frozenset(
         "linktr.ee",
         "sites.google.com",
         "google.com",
+        "maps.google.com",
+        "goo.gl",
+        "maps.app.goo.gl",
         "g.page",
         "business.google.com",
         "etsy.com",
@@ -144,6 +147,18 @@ _SHARED_HOSTS = frozenset(
         "zocdoc.com",
     }
 )
+
+# Path words on shared platforms that are routes, not a business's identifier.
+_PLATFORM_ROUTE_WORDS = frozenset(
+    {
+        "company", "school", "showcase", "in", "pub", "pages", "pg", "people", "biz",
+        "store", "stores", "shop", "restaurant", "restaurants", "menu", "c", "user",
+        "channel", "view", "site", "s", "u", "us", "en", "en-us", "en-gb", "business",
+        "businesses", "profile", "profiles", "p", "book", "provider", "doctor",
+    }
+)  # fmt: skip
+# Routes that never identify one business (search and map pages).
+_PLATFORM_NO_ID_ROUTES = frozenset({"maps", "search", "place", "url", "share", "sharer"})
 
 # Site builders that give each business a subdomain: only the same subdomain matches.
 _SHARED_SUBDOMAIN_HOSTS = frozenset(
@@ -202,6 +217,9 @@ _REGION_ALIASES = {
     "wales": "uk",
     "northern ireland": "uk",
 }
+
+# Every short region form, to recognise a state written right after the city.
+_KNOWN_REGIONS = frozenset(_REGION_ALIASES.values())
 
 # A country is consistent with an address that names one of its states/provinces.
 _COUNTRY_SUBREGIONS = {
@@ -307,9 +325,29 @@ def _site_key(url: Optional[str]) -> str:
     if host.startswith("m."):
         host = host[2:]
     if host in _SHARED_HOSTS:
-        page = path.split("?", 1)[0].split("#", 1)[0].strip("/").split("/", 1)[0]
+        page = _platform_page_id(path)
         return f"{host}/{page}" if page else ""
     return host
+
+
+def _platform_page_id(path: str) -> str:
+    """The business's own identifier in a shared-platform URL path, or "".
+
+    Route words are skipped, so "company/acme" -> "acme" (LinkedIn), "biz/acme-austin"
+    -> "acme-austin" (Yelp), "@acme" -> "@acme", "profile.php?id=42" -> "id=42". A path
+    with no identifier ("company/", "maps/place/…") gives "": no website evidence.
+    """
+    route, _, query = path.partition("?")
+    segments = [seg for seg in route.split("#", 1)[0].split("/") if seg]
+    if segments and segments[0] in _PLATFORM_NO_ID_ROUTES:
+        return ""
+    if segments[:1] == ["profile.php"]:
+        ident = next((q for q in query.split("&") if q.startswith("id=")), "")
+        return ident if len(ident) > 3 else ""
+    for seg in segments:
+        if seg not in _PLATFORM_ROUTE_WORDS:
+            return seg
+    return ""
 
 
 def _websites_match(client_website: Optional[str], listing_website: Optional[str]) -> bool:
@@ -404,14 +442,22 @@ def _location_evidence(location: str, address: Optional[str]) -> str:
 
     for i in range(first, len(segments)):
         if _starts_with(segments[i], city):
-            # Text after the city in the same part ("London SW1A 2AA") is a postcode.
+            # Text after the city in the same part is a state ("Portland OR 97201")
+            # or a postcode ("London SW1A 2AA"). A state there must agree too.
+            rest = _normalize_region_words(segments[i][len(city) :])
+            if region and rest and rest[0] in _KNOWN_REGIONS:
+                same = region_in([rest]) is True
+                return "match" if same else "conflict"
             found = region_in(segments[i + 1 :])
             return "conflict" if found is False else "match"
         # A location typed without a comma ("austin tx") can span address parts.
         if not region and _starts_with([t for s in segments[i:] for t in s], city):
             return "match"
-    found_region = region_in(segments[first:])
-    return "region" if found_region else "conflict"
+    if not region:
+        # No state or country to contradict: the city alone can't rule a listing out,
+        # so only the client's own website can confirm it.
+        return "unknown"
+    return "region" if region_in(segments[first:]) else "conflict"
 
 
 def _match_score(
@@ -448,11 +494,12 @@ def _match_score(
     site_match = _websites_match(website, listing_site if isinstance(listing_site, str) else None)
     if evidence == "conflict":
         return 0
-    if evidence == "match":
-        return name_strength * 10 + (5 if site_match else 0) + 2
-    # No usable address, a neighbouring town in the same region, or a city that
-    # can't be confirmed without a region: only the client's own website will do.
-    return name_strength * 10 + 1 if site_match else 0
+    # The client's own website is the strongest evidence, then the city, then
+    # an exact name. Without the city (no usable address, a neighbouring town in
+    # the stated region, or no region to check), only the website will do.
+    if not site_match and evidence != "match":
+        return 0
+    return (100 if site_match else 0) + (10 if evidence == "match" else 0) + name_strength
 
 
 def _listing_matches(
@@ -813,8 +860,17 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             for review in reviews_data.reviews
         ]
         result["reviews"] = reviews
+        fetched_place = getattr(reviews_data, "place", None)
+        counts = [
+            c
+            for c in (place.reviews_count, getattr(fetched_place, "reviews_count", None))
+            if isinstance(c, int)
+        ]
+        if result["total_reviews"] is None and counts:
+            result["total_reviews"] = max(counts)
         if not reviews:
-            if place.reviews_count:
+            # Say "no reviews" only for a count the provider confirmed as zero.
+            if not counts or any(c > 0 for c in counts):
                 result["review_source"] = unavailable
             else:
                 result["review_source"] = (

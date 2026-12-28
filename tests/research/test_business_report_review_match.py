@@ -535,3 +535,121 @@ class TestMapsClientRaiseErrors:
                 client.search_local_businesses("q", "Austin", raise_errors=True)
             with pytest.raises(RuntimeError, match="fetch reviews"):
                 client.get_place_reviews("pid", raise_errors=True)
+
+
+# ── Codex adversarial review, round 2 (7eefadd1) ─────────────────────────────
+
+
+def test_listing_confirmed_by_the_clients_website_beats_an_exact_name() -> None:
+    own = GoogleMapsPlace(
+        place_id="ChIJ-own", name="Acme Bakery", address="1 Oak St, Austin, TX", website="acme.com"
+    )
+    other = GoogleMapsPlace(
+        place_id="ChIJ-other", name="Acme", address="9 Elm St, Austin, TX", website="different.com"
+    )
+    for order in ([own, other], [other, own]):
+        _, maps, _ = _run("Acme", "Austin, TX", order, website="https://acme.com")
+        assert maps.get_place_reviews.call_args.args[0] == "ChIJ-own"
+
+
+@pytest.mark.parametrize(
+    "client_site, listing_site, expected",
+    [
+        ("linkedin.com/company/acme", "https://www.linkedin.com/company/acme-other/", False),
+        ("linkedin.com/company/acme", "linkedin.com/company/acme/about", True),
+        ("linkedin.com/company/", "linkedin.com/company/", False),
+        ("yelp.com/biz/acme-austin", "yelp.com/biz/acme-boston", False),
+        ("facebook.com/profile.php?id=1001", "facebook.com/profile.php?id=1002", False),
+        ("facebook.com/profile.php?id=1001", "facebook.com/profile.php?id=1001&ref=x", True),
+        ("https://www.google.com/maps/place/Acme", "https://www.google.com/maps/place/Acme", False),
+        ("youtube.com/@acme", "youtube.com/@acme", True),
+    ],
+)
+def test_shared_platform_pages_are_identified_by_their_own_id(
+    client_site: str, listing_site: str, expected: bool
+) -> None:
+    assert _websites_match(client_site, listing_site) is expected
+
+
+def test_same_named_listing_on_another_linkedin_page_is_not_used() -> None:
+    other = GoogleMapsPlace(
+        place_id="ChIJ-other", name="Acme", address="", website="linkedin.com/company/acme-other"
+    )
+    result, maps, _ = _run("Acme", "Austin, TX", [other], website="linkedin.com/company/acme")
+    maps.get_place_reviews.assert_not_called()
+    assert result.metadata["data"]["confidence_level"] == "Low"
+
+
+@pytest.mark.parametrize(
+    "location, address, expected",
+    [
+        ("Portland, ME", "1 Main St, Portland OR 97201", False),
+        ("Portland, OR", "1 Main St, Portland OR 97201", True),
+        ("Portland, Oregon", "1 Main St, Portland Oregon 97201", True),
+        ("Portland, USA", "1 Main St, Portland OR 97201", True),
+        ("London, UK", "10 Downing St, London SW1A 2AA", True),
+    ],
+)
+def test_state_in_the_same_part_as_the_city_must_agree(
+    location: str, address: str, expected: bool
+) -> None:
+    place = GoogleMapsPlace(place_id="x", name="Acme", address=address)
+    assert _listing_matches("Acme", location, None, place) is expected
+
+
+def test_city_only_location_lets_the_clients_website_confirm_a_neighbouring_listing() -> None:
+    cambridge = GoogleMapsPlace(
+        place_id="ChIJ-cambridge",
+        name="Acme",
+        address="1 Main St, Cambridge, MA 02139",
+        website="https://acme.com/",
+    )
+    _, maps, _ = _run("Acme", "Boston", [cambridge], website="acme.com")
+    assert maps.get_place_reviews.call_args.args[0] == "ChIJ-cambridge"
+    assert _listing_matches("Acme", "Boston", None, cambridge) is False
+
+
+def test_unknown_review_count_with_no_rows_is_unavailable_not_zero() -> None:
+    unknown = dataclasses.replace(NORTHWIND_BAKERY, reviews_count=None)
+    result, _, _ = _run("Northwind Bakery", "Austin, TX", [unknown], reviews=[])
+    source = result.metadata["data"]["review_source"]
+    assert "could not be retrieved" in source
+    assert "has no reviews" not in source
+
+
+def test_review_response_count_fills_in_a_missing_search_count() -> None:
+    unknown = dataclasses.replace(NORTHWIND_BAKERY, reviews_count=None)
+    tool = BusinessReportTool(project_id="test_bug_359_counts")
+    search = Mock()
+    search.search.return_value = Mock(results=[])
+    maps = Mock()
+    maps.search_local_businesses.return_value = [unknown]
+    maps.get_place_reviews.return_value = PlaceWithReviews(
+        place=dataclasses.replace(unknown, reviews_count=12), reviews=[], total_reviews=12
+    )
+    with (
+        patch("src.research.business_report.get_search_client", return_value=search),
+        patch("src.research.business_report.get_google_maps_client", return_value=maps),
+        patch.object(BusinessReportTool, "_call_claude_api", return_value=dict(CONFIDENT_ANALYSIS)),
+    ):
+        result = tool.execute({"company_name": "Northwind Bakery", "location": "Austin, TX"})
+    data = result.metadata["data"]
+    assert data["total_reviews"] == 12
+    assert "could not be retrieved" in data["review_source"]
+
+
+def test_listing_source_without_review_text_is_never_presented_as_reviews() -> None:
+    tool = BusinessReportTool(project_id="test_bug_359_direct")
+    with patch.object(
+        BusinessReportTool, "_call_claude_api", return_value=dict(CONFIDENT_ANALYSIS)
+    ) as claude:
+        report = tool._synthesize_report(
+            "Acme",
+            "Austin, TX",
+            [],
+            {"reviews": [], "review_source": "Google Maps listing: Acme, 1 Oak St"},
+        )
+    assert report.confidence_level == "Low"
+    assert report.review_source is not None
+    assert report.review_source.startswith("No reviews were used")
+    assert "Do not attribute" in claude.call_args.kwargs["prompt"]
