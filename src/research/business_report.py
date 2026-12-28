@@ -424,13 +424,50 @@ def _starts_with(segment: List[str], words: List[str]) -> bool:
     return bool(words) and segment[: len(words)] == words
 
 
+def _is_postcode(word: str) -> bool:
+    """A postcode-like word (it holds a digit): "04101", "sw1a", "2aa", "m5v"."""
+    return any(ch.isdigit() for ch in word)
+
+
+def _location_readings(location: str) -> List[tuple[List[str], List[str]]]:
+    """The ways to read a client location as (city words, region words).
+
+    "Austin, TX" -> one reading. A location typed without a comma has two: the
+    whole text as the city ("Port Washington"), then a trailing recognised region
+    split off ("Portland ME 04101" -> "portland" + "me"). Postcodes are dropped
+    from the region so "ME 04101" agrees with "ME 04102".
+    """
+    parts = location.split(",")
+    city = _tokens(parts[0])
+    if len(parts) > 1:
+        region = next(
+            (
+                [w for w in _region_tokens(p) if not _is_postcode(w)]
+                for p in parts[1:]
+                if _tokens(p)
+            ),
+            [],
+        )
+        city = [w for w in city if not _is_postcode(w)] or city
+        return [(city, region)]
+    readings: List[tuple[List[str], List[str]]] = [(city, [])]
+    without_postcode = list(city)
+    while without_postcode and _is_postcode(without_postcode[-1]):
+        without_postcode.pop()
+    split_city, split_region = _split_trailing_region(without_postcode)
+    if split_region:
+        readings.append((split_city, _normalize_region_words(split_region)))
+    return readings
+
+
 def _location_evidence(location: str, address: Optional[str]) -> str:
     """How a listing's address compares with the client's location.
 
-    The location is "city[, region[, …]]". The city must be one of the address's
-    comma-separated parts (not the street, so "Austin Ave" in another city does not
-    count), and a stated region (state, province or country) must not conflict
-    with the parts that follow it: "Portland, ME" is not "Portland, OR 97201".
+    The city must be one of the address's comma-separated parts (not the street,
+    so "Austin Ave" in another city does not count) and must fill that part apart
+    from a state or postcode ("Port" is not "Port Townsend"). A stated region
+    (state, province or country) must not conflict: "Portland, ME" is not
+    "Portland, OR 97201" or "Portland OR 97201".
 
     Args:
         location: The client's location as entered ("Austin, TX").
@@ -438,29 +475,28 @@ def _location_evidence(location: str, address: Optional[str]) -> str:
 
     Returns:
         "match" (city found, region consistent), "region" (another town in the
-        stated region), "unknown" (no address or no city to compare) or "conflict".
+        stated region), "elsewhere" (another town, no region stated to compare),
+        "unknown" (no address or no city to compare) or "conflict".
     """
-    parts = location.split(",")
-    city = _tokens(parts[0])
-    if len(parts) == 1:
-        city, typed_region = _split_trailing_region(city)
-        if typed_region:
-            parts = [parts[0], " ".join(typed_region)]
-    if not address or not city:
-        return "unknown"
-    region = next((_region_tokens(p) for p in parts[1:] if _tokens(p)), [])
-    segments = [_tokens(s) for s in address.split(",")]
+    segments = [_tokens(s) for s in (address or "").split(",")]
     segments = [s for s in segments if s]
-    if not segments:
+    readings = [(c, r) for c, r in _location_readings(location) if c]
+    if not segments or not readings:
         return "unknown"
+    results = [_evidence_for(city, region, segments) for city, region in readings]
+    # The whole-text reading wins only when it actually finds the city; otherwise a
+    # recognised typed state ("Portland ME") must be able to veto.
+    return "match" if results[0] == "match" else results[-1]
+
+
+def _evidence_for(city: List[str], region: List[str], segments: List[List[str]]) -> str:
+    """``_location_evidence`` for one reading of the client's location."""
     # The first part is the street when the address has more than one part,
     # unless it holds no house number ("Austin, TX").
     first = 0 if len(segments) == 1 or not any(t.isdigit() for t in segments[0]) else 1
 
     def region_in(later: List[List[str]]) -> Optional[bool]:
-        if not region:
-            return None
-        if not later:
+        if not region or not later:
             return None
         normed = [_normalize_region_words(s) for s in later]
         if any(_starts_with(s, region) for s in normed):
@@ -471,21 +507,21 @@ def _location_evidence(location: str, address: Optional[str]) -> str:
 
     for i in range(first, len(segments)):
         if _starts_with(segments[i], city):
-            # Text after the city in the same part is a state ("Portland OR 97201")
-            # or a postcode ("London SW1A 2AA"). A state there must agree too.
             rest = _normalize_region_words(segments[i][len(city) :])
-            if region and rest and rest[0] in _KNOWN_REGIONS:
-                same = region_in([rest]) is True
-                return "match" if same else "conflict"
+            if rest and rest[0] in _KNOWN_REGIONS:
+                # A state in the same part ("Portland OR 97201") must agree.
+                if region and region_in([rest]) is not True:
+                    return "conflict"
+                return "match"
+            if rest and not _is_postcode(rest[0]):
+                continue  # "Port" is not "Port Townsend"
             found = region_in(segments[i + 1 :])
             return "conflict" if found is False else "match"
-        # A location typed without a comma ("austin tx") can span address parts.
+        # A location typed without a comma ("austin tx 78756") can span parts.
         if not region and _starts_with([t for s in segments[i:] for t in s], city):
             return "match"
     if not region:
-        # No state or country to contradict: the city alone can't rule a listing out,
-        # so only the client's own website can confirm it.
-        return "unknown"
+        return "elsewhere"
     return "region" if region_in(segments[first:]) else "conflict"
 
 
@@ -499,8 +535,13 @@ def _match_score(
 
     A listing qualifies only when its name matches AND either its address is in the
     client's city or its website is the client's website — and a stated region in
-    the client's location never conflicts with the address. Higher scores mean
-    stronger evidence, so the best candidate wins rather than the first.
+    the client's location never conflicts with the address.
+
+    Among qualifying listings the evidence is weighed both ways: the client's city
+    and the client's own website each count for it; an address in another town or
+    a different website each count against it; an exact name adds a little. So a
+    local branch beats one elsewhere on a shared corporate domain, and the exact
+    name on the client's own site beats a local look-alike with another website.
 
     Args:
         company_name: The client's business name.
@@ -519,17 +560,20 @@ def _match_score(
         return 0
     address = getattr(place, "address", None)
     evidence = _location_evidence(location, address if isinstance(address, str) else None)
-    listing_site = getattr(place, "website", None)
-    site_match = _websites_match(website, listing_site if isinstance(listing_site, str) else None)
-    if evidence == "conflict":
+    raw_site = getattr(place, "website", None)
+    listing_site = raw_site if isinstance(raw_site, str) else None
+    site_match = _websites_match(website, listing_site)
+    site_conflict = bool(_site_key(website) and _site_key(listing_site)) and not site_match
+    if evidence == "conflict" or not (site_match or evidence == "match"):
         return 0
-    # The client's city is the strongest evidence (a shared corporate domain must
-    # not pull in another branch), then the client's own website, then an exact
-    # name. Without the city (no usable address, a neighbouring town in the stated
-    # region, or no region to check), only the website will do.
-    if not site_match and evidence != "match":
-        return 0
-    return (100 if evidence == "match" else 0) + (50 if site_match else 0) + name_strength
+    score = (
+        (100 if evidence == "match" else 0)
+        + (100 if site_match else 0)
+        - (60 if evidence == "elsewhere" else 0)
+        - (60 if site_conflict else 0)
+        + 10 * name_strength
+    )
+    return max(score, 1)
 
 
 def _listing_matches(
@@ -896,9 +940,13 @@ class BusinessReportTool(ResearchTool, CommonValidationMixin):
             for c in (place.reviews_count, getattr(fetched_place, "reviews_count", None))
             if isinstance(c, int)
         ]
-        if counts or reviews:
+        if counts:
             # Reconcile both provider counts; never publish fewer than were analysed.
+            # With no provider count the total stays unknown: the rows are a capped
+            # sample, reported as reviews_analyzed, not as the business's total.
             result["total_reviews"] = max(counts + [len(reviews)])
+        else:
+            result["total_reviews"] = None
         if not reviews:
             # Say "no reviews" only for a count the provider confirmed as zero.
             if not counts or any(c > 0 for c in counts):

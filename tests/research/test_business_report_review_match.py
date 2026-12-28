@@ -726,12 +726,57 @@ def test_positive_fetch_count_overrides_a_stale_zero_and_covers_the_rows() -> No
     assert data["reviews_analyzed"] == 2
 
 
-def test_published_total_is_never_below_the_rows_analysed() -> None:
+def test_unknown_provider_total_stays_unknown_even_with_rows() -> None:
+    """Codex round 4: the rows are a capped sample, not the business's total."""
     unknown = dataclasses.replace(NORTHWIND_BAKERY, reviews_count=None)
     result, _, _ = _run("Northwind Bakery", "Austin, TX", [unknown])
     data = result.metadata["data"]
-    assert data["total_reviews"] is not None
-    assert data["total_reviews"] >= data["reviews_analyzed"] == 1
+    assert data["total_reviews"] is None
+    assert data["reviews_analyzed"] == 1
+
+
+# ── Codex adversarial review, round 4 (8f9f6bb1) ─────────────────────────────
+
+
+def test_exact_name_on_the_clients_site_beats_a_local_lookalike_with_another_site() -> None:
+    own = GoogleMapsPlace(
+        place_id="ChIJ-own", name="Northwind", address="", website="northwind.com"
+    )
+    dental = GoogleMapsPlace(
+        place_id="ChIJ-dental",
+        name="Northwind Dental",
+        address="1 Oak St, Austin, TX",
+        website="northwinddental.com",
+    )
+    for order in ([own, dental], [dental, own]):
+        _, maps, _ = _run("Northwind", "Austin, TX", order, website="https://northwind.com")
+        assert maps.get_place_reviews.call_args.args[0] == "ChIJ-own"
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [
+        ("1 Main St, Port Washington, NY 11050", True),
+        ("1 Main St, Port Townsend, WA 98368", False),
+    ],
+)
+def test_state_name_inside_a_city_name_is_not_split_off(address: str, expected: bool) -> None:
+    place = GoogleMapsPlace(place_id="x", name="Acme", address=address)
+    assert _listing_matches("Acme", "Port Washington", None, place) is expected
+
+
+@pytest.mark.parametrize("location", ["Portland ME 04101", "Portland, ME 04101"])
+def test_trailing_postcode_does_not_hide_the_typed_state(location: str) -> None:
+    oregon = GoogleMapsPlace(
+        place_id="ChIJ-oregon",
+        name="Acme",
+        address="9 Elm St, Portland, OR 97201",
+        website="https://acme.com",
+    )
+    _, maps, _ = _run("Acme", location, [oregon], website="acme.com")
+    maps.get_place_reviews.assert_not_called()
+    maine = GoogleMapsPlace(place_id="x", name="Acme", address="1 Main St, Portland, ME 04102")
+    assert _listing_matches("Acme", location, None, maine) is True
 
 
 def test_comma_free_location_with_a_postcode_spans_address_parts() -> None:
