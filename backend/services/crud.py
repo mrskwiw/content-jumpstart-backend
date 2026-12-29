@@ -32,6 +32,7 @@ from backend.models import (
     ResearchResult,
     User,
 )
+from backend.models.client import GOOGLE_LISTING_COLUMNS, same_subject
 
 
 # ==================== Cursor Pagination Utilities ====================
@@ -458,8 +459,21 @@ def update_client(db: Session, client_id: str, client_update: ClientUpdate) -> O
     update_data = client_update.model_dump(exclude_unset=True)
     print(f"[UPDATE] Update fields: {list(update_data.keys())}")
 
+    # BUGS #359: a confirmed Google listing belongs to the name and location it was
+    # confirmed for. If either now names another business or branch, forget the
+    # listing in this same commit, so no report reads the old one's reviews.
+    subject_changed = any(
+        field in update_data and not same_subject(update_data[field], getattr(db_client, field))
+        for field in ("name", "location")
+    )
+
     for key, value in update_data.items():
         setattr(db_client, key, value)
+
+    if subject_changed and db_client.google_listing_status is not None:
+        for column in GOOGLE_LISTING_COLUMNS:
+            setattr(db_client, column, None)
+        print(f"[UPDATE] Name or location changed: cleared the Google listing for {client_id}")
 
     try:
         db.commit()

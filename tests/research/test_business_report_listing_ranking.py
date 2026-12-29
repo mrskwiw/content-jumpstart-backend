@@ -424,6 +424,41 @@ def test_address_with_no_words_gives_no_location_evidence() -> None:
     assert _listing_matches("Acme", "Austin, TX", None, place) is False
 
 
+@pytest.mark.parametrize("call", ["search", "reviews"])
+def test_a_provider_error_never_puts_the_serpapi_key_in_logs_or_errors(call: str) -> None:
+    """A 429 from SerpAPI carries the request URL, and the URL carries the key."""
+    import requests
+
+    from src.utils.google_maps_search import GoogleMapsClient
+
+    sentinel = "SENTINEL-KEY-359"  # pragma: allowlist secret
+    failed = requests.Response()
+    failed.status_code = 429
+    error = requests.HTTPError(
+        f"429 Client Error: Too Many Requests for url: "
+        f"https://serpapi.com/search?engine=google_maps&api_key={sentinel}",
+        response=failed,
+    )
+    reply = Mock()
+    reply.raise_for_status.side_effect = error
+    client = GoogleMapsClient(api_key=sentinel)
+    with (
+        patch("requests.get", return_value=reply),
+        patch("src.utils.google_maps_search.logger") as log,
+    ):
+        with pytest.raises(RuntimeError) as raised:
+            if call == "search":
+                client.search_local_businesses("q", "Austin", raise_errors=True)
+            else:
+                client.get_place_reviews("pid", raise_errors=True)
+    assert "HTTP 429" in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+    logged = repr(log.mock_calls)
+    assert sentinel not in str(raised.value)
+    assert sentinel not in logged
+    assert "exc_info" not in logged
+
+
 class TestMapsClientRaiseErrors:
     """The client keeps returning empty results by default; raise_errors makes failures visible."""
 

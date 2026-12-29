@@ -2,6 +2,7 @@
 Client model.
 """
 
+import re
 from typing import Any, Dict, Optional
 
 from sqlalchemy import Column, DateTime, ForeignKey, String, Text, JSON
@@ -10,6 +11,38 @@ from sqlalchemy.sql import func
 
 from backend.database import Base
 from backend.models.mixins import SoftDeleteMixin
+
+
+# BUGS #359: the six columns that hold a client's confirmed Google listing.
+GOOGLE_LISTING_COLUMNS = (
+    "google_listing_status",
+    "google_place_id",
+    "google_listing_name",
+    "google_listing_address",
+    "google_listing_confirmed_at",
+    "google_listing_confirmed_by",
+)
+
+
+def same_subject(a: Optional[str], b: Optional[str]) -> bool:
+    """Whether two business names (or two locations) name the same thing (BUGS #359).
+
+    Case, punctuation and spacing are ignored: "Austin, TX" equals "austin tx".
+    A confirmed Google listing belongs to the profile name and location it was
+    confirmed for; any other difference means another business or branch.
+
+    Args:
+        a: One name or location.
+        b: The other.
+
+    Returns:
+        True when both reduce to the same words.
+    """
+
+    def words(value: Optional[str]) -> str:
+        return " ".join(re.findall(r"\w+", (value or "").casefold()))
+
+    return words(a) == words(b)
 
 
 class Client(Base, SoftDeleteMixin):

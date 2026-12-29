@@ -428,7 +428,7 @@ def test_a_save_from_a_stale_row_writes_every_listing_column(api, owned_client, 
         _write_google_listing(
             other,
             stale,
-            status="confirmed",
+            listing_status="confirmed",
             place_id="ChIJ-b",
             name="B",
             address=None,
@@ -455,6 +455,8 @@ def test_cache_key_changes_when_the_listing_or_its_profile_changes():
         client = SimpleNamespace(
             google_listing_status="confirmed",
             google_place_id="ChIJ-a",
+            google_listing_name="QA1227 Northwind Bakery",
+            google_listing_address="900 E 6th St, Austin, TX",
             name="QA1227 Northwind Bakery",
             location="Austin, TX",
         )
@@ -469,9 +471,108 @@ def test_cache_key_changes_when_the_listing_or_its_profile_changes():
     assert key(google_listing_status="no_listing", google_place_id=None) != base
     assert key(location="Round Rock, TX") != base
     assert key(name="Northwind") != base
+    assert key(google_listing_address="901 E 6th St, Austin, TX") != base
+    assert key(google_listing_name="Northwind Bakery (corrected)") != base
 
     # Other tools keep their old key: the listing is not part of it.
     other = SimpleNamespace(google_listing_status="confirmed", google_place_id="x")
     assert research_cache_key("seo_keyword_research", "c1", {}, other) == research_cache_key(
         "seo_keyword_research", "c1", {}, None
     )
+
+
+# ── Codex review of eb1a2571 (round 2) ───────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "change", [{"location": "Round Rock, TX"}, {"name": "Northwind Bakery Downtown"}]
+)
+def test_moving_the_profile_to_another_subject_forgets_the_listing(
+    api, owned_client, db_session, change
+):
+    """Confirm Austin, move the profile to Round Rock: the Austin listing must not follow."""
+    from backend.services.research_service import research_service
+
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin", "name": "N"})
+    r = api.patch(f"/api/clients/{owned_client.id}", json=change, headers=_hdr())
+    assert r.status_code == 200, r.text
+    assert r.json()["googleListing"] is None
+
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    assert all(getattr(row, column) is None for column in COLUMNS)
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]), client=row, tool_name="business_report", params={}
+    )
+    assert inputs["google_place_id"] is None
+    assert inputs["google_listing_status"] is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"location": "austin tx"},
+        {"name": "qa1227 northwind bakery"},
+        {"industry": "Bakery"},
+    ],
+)
+def test_profile_edits_that_keep_the_subject_keep_the_listing(api, owned_client, change):
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin", "name": "N"})
+    r = api.patch(f"/api/clients/{owned_client.id}", json=change, headers=_hdr())
+    assert r.status_code == 200, r.text
+    assert r.json()["googleListing"]["placeId"] == "ChIJ-austin"
+
+
+def test_a_save_after_anonymisation_is_refused(api, owned_client, db_session):
+    """Load the client, anonymise it elsewhere, then save from the stale row: 404."""
+    from fastapi import HTTPException
+    from sqlalchemy.orm import Session
+
+    from backend.routers.clients import _write_google_listing
+    from backend.services.data_privacy_service import anonymize_client
+
+    other = Session(bind=db_session.get_bind())
+    try:
+        stale = other.get(Client, owned_client.id)
+        anonymize_client(owned_client.id, db_session)
+        with pytest.raises(HTTPException) as refused:
+            _write_google_listing(
+                other,
+                stale,
+                listing_status="confirmed",
+                place_id="ChIJ-n",
+                name="QA1227 Northwind Bakery",
+                address="900 E 6th St",
+                confirmed_at=datetime.now().astimezone(),
+                confirmed_by=UID,
+            )
+        assert refused.value.status_code == 404
+    finally:
+        other.close()
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    assert all(getattr(row, column) is None for column in COLUMNS)
+
+
+def test_anonymising_a_stale_row_still_clears_a_listing_saved_meanwhile(
+    api, owned_client, db_session
+):
+    """Anonymisation loaded the row with no listing; a save lands before it commits."""
+    from sqlalchemy.orm import Session
+
+    from backend.services.data_privacy_service import anonymize_client
+
+    other = Session(bind=db_session.get_bind())
+    try:
+        # Keep a reference: the identity map holds rows weakly, and a collected row
+        # would be reloaded fresh, hiding the race.
+        stale = other.get(Client, owned_client.id)
+        assert stale.google_listing_status is None  # loaded with no listing
+        _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-n", "name": "N"})
+        anonymize_client(owned_client.id, other)
+    finally:
+        other.close()
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    assert row.is_deleted
+    assert all(getattr(row, column) is None for column in COLUMNS)

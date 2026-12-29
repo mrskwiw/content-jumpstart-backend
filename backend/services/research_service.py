@@ -8,7 +8,6 @@ Handles:
 - Output file management
 """
 
-import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -79,6 +78,7 @@ from backend.services.research_context_builder import invalidate_cache  # noqa: 
 
 # Absolute imports (backend.models) cause circular dependencies in production
 from backend.models import Project, Client  # noqa: E402
+from backend.models.client import same_subject  # noqa: E402
 from backend.services import crud  # noqa: E402
 from backend.schemas.research_schemas import (  # noqa: E402
     FAILED_RUN_PREFIX,
@@ -101,25 +101,6 @@ except ImportError:
     import logging
 
     logger = logging.getLogger(__name__)
-
-
-def _same_subject(a: Optional[str], b: Optional[str]) -> bool:
-    """Whether two business names (or two locations) name the same thing (Bug #359).
-
-    Case, punctuation and spacing are ignored: "Austin, TX" equals "austin tx".
-
-    Args:
-        a: The report's value.
-        b: The client profile's value.
-
-    Returns:
-        True when both reduce to the same words.
-    """
-
-    def words(value: Optional[str]) -> str:
-        return " ".join(re.findall(r"\w+", (value or "").casefold()))
-
-    return words(a) == words(b)
 
 
 class ResearchService:
@@ -1502,8 +1483,7 @@ class ResearchService:
             # request, so a caller can't point the report at another business.
             listing_status = getattr(client, "google_listing_status", None)
             if listing_status and not (
-                _same_subject(company_name, client.name)
-                and _same_subject(location, client.location)
+                same_subject(company_name, client.name) and same_subject(location, client.location)
             ):
                 # The listing was confirmed for the profile's business; a report on
                 # an edited name or location may be another business or branch.

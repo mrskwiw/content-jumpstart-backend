@@ -227,7 +227,7 @@ def _write_google_listing(
     db: Session,
     client: Client,
     *,
-    status: str | None,
+    listing_status: str | None,
     place_id: str | None,
     name: str | None,
     address: str | None,
@@ -239,22 +239,27 @@ def _write_google_listing(
     Setting attributes on the loaded row would write only the ones that changed
     since it was loaded, so two overlapping saves could leave one save's place id
     with the other's status. One statement that sets every column cannot mix them.
+    It matches only a live client: a client deleted or anonymised since it was
+    loaded is not written back to (404).
 
     Args:
         db: Database session.
         client: The client row (reloaded after the write).
-        status: "confirmed", "no_listing" or None (cleared).
+        listing_status: "confirmed", "no_listing" or None (cleared).
         place_id: Google place id, only with "confirmed".
         name: Listing name, only with "confirmed".
         address: Listing address, only with "confirmed".
         confirmed_at: When the choice was made, or None when cleared.
         confirmed_by: Id of the user who made it, or None when cleared.
+
+    Raises:
+        HTTPException: 404 when the client was deleted or anonymised meanwhile.
     """
-    db.execute(
+    written = db.execute(
         update(Client)
-        .where(Client.id == client.id)
+        .where(Client.id == client.id, Client.is_deleted.is_(False))
         .values(
-            google_listing_status=status,
+            google_listing_status=listing_status,
             google_place_id=place_id,
             google_listing_name=name,
             google_listing_address=address,
@@ -263,6 +268,9 @@ def _write_google_listing(
         )
         .execution_options(synchronize_session=False)
     )
+    if written.rowcount == 0:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
     db.commit()
     db.refresh(client)
 
@@ -286,7 +294,7 @@ async def confirm_google_listing(
     _write_google_listing(
         db,
         client,
-        status=body.status,
+        listing_status=body.status,
         place_id=body.place_id if confirmed else None,
         name=body.name if confirmed else None,
         address=body.address if confirmed else None,
@@ -329,7 +337,7 @@ async def clear_google_listing(
     _write_google_listing(
         db,
         client,
-        status=None,
+        listing_status=None,
         place_id=None,
         name=None,
         address=None,

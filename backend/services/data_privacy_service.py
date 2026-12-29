@@ -10,7 +10,8 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from backend.models.client import Client
+from sqlalchemy.orm.attributes import flag_modified
+from backend.models.client import GOOGLE_LISTING_COLUMNS, Client
 from backend.models.distribution import ScheduledPost
 from backend.models.project import Project
 from backend.models.post import Post
@@ -276,13 +277,12 @@ def anonymize_client(client_id: str, db: Session) -> Dict:
     client.ideal_customer = None
     client.main_problem_solved = None
     client.notes = None  # BUGS #337: free text about the client
-    # BUGS #359: the confirmed Google listing identifies the business.
-    client.google_place_id = None
-    client.google_listing_name = None
-    client.google_listing_address = None
-    client.google_listing_status = None
-    client.google_listing_confirmed_at = None
-    client.google_listing_confirmed_by = None
+    # BUGS #359: the confirmed Google listing identifies the business. Flag every
+    # column as written even when it was already None when loaded: a listing saved
+    # after this row was loaded must still be cleared by this commit.
+    for column in GOOGLE_LISTING_COLUMNS:
+        setattr(client, column, None)
+        flag_modified(client, column)
     client.is_deleted = True
     client.deleted_at = datetime.utcnow()
     db.commit()

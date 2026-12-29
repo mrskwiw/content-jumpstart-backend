@@ -193,9 +193,10 @@ def research_cache_key(
     """The 48-hour research cache key for one run.
 
     It covers the tool, client, request params and prompt version. A Business Report
-    also covers the client's confirmed Google listing and the profile name and
-    location it was confirmed for (Bug #359): its reviews depend on them, so a
-    changed or cleared listing must never reuse a report built from the old one.
+    also covers the client's confirmed Google listing (status, place id, and the name
+    and address the report prints) and the profile name and location (Bug #359): its
+    reviews and their attribution depend on them, so a changed, corrected or cleared
+    listing must never reuse a report built from the old one.
 
     Args:
         tool: Research tool name.
@@ -216,6 +217,8 @@ def research_cache_key(
         data["google_listing"] = [
             client.google_listing_status,
             client.google_place_id,
+            client.google_listing_name,
+            client.google_listing_address,
             client.name,
             client.location,
         ]
