@@ -763,3 +763,46 @@ def test_the_api_shows_a_listing_only_when_reports_would_use_it(
     r = api.get(f"/api/clients/{owned_client.id}", headers=_hdr())
     assert r.status_code == 200, r.text
     assert r.json()["googleListing"] is None
+
+
+# ── Codex review of fefdf202 (round 5) ───────────────────────────────────────
+
+
+def test_a_report_on_the_former_subject_of_a_moved_profile_uses_no_listing(
+    api, owned_client, db_session
+):
+    """Austin listing left on a profile moved to Round Rock; a report asks for Austin."""
+    from backend.services.research_service import research_service
+
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin"})
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    row.location = "Round Rock, TX"  # bypasses update_client: the listing stays
+    db_session.commit()
+
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]),
+        client=row,
+        tool_name="business_report",
+        params={"company_name": "QA1227 Northwind Bakery", "location": "Austin, TX"},
+    )
+    assert inputs["google_listing_status"] == "other_subject"
+    assert inputs["google_place_id"] is None
+    assert (
+        api.get(f"/api/clients/{owned_client.id}", headers=_hdr()).json()["googleListing"] is None
+    )
+
+
+def test_a_report_on_the_confirmed_current_profile_still_gets_its_listing(
+    api, owned_client, db_session
+):
+    from backend.services.research_service import research_service
+
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin"})
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]), client=row, tool_name="business_report", params={}
+    )
+    assert inputs["google_listing_status"] == "confirmed"
+    assert inputs["google_place_id"] == "ChIJ-austin"

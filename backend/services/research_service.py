@@ -1482,13 +1482,17 @@ class ResearchService:
             # this client. Always taken from the client record, never from the
             # request, so a caller can't point the report at another business.
             listing_status = getattr(client, "google_listing_status", None)
-            if listing_status and subject_key(company_name, location) != getattr(
-                client, "google_listing_subject", None
+            confirmed_for = getattr(client, "google_listing_subject", None)
+            if listing_status and not (
+                confirmed_for == subject_key(company_name, location)
+                and confirmed_for == subject_key(client.name, client.location)
             ):
                 # The listing was confirmed for one name and location (the stored
-                # subject); a report on any other may be another business or branch.
-                # Compared with what was stored at confirmation, not the current
-                # profile, so no ordering of profile edits and saves can move it.
+                # subject). It is used only when the report AND the current profile
+                # are both that business: a report on another subject may be another
+                # business or branch, and a profile that moved away no longer owns
+                # it (the dashboard shows it as unconfirmed then, too). Compared with
+                # what was stored, so no ordering of edits and saves can move it.
                 inputs["google_listing_status"] = "other_subject"
                 inputs["google_place_id"] = None
                 inputs["google_listing_name"] = None
