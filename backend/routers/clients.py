@@ -264,7 +264,10 @@ def _write_google_listing(
         HTTPException: 404 when the client was deleted or anonymised meanwhile;
             409 when its name or location changed meanwhile.
     """
-    conditions = [Client.id == client.id, Client.is_deleted.is_(False)]
+    # Read the id now: after a rollback the row is expired, and if it was deleted
+    # meanwhile, reading client.id would raise instead of answering 404.
+    client_id = client.id
+    conditions = [Client.id == client_id, Client.is_deleted.is_(False)]
     if expect_profile is not None:
         for column, value in zip((Client.name, Client.location), expect_profile):
             conditions.append(column.is_(None) if value is None else column == value)
@@ -285,7 +288,7 @@ def _write_google_listing(
     if written.rowcount == 0:
         db.rollback()
         live = (
-            db.query(Client.id).filter(Client.id == client.id, Client.is_deleted.is_(False)).first()
+            db.query(Client.id).filter(Client.id == client_id, Client.is_deleted.is_(False)).first()
         )
         if live is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")

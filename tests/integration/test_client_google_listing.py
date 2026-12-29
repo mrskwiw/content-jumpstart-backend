@@ -712,3 +712,54 @@ def test_the_searched_subject_is_required(api, owned_client, missing):
     subject = {k: v for k, v in SUBJECT.items() if k != missing}
     r = _put(api, owned_client.id, {"status": "no_listing"}, subject=subject)
     assert r.status_code == 422
+
+
+# ── Codex review of 9325f866 (round 4) ───────────────────────────────────────
+
+
+def test_a_save_after_a_hard_delete_answers_404_not_500(api, owned_client, db_session):
+    from fastapi import HTTPException
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from backend.routers.clients import _write_google_listing
+
+    other = Session(bind=db_session.get_bind())
+    try:
+        stale = other.get(Client, owned_client.id)
+        db_session.execute(text("DELETE FROM clients WHERE id = :id"), {"id": owned_client.id})
+        db_session.commit()
+        with pytest.raises(HTTPException) as refused:
+            _write_google_listing(
+                other,
+                stale,
+                listing_status="no_listing",
+                place_id=None,
+                name=None,
+                address=None,
+                confirmed_at=datetime.now().astimezone(),
+                confirmed_by=UID,
+                subject="qa1227 northwind bakery|austin tx",
+            )
+        assert refused.value.status_code == 404
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [None, "qa1227 northwind bakery|round rock tx"],
+    ids=["no recorded subject", "another subject"],
+)
+def test_the_api_shows_a_listing_only_when_reports_would_use_it(
+    api, owned_client, db_session, subject
+):
+    """A listing not confirmed for the current profile reads as not confirmed."""
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-n"})
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    row.google_listing_subject = subject
+    db_session.commit()
+    r = api.get(f"/api/clients/{owned_client.id}", headers=_hdr())
+    assert r.status_code == 200, r.text
+    assert r.json()["googleListing"] is None

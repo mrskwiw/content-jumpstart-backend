@@ -140,8 +140,15 @@ class Client(Base, SoftDeleteMixin):
 
     @property
     def google_listing(self) -> Optional[Dict[str, Any]]:
-        """The confirmed Google listing as the API returns it, or None (BUGS #359)."""
+        """The confirmed Google listing as the API returns it, or None (BUGS #359).
+
+        None unless the choice was made for the profile's current name and location:
+        that is when a Business Report uses it, so the dashboard never shows a
+        listing as confirmed when reports would skip it.
+        """
         if self.google_listing_status not in ("confirmed", "no_listing"):
+            return None
+        if self.google_listing_subject != subject_key(self.name, self.location):
             return None
         return {
             "status": self.google_listing_status,
