@@ -790,10 +790,10 @@ def test_a_report_on_the_former_subject_of_a_moved_profile_uses_no_listing(
         tool_name="business_report",
         params={"company_name": "QA1227 Northwind Bakery", "location": "Austin, TX"},
     )
-    # The profile moved away from what was confirmed: the listing reads as
-    # unconfirmed, as on the dashboard, and the report says to confirm one.
-    assert inputs["google_listing_status"] is None
-    assert _review_source(inputs) == NO_LISTING_CONFIRMED
+    # A report on another subject than the profile (round 7): the advice is to run
+    # with the profile's name and location, which is the only way reviews can come.
+    assert inputs["google_listing_status"] == "other_subject"
+    assert _review_source(inputs) == LISTING_FOR_ANOTHER_SUBJECT
     assert inputs["google_place_id"] is None
     assert (
         api.get(f"/api/clients/{owned_client.id}", headers=_hdr()).json()["googleListing"] is None

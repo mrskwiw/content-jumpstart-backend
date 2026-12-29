@@ -348,7 +348,8 @@ def test_same_subject_ignores_case_and_punctuation() -> None:
     assert inputs["google_place_id"] == NORTHWIND_ID
 
 
-def test_unconfirmed_client_stays_unconfirmed_on_an_edited_subject() -> None:
+def test_edited_subject_without_a_listing_advises_the_profiles_subject() -> None:
+    """Confirming would bind to the profile, so the advice is to run with the profile."""
     from backend.services.research_service import research_service
 
     inputs = research_service._prepare_inputs(
@@ -357,7 +358,8 @@ def test_unconfirmed_client_stays_unconfirmed_on_an_edited_subject() -> None:
         tool_name="business_report",
         params={"location": "Round Rock, TX"},
     )
-    assert inputs["google_listing_status"] is None
+    assert inputs["google_listing_status"] == "other_subject"
+    assert inputs["google_place_id"] is None
 
 
 def test_report_on_another_subject_uses_no_reviews_and_says_why() -> None:
