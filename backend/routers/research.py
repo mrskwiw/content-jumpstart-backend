@@ -184,6 +184,9 @@ research_cache = ResponseCache(
 # lands on the same day.
 _TOOL_PROMPT_VERSIONS: dict[str, str] = {
     "platform_strategy": "2026-05-22",  # Added industry domain constraint (e-commerce exclusion)
+    # Bug #359: reviews only from the client's confirmed listing; drops any result
+    # cached under the old search-and-pick behaviour.
+    "business_report": "2026-12-28",
 }
 
 

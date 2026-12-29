@@ -24,6 +24,7 @@ import backend.migrations as migrations
 from backend.main import app
 from backend.models import Client, User
 from backend.utils.auth import create_access_token
+from src.research.business_report import LISTING_FOR_ANOTHER_SUBJECT, NO_LISTING_CONFIRMED
 from src.utils.google_maps_search import GoogleMapsPlace
 from tests.fixtures.model_factories import create_test_client
 
@@ -693,7 +694,10 @@ def test_a_listing_left_on_a_moved_profile_is_not_used(api, owned_client, db_ses
     inputs = research_service._prepare_inputs(
         project=Mock(platforms=["linkedin"]), client=row, tool_name="business_report", params={}
     )
-    assert inputs["google_listing_status"] == "other_subject"
+    # The profile moved away from what was confirmed: the listing reads as
+    # unconfirmed, as on the dashboard, and the report says to confirm one.
+    assert inputs["google_listing_status"] is None
+    assert _review_source(inputs) == NO_LISTING_CONFIRMED
     assert inputs["google_place_id"] is None
 
 
@@ -786,7 +790,10 @@ def test_a_report_on_the_former_subject_of_a_moved_profile_uses_no_listing(
         tool_name="business_report",
         params={"company_name": "QA1227 Northwind Bakery", "location": "Austin, TX"},
     )
-    assert inputs["google_listing_status"] == "other_subject"
+    # The profile moved away from what was confirmed: the listing reads as
+    # unconfirmed, as on the dashboard, and the report says to confirm one.
+    assert inputs["google_listing_status"] is None
+    assert _review_source(inputs) == NO_LISTING_CONFIRMED
     assert inputs["google_place_id"] is None
     assert (
         api.get(f"/api/clients/{owned_client.id}", headers=_hdr()).json()["googleListing"] is None
@@ -806,3 +813,75 @@ def test_a_report_on_the_confirmed_current_profile_still_gets_its_listing(
     )
     assert inputs["google_listing_status"] == "confirmed"
     assert inputs["google_place_id"] == "ChIJ-austin"
+
+
+def _review_source(inputs: Dict[str, Any]) -> str:
+    """What the report would say about reviews for these prepared inputs."""
+    from src.research.business_report import BusinessReportTool
+
+    fetched = BusinessReportTool(project_id="t359")._fetch_listing_reviews(
+        inputs["google_listing_status"],
+        inputs["google_place_id"],
+        inputs["google_listing_name"],
+        inputs["google_listing_address"],
+        5,
+    )
+    return fetched["review_source"]
+
+
+# ── Codex review of a058f43e (round 6) ───────────────────────────────────────
+
+
+def test_a_report_on_another_subject_than_a_current_confirmation_says_so(
+    api, owned_client, db_session
+):
+    from backend.services.research_service import research_service
+
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin"})
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]),
+        client=row,
+        tool_name="business_report",
+        params={"location": "Round Rock, TX"},
+    )
+    assert inputs["google_listing_status"] == "other_subject"
+    assert _review_source(inputs) == LISTING_FOR_ANOTHER_SUBJECT
+
+
+def test_business_report_cache_entries_from_before_the_fix_are_not_reused():
+    """Keys built before the cache version existed (round 5 and earlier) never match."""
+    import hashlib
+    import json as _json
+    from types import SimpleNamespace
+
+    from backend.routers.research import research_cache_key
+
+    client = SimpleNamespace(
+        google_listing_status="confirmed",
+        google_place_id="ChIJ-austin",
+        google_listing_name="N",
+        google_listing_address="A",
+        google_listing_subject="qa1227 northwind bakery|austin tx",
+        name="QA1227 Northwind Bakery",
+        location="Round Rock, TX",
+    )
+    params = {"company_name": "QA1227 Northwind Bakery", "location": "Austin, TX"}
+    old = {
+        "tool": "business_report",
+        "client_id": "c1",
+        "params": params,
+        "prompt_v": "",
+        "google_listing": [
+            client.google_listing_status,
+            client.google_place_id,
+            client.google_listing_name,
+            client.google_listing_address,
+            client.google_listing_subject,
+            client.name,
+            client.location,
+        ],
+    }
+    old_key = hashlib.sha256(_json.dumps(old, sort_keys=True).encode()).hexdigest()
+    assert research_cache_key("business_report", "c1", params, client) != old_key

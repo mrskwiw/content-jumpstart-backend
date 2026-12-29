@@ -1483,17 +1483,21 @@ class ResearchService:
             # request, so a caller can't point the report at another business.
             listing_status = getattr(client, "google_listing_status", None)
             confirmed_for = getattr(client, "google_listing_subject", None)
-            if listing_status and not (
-                confirmed_for == subject_key(company_name, location)
-                and confirmed_for == subject_key(client.name, client.location)
-            ):
-                # The listing was confirmed for one name and location (the stored
-                # subject). It is used only when the report AND the current profile
-                # are both that business: a report on another subject may be another
-                # business or branch, and a profile that moved away no longer owns
-                # it (the dashboard shows it as unconfirmed then, too). Compared with
-                # what was stored, so no ordering of edits and saves can move it.
+            if listing_status and confirmed_for != subject_key(client.name, client.location):
+                # Confirmed for a profile that has since moved: the profile no longer
+                # owns it, and the dashboard shows "not confirmed". Report the same
+                # thing, with the same fix (confirm the listing), not "other subject".
+                listing_status = None
+            if listing_status and confirmed_for != subject_key(company_name, location):
+                # Confirmed for the current profile, but this report is on another
+                # name or location, which may be another business or branch. Compared
+                # with what was stored, so no ordering of edits and saves can move it.
                 inputs["google_listing_status"] = "other_subject"
+                inputs["google_place_id"] = None
+                inputs["google_listing_name"] = None
+                inputs["google_listing_address"] = None
+            elif listing_status is None:
+                inputs["google_listing_status"] = None
                 inputs["google_place_id"] = None
                 inputs["google_listing_name"] = None
                 inputs["google_listing_address"] = None
