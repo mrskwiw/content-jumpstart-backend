@@ -219,6 +219,7 @@ def research_cache_key(
             client.google_place_id,
             client.google_listing_name,
             client.google_listing_address,
+            client.google_listing_subject,
             client.name,
             client.location,
         ]

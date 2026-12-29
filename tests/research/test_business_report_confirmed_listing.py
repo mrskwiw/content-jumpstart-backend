@@ -265,6 +265,10 @@ def _client(**listing: Any) -> Mock:
     client.google_place_id = listing.get("place_id")
     client.google_listing_name = listing.get("name")
     client.google_listing_address = listing.get("address")
+    # Confirmed for the profile's own name and location unless a test says otherwise.
+    client.google_listing_subject = listing.get(
+        "subject", "qa1227 northwind bakery|austin tx" if listing.get("status") else None
+    )
     return client
 
 

@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Client, User
+from backend.models.client import same_subject, subject_key
 from backend.utils.http_rate_limiter import (
     LISTING_SEARCH_LIMIT,
     READ_LIMIT,
@@ -233,14 +234,19 @@ def _write_google_listing(
     address: str | None,
     confirmed_at: datetime | None,
     confirmed_by: str | None,
+    subject: str | None,
+    expect_profile: tuple[str | None, str | None] | None = None,
 ) -> None:
-    """Write all six listing columns in one UPDATE, then reload the client.
+    """Write all seven listing columns in one UPDATE, then reload the client.
 
     Setting attributes on the loaded row would write only the ones that changed
     since it was loaded, so two overlapping saves could leave one save's place id
     with the other's status. One statement that sets every column cannot mix them.
     It matches only a live client: a client deleted or anonymised since it was
-    loaded is not written back to (404).
+    loaded is not written back to (404). With ``expect_profile`` it also matches
+    only while the profile's name and location are still the ones checked, so a
+    profile move that lands meanwhile makes the save fail (409) instead of binding
+    the listing to the moved profile.
 
     Args:
         db: Database session.
@@ -251,13 +257,20 @@ def _write_google_listing(
         address: Listing address, only with "confirmed".
         confirmed_at: When the choice was made, or None when cleared.
         confirmed_by: Id of the user who made it, or None when cleared.
+        subject: ``subject_key`` of the business the choice is for, or None when cleared.
+        expect_profile: The (name, location) the save was checked against, if any.
 
     Raises:
-        HTTPException: 404 when the client was deleted or anonymised meanwhile.
+        HTTPException: 404 when the client was deleted or anonymised meanwhile;
+            409 when its name or location changed meanwhile.
     """
+    conditions = [Client.id == client.id, Client.is_deleted.is_(False)]
+    if expect_profile is not None:
+        for column, value in zip((Client.name, Client.location), expect_profile):
+            conditions.append(column.is_(None) if value is None else column == value)
     written = db.execute(
         update(Client)
-        .where(Client.id == client.id, Client.is_deleted.is_(False))
+        .where(*conditions)
         .values(
             google_listing_status=listing_status,
             google_place_id=place_id,
@@ -265,14 +278,26 @@ def _write_google_listing(
             google_listing_address=address,
             google_listing_confirmed_at=confirmed_at,
             google_listing_confirmed_by=confirmed_by,
+            google_listing_subject=subject,
         )
         .execution_options(synchronize_session=False)
     )
     if written.rowcount == 0:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+        live = (
+            db.query(Client.id).filter(Client.id == client.id, Client.is_deleted.is_(False)).first()
+        )
+        if live is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PROFILE_MOVED)
     db.commit()
     db.refresh(client)
+
+
+_PROFILE_MOVED = (
+    "The client's name or location changed since this search, so the listing may "
+    "not be this business. Search again."
+)
 
 
 @router.put("/{client_id}/google-listing", response_model=ClientResponse)
@@ -290,10 +315,19 @@ async def confirm_google_listing(
     Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
     Authorization: TR-021 - User must own client
     """
+    # The choice is for the business the operator searched for. If the profile no
+    # longer names it (it moved while the picker was open), refuse: search again.
+    if not (
+        same_subject(body.for_name, client.name)
+        and same_subject(body.for_location, client.location)
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PROFILE_MOVED)
     confirmed = body.status == "confirmed"
     _write_google_listing(
         db,
         client,
+        expect_profile=(client.name, client.location),
+        subject=subject_key(client.name, client.location),
         listing_status=body.status,
         place_id=body.place_id if confirmed else None,
         name=body.name if confirmed else None,
@@ -338,6 +372,7 @@ async def clear_google_listing(
         db,
         client,
         listing_status=None,
+        subject=None,
         place_id=None,
         name=None,
         address=None,

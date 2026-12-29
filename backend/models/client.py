@@ -21,6 +21,7 @@ GOOGLE_LISTING_COLUMNS = (
     "google_listing_address",
     "google_listing_confirmed_at",
     "google_listing_confirmed_by",
+    "google_listing_subject",
 )
 
 
@@ -43,6 +44,26 @@ def same_subject(a: Optional[str], b: Optional[str]) -> bool:
         return " ".join(re.findall(r"\w+", (value or "").casefold()))
 
     return words(a) == words(b)
+
+
+def subject_key(name: Optional[str], location: Optional[str]) -> str:
+    """The business a Google listing was confirmed for, as stored (BUGS #359).
+
+    Name and location reduced as ``same_subject`` reduces them, so two subjects
+    match exactly when their keys are equal.
+
+    Args:
+        name: Business name.
+        location: Business location.
+
+    Returns:
+        "<name words>|<location words>", lowercase.
+    """
+
+    def words(value: Optional[str]) -> str:
+        return " ".join(re.findall(r"\w+", (value or "").casefold()))
+
+    return f"{words(name)}|{words(location)}"
 
 
 class Client(Base, SoftDeleteMixin):
@@ -113,6 +134,9 @@ class Client(Base, SoftDeleteMixin):
     google_listing_status = Column(String(20), nullable=True)
     google_listing_confirmed_at = Column(DateTime(timezone=True), nullable=True)
     google_listing_confirmed_by = Column(Text, nullable=True)  # user id
+    # subject_key(name, location) of the profile the choice was made for. A report on
+    # any other name or location uses no reviews, whatever order edits land in.
+    google_listing_subject = Column(Text, nullable=True)
 
     @property
     def google_listing(self) -> Optional[Dict[str, Any]]:

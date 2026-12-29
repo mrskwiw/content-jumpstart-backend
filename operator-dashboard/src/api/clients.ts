@@ -195,15 +195,19 @@ export const clientsApi = {
   /**
    * Saves the client's confirmed Google listing, or records that it has none (BUGS #359).
    *
+   * `forName` and `forLocation` are the search's `queryName` / `queryLocation`: the
+   * server refuses the save (409) if the client's profile has moved since.
+   *
    * @param clientId - The client's id.
-   * @param listing - The chosen listing, or `{ status: 'no_listing' }`.
+   * @param listing - The chosen listing, or `{ status: 'no_listing' }`, with the searched subject.
    * @returns The updated client.
    */
   async setGoogleListing(
     clientId: string,
-    listing:
+    listing: { forName: string; forLocation: string } & (
       | { status: 'confirmed'; placeId: string; name?: string | null; address?: string | null }
-      | { status: 'no_listing' },
+      | { status: 'no_listing' }
+    ),
   ): Promise<Client> {
     const { data } = await apiClient.put(`/api/clients/${clientId}/google-listing`, listing);
     return ClientSchema.parse(data);

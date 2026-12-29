@@ -162,6 +162,7 @@ CREATE TABLE IF NOT EXISTS clients (
     google_listing_status VARCHAR(20),                       -- 'confirmed' | 'no_listing'
     google_listing_confirmed_at TIMESTAMP WITH TIME ZONE,
     google_listing_confirmed_by TEXT,
+    google_listing_subject TEXT,
     deleted_at          TIMESTAMP WITH TIME ZONE,
     is_deleted          BOOLEAN DEFAULT false NOT NULL
 );
@@ -174,6 +175,7 @@ ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_address VARCHAR(500)
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_status VARCHAR(20);
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_confirmed_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_confirmed_by TEXT;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_subject TEXT;
 CREATE INDEX IF NOT EXISTS idx_clients_user_id    ON clients(user_id);
 CREATE INDEX IF NOT EXISTS idx_clients_team_id    ON clients(team_id);
 CREATE INDEX IF NOT EXISTS idx_clients_name       ON clients(name);

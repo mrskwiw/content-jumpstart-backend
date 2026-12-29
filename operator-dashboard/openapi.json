@@ -17210,12 +17210,26 @@
               }
             ],
             "title": "Address"
+          },
+          "for_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "For Name"
+          },
+          "for_location": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "For Location"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "status"
+          "status",
+          "for_name",
+          "for_location"
         ],
         "title": "GoogleListingUpdate",
         "description": "Body of PUT /api/clients/{id}/google-listing (BUGS #359).\n\n``confirmed`` saves the listing the operator picked; ``no_listing`` records that\nthe business has no Google listing, so reports stop asking."

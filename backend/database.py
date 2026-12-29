@@ -196,6 +196,7 @@ MEDIA_VISUAL_COLUMNS = (
     ("clients", "google_listing_status", "VARCHAR(20)"),
     ("clients", "google_listing_confirmed_at", "TIMESTAMP WITH TIME ZONE"),
     ("clients", "google_listing_confirmed_by", "TEXT"),
+    ("clients", "google_listing_subject", "TEXT"),
 )
 
 

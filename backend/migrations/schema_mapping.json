@@ -272,7 +272,7 @@
       }
     },
     "15": {
-      "description": "BUGS #359: the client's operator-confirmed Google Maps listing. The Business Report reads reviews only from google_place_id (status 'confirmed'); 'no_listing' records that the business has none. Set by PUT/DELETE /api/clients/{id}/google-listing; cleared by client anonymisation. Nullable columns, added on boot to an existing clients table (ensure_media_visual_columns) and in schema.sql via ADD COLUMN IF NOT EXISTS.",
+      "description": "BUGS #359: the client's operator-confirmed Google Maps listing. The Business Report reads reviews only from google_place_id (status 'confirmed'); 'no_listing' records that the business has none. google_listing_subject is the profile name and location the choice was made for; a report on any other subject uses no reviews. Set by PUT/DELETE /api/clients/{id}/google-listing; cleared by client anonymisation. Nullable columns, added on boot to an existing clients table (ensure_media_visual_columns) and in schema.sql via ADD COLUMN IF NOT EXISTS.",
       "clients": {
         "add_columns": [
           {
@@ -307,6 +307,12 @@
           },
           {
             "name": "google_listing_confirmed_by",
+            "type": "TEXT",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_subject",
             "type": "TEXT",
             "nullable": true,
             "default": null

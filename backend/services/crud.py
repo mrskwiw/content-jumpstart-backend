@@ -17,6 +17,7 @@ from backend.schemas import (
 )
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm.attributes import flag_modified
 from backend.utils.query_cache import (
     cache_short,
     cache_medium,
@@ -470,9 +471,12 @@ def update_client(db: Session, client_id: str, client_update: ClientUpdate) -> O
     for key, value in update_data.items():
         setattr(db_client, key, value)
 
-    if subject_changed and db_client.google_listing_status is not None:
+    if subject_changed:
+        # Flag every column written, even if it loaded as None: a listing confirmed
+        # while this edit was in flight must be cleared by this same commit too.
         for column in GOOGLE_LISTING_COLUMNS:
             setattr(db_client, column, None)
+            flag_modified(db_client, column)
         print(f"[UPDATE] Name or location changed: cleared the Google listing for {client_id}")
 
     try:

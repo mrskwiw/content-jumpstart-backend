@@ -86,6 +86,8 @@ describe('GoogleListingPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save listing' }));
     await waitFor(() =>
       expect(api.setGoogleListing).toHaveBeenCalledWith('c1', {
+        forName: 'QA1227 Northwind Bakery',
+        forLocation: 'Austin, TX',
         status: 'confirmed',
         placeId: 'ChIJ-upper-crust',
         name: 'Upper Crust Bakery',
@@ -102,7 +104,11 @@ describe('GoogleListingPicker', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /no Google listing/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Save listing' }));
     await waitFor(() =>
-      expect(api.setGoogleListing).toHaveBeenCalledWith('c1', { status: 'no_listing' }),
+      expect(api.setGoogleListing).toHaveBeenCalledWith('c1', {
+        forName: 'QA1227 Northwind Bakery',
+        forLocation: 'Austin, TX',
+        status: 'no_listing',
+      }),
     );
   });
 
@@ -134,6 +140,24 @@ describe('GoogleListingPicker', () => {
     renderPicker();
     fireEvent.click(screen.getByRole('button', { name: 'Find listing' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Google Maps search is not configured.');
+  });
+
+  it('asks for a new search when the profile moved since this one (409)', async () => {
+    api.setGoogleListing.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { detail: "The client's name or location changed since this search. Search again." },
+      },
+    });
+    renderPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'Find listing' }));
+    await screen.findByRole('radio', { name: /QA1227 Northwind Bakery/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Save listing' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "The client's name or location changed since this search. Search again.",
+      ),
+    );
   });
 
   it('reports a failed save', async () => {

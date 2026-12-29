@@ -7408,6 +7408,10 @@ export interface components {
             name?: string | null;
             /** Address */
             address?: string | null;
+            /** For Name */
+            for_name: string;
+            /** For Location */
+            for_location: string;
         };
         /**
          * GrantCreditsRequest

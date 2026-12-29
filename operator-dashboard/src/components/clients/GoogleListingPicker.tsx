@@ -52,12 +52,16 @@ export function GoogleListingPicker({ clientId, listing }: GoogleListingPickerPr
 
   const save = useMutation({
     mutationFn: () => {
+      if (!results) throw new Error('Search for the listing first.');
+      // The business searched for: the server refuses the save if the profile moved.
+      const subject = { forName: results.queryName, forLocation: results.queryLocation };
       if (choice === NO_LISTING) {
-        return clientsApi.setGoogleListing(clientId, { status: 'no_listing' });
+        return clientsApi.setGoogleListing(clientId, { ...subject, status: 'no_listing' });
       }
-      const picked = results?.candidates.find((c) => c.placeId === choice);
+      const picked = results.candidates.find((c) => c.placeId === choice);
       if (!picked) throw new Error('Choose a listing first.');
       return clientsApi.setGoogleListing(clientId, {
+        ...subject,
         status: 'confirmed',
         placeId: picked.placeId,
         name: picked.name,

@@ -36,6 +36,7 @@ COLUMNS = (
     "google_listing_status",
     "google_listing_confirmed_at",
     "google_listing_confirmed_by",
+    "google_listing_subject",
 )
 
 NORTHWIND = GoogleMapsPlace(
@@ -174,8 +175,17 @@ def test_candidate_search_failures_are_explained(api, owned_client, error, code)
 # ── Save / clear ─────────────────────────────────────────────────────────────
 
 
-def _put(api, client_id: str, body: Dict[str, Any], uid: str = UID):
-    return api.put(f"/api/clients/{client_id}/google-listing", json=body, headers=_hdr(uid))
+# The subject the picker searched for: the client's profile (owned_client).
+SUBJECT = {"forName": "QA1227 Northwind Bakery", "forLocation": "Austin, TX"}
+
+
+def _put(api, client_id: str, body: Dict[str, Any], uid: str = UID, subject=SUBJECT):
+    """PUT a listing, sending the searched subject the way the picker does."""
+    return api.put(
+        f"/api/clients/{client_id}/google-listing",
+        json={**subject, **body},
+        headers=_hdr(uid),
+    )
 
 
 def test_new_client_has_no_confirmed_listing(api, owned_client):
@@ -434,6 +444,7 @@ def test_a_save_from_a_stale_row_writes_every_listing_column(api, owned_client, 
             address=None,
             confirmed_at=datetime.now().astimezone(),
             confirmed_by=UID,
+            subject="qa1227 northwind bakery|austin tx",
         )
     finally:
         other.close()
@@ -457,6 +468,7 @@ def test_cache_key_changes_when_the_listing_or_its_profile_changes():
             google_place_id="ChIJ-a",
             google_listing_name="QA1227 Northwind Bakery",
             google_listing_address="900 E 6th St, Austin, TX",
+            google_listing_subject="qa1227 northwind bakery|austin tx",
             name="QA1227 Northwind Bakery",
             location="Austin, TX",
         )
@@ -473,6 +485,7 @@ def test_cache_key_changes_when_the_listing_or_its_profile_changes():
     assert key(name="Northwind") != base
     assert key(google_listing_address="901 E 6th St, Austin, TX") != base
     assert key(google_listing_name="Northwind Bakery (corrected)") != base
+    assert key(google_listing_subject="qa1227 northwind bakery|round rock tx") != base
 
     # Other tools keep their old key: the listing is not part of it.
     other = SimpleNamespace(google_listing_status="confirmed", google_place_id="x")
@@ -545,6 +558,7 @@ def test_a_save_after_anonymisation_is_refused(api, owned_client, db_session):
                 address="900 E 6th St",
                 confirmed_at=datetime.now().astimezone(),
                 confirmed_by=UID,
+                subject="qa1227 northwind bakery|austin tx",
             )
         assert refused.value.status_code == 404
     finally:
@@ -576,3 +590,125 @@ def test_anonymising_a_stale_row_still_clears_a_listing_saved_meanwhile(
     row = db_session.get(Client, owned_client.id)
     assert row.is_deleted
     assert all(getattr(row, column) is None for column in COLUMNS)
+
+
+# ── Codex review of c3c6d808 (round 3): the listing is bound to its subject ──
+
+
+def test_the_saved_listing_records_the_business_it_was_confirmed_for(api, owned_client, db_session):
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-n"})
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    assert row.google_listing_subject == "qa1227 northwind bakery|austin tx"
+
+
+def test_search_then_profile_move_then_confirm_is_refused(api, owned_client, db_session):
+    """The picker searched Austin; the profile moved to Round Rock; the save must fail."""
+    found = _candidates(api, owned_client.id, _maps([NORTHWIND])).json()
+    moved = api.patch(
+        f"/api/clients/{owned_client.id}", json={"location": "Round Rock, TX"}, headers=_hdr()
+    )
+    assert moved.status_code == 200, moved.text
+    r = _put(
+        api,
+        owned_client.id,
+        {"status": "confirmed", "placeId": "ChIJ-northwind"},
+        subject={"forName": found["queryName"], "forLocation": found["queryLocation"]},
+    )
+    assert r.status_code == 409
+    assert "Search again" in r.json()["detail"]
+    db_session.expire_all()
+    assert db_session.get(Client, owned_client.id).google_place_id is None
+
+
+def test_a_profile_move_between_the_check_and_the_write_is_refused(api, owned_client, db_session):
+    """The PUT checked Austin; the move commits before its UPDATE: 409, nothing saved."""
+    from fastapi import HTTPException
+    from sqlalchemy.orm import Session
+
+    from backend.routers.clients import _write_google_listing
+
+    other = Session(bind=db_session.get_bind())
+    try:
+        checked = other.get(Client, owned_client.id)
+        expected = (checked.name, checked.location)
+        r = api.patch(
+            f"/api/clients/{owned_client.id}", json={"location": "Round Rock, TX"}, headers=_hdr()
+        )
+        assert r.status_code == 200, r.text
+        with pytest.raises(HTTPException) as refused:
+            _write_google_listing(
+                other,
+                checked,
+                expect_profile=expected,
+                subject="qa1227 northwind bakery|austin tx",
+                listing_status="confirmed",
+                place_id="ChIJ-austin",
+                name="N",
+                address=None,
+                confirmed_at=datetime.now().astimezone(),
+                confirmed_by=UID,
+            )
+        assert refused.value.status_code == 409
+    finally:
+        other.close()
+    db_session.expire_all()
+    assert db_session.get(Client, owned_client.id).google_place_id is None
+
+
+def test_a_profile_move_clears_a_listing_confirmed_while_it_was_in_flight(
+    api, owned_client, db_session
+):
+    """PATCH loaded no listing; a confirmation commits; the PATCH's move still clears it."""
+    from sqlalchemy.orm import Session
+
+    from backend.schemas.client import ClientUpdate
+    from backend.services import crud
+
+    other = Session(bind=db_session.get_bind())
+    try:
+        # Keep a reference: the identity map holds rows weakly.
+        in_flight = other.get(Client, owned_client.id)
+        assert in_flight.google_listing_status is None
+        _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin"})
+        crud.update_client(other, owned_client.id, ClientUpdate(location="Round Rock, TX"))
+    finally:
+        other.close()
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    assert row.location == "Round Rock, TX"
+    assert all(getattr(row, column) is None for column in COLUMNS)
+
+
+def test_a_listing_left_on_a_moved_profile_is_not_used(api, owned_client, db_session):
+    """Whatever order writes land in, reviews need the subject the listing was confirmed for."""
+    from backend.services.research_service import research_service
+
+    _put(api, owned_client.id, {"status": "confirmed", "placeId": "ChIJ-austin"})
+    db_session.expire_all()
+    row = db_session.get(Client, owned_client.id)
+    row.location = "Round Rock, TX"  # bypasses update_client: the listing stays
+    db_session.commit()
+
+    inputs = research_service._prepare_inputs(
+        project=Mock(platforms=["linkedin"]), client=row, tool_name="business_report", params={}
+    )
+    assert inputs["google_listing_status"] == "other_subject"
+    assert inputs["google_place_id"] is None
+
+
+def test_a_save_for_another_subject_than_the_profile_is_refused(api, owned_client):
+    r = _put(
+        api,
+        owned_client.id,
+        {"status": "no_listing"},
+        subject={"forName": "QA1227 Northwind Bakery", "forLocation": "Dallas, TX"},
+    )
+    assert r.status_code == 409
+
+
+@pytest.mark.parametrize("missing", ["forName", "forLocation"])
+def test_the_searched_subject_is_required(api, owned_client, missing):
+    subject = {k: v for k, v in SUBJECT.items() if k != missing}
+    r = _put(api, owned_client.id, {"status": "no_listing"}, subject=subject)
+    assert r.status_code == 422

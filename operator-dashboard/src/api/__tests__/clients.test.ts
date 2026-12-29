@@ -184,7 +184,14 @@ describe('Clients API', () => {
 
     it('saves a listing and returns the client', async () => {
       mockedApiClient.put.mockResolvedValue({ data: saved } as AxiosResponse);
-      const body = { status: 'confirmed' as const, placeId: 'ChIJ-x', name: 'Acme', address: '1 Main St' };
+      const body = {
+        forName: 'Acme',
+        forLocation: 'Austin, TX',
+        status: 'confirmed' as const,
+        placeId: 'ChIJ-x',
+        name: 'Acme',
+        address: '1 Main St',
+      };
       const result = await clientsApi.setGoogleListing('c1', body);
       expect(apiClient.put).toHaveBeenCalledWith('/api/clients/c1/google-listing', body);
       expect(result.googleListing?.placeId).toBe('ChIJ-x');

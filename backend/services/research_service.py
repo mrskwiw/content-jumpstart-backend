@@ -78,7 +78,7 @@ from backend.services.research_context_builder import invalidate_cache  # noqa: 
 
 # Absolute imports (backend.models) cause circular dependencies in production
 from backend.models import Project, Client  # noqa: E402
-from backend.models.client import same_subject  # noqa: E402
+from backend.models.client import subject_key  # noqa: E402
 from backend.services import crud  # noqa: E402
 from backend.schemas.research_schemas import (  # noqa: E402
     FAILED_RUN_PREFIX,
@@ -1482,11 +1482,13 @@ class ResearchService:
             # this client. Always taken from the client record, never from the
             # request, so a caller can't point the report at another business.
             listing_status = getattr(client, "google_listing_status", None)
-            if listing_status and not (
-                same_subject(company_name, client.name) and same_subject(location, client.location)
+            if listing_status and subject_key(company_name, location) != getattr(
+                client, "google_listing_subject", None
             ):
-                # The listing was confirmed for the profile's business; a report on
-                # an edited name or location may be another business or branch.
+                # The listing was confirmed for one name and location (the stored
+                # subject); a report on any other may be another business or branch.
+                # Compared with what was stored at confirmation, not the current
+                # profile, so no ordering of profile edits and saves can move it.
                 inputs["google_listing_status"] = "other_subject"
                 inputs["google_place_id"] = None
                 inputs["google_listing_name"] = None

@@ -308,6 +308,19 @@ class GoogleListingUpdate(BaseModel):
     )
     name: Optional[str] = Field(default=None, max_length=255)
     address: Optional[str] = Field(default=None, max_length=500)
+    # The business name and location the operator searched with (the candidates
+    # response's queryName/queryLocation). The save is refused (409) if the client's
+    # profile no longer names that business, e.g. it moved while the picker was open.
+    for_name: str = Field(
+        min_length=1,
+        max_length=255,
+        validation_alias=AliasChoices("for_name", "forName"),
+    )
+    for_location: str = Field(
+        min_length=1,
+        max_length=500,
+        validation_alias=AliasChoices("for_location", "forLocation"),
+    )
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True, str_strip_whitespace=True)
 
