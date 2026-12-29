@@ -260,8 +260,9 @@ NO_LISTING_CONFIRMED = (
 LISTING_FOR_ANOTHER_SUBJECT = (
     "No reviews were used: reviews come only from a Google listing confirmed for the "
     "client profile's business name and location, and this report is on a different "
-    "name or location. Run the report with the profile's name and location (confirming "
-    "its listing if needed), or update the profile, to include reviews."
+    "name or location. To include reviews, run the report with the profile's name and "
+    "location, or update the profile to this business; then confirm the listing for "
+    "that profile if it isn't confirmed yet."
 )
 NO_GOOGLE_LISTING = (
     "No reviews were used: the operator confirmed that this business has no Google listing."
