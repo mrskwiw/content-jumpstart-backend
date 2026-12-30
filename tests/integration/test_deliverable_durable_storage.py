@@ -587,7 +587,8 @@ def test_erasure_drops_the_delete_queue(db_session, tmp_path, store):
     deliverable_files.queue_deletes(db_session, ["deliverables/acme/x.docx"])
     db_session.commit()
     _close_and_erase(db_session, tmp_path)
-    assert deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY) is None
+    queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
+    assert json.loads(queued) == []
 
 
 def test_the_close_needs_the_files_export_when_only_durable_copies_exist(
@@ -862,3 +863,72 @@ def test_without_credentials_a_files_export_complete_on_disk_succeeds(
     )
     path.unlink()
     assert sorted(manifest["local_files"]) == ["acme/a.docx", "acme/b.pdf"]
+
+
+# ── Codex review of c1d130e9 (round 3) ───────────────────────────────────────
+
+
+def test_the_queue_row_exists_once_and_survives_draining(db_session, store):
+    from backend.models import InstanceConfig
+
+    deliverable_files.queue_deletes(db_session, ["deliverables/A/a.docx"])
+    deliverable_files.queue_deletes(db_session, ["deliverables/A/b.docx"])
+    db_session.commit()
+    store.objects.update({"deliverables/A/a.docx": b"a", "deliverables/A/b.docx": b"b"})
+    assert deliverable_files.drain_delete_queue(db_session) == {"deleted": 2, "pending": 0}
+    rows = db_session.query(InstanceConfig).filter(
+        InstanceConfig.key == deliverable_files.DELETE_QUEUE_KEY
+    )
+    assert [r.value for r in rows] == ["[]"]
+    assert deliverable_files.drain_delete_queue(db_session) is None
+
+
+def test_a_concurrently_created_queue_row_is_reused(db_session, store, monkeypatch):
+    """The loser of the create race takes the existing row instead of failing."""
+    from backend.models import InstanceConfig
+
+    real = deliverable_files._config_value
+    calls = {"n": 0}
+
+    def first_says_missing(db, key, *, lock=False):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            db_session.add(InstanceConfig(key=key, value="[]", is_encrypted=False))
+            db_session.flush()  # "another transaction" created it meanwhile
+            return None
+        return real(db, key, lock=lock)
+
+    monkeypatch.setattr(deliverable_files, "_config_value", first_says_missing)
+    deliverable_files.queue_deletes(db_session, ["deliverables/A/a.docx"])
+    monkeypatch.setattr(deliverable_files, "_config_value", real)
+    db_session.commit()
+    queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
+    assert json.loads(queued) == ["deliverables/A/a.docx"]
+
+
+def test_a_queued_key_alone_makes_the_wipe_sweep(db_session, tmp_path, monkeypatch):
+    """A failed first upload's retry must survive a wipe with credentials gone."""
+    _workspace(db_session)
+    deliverable_files.queue_deletes(db_session, ["deliverables/acme/orphan.docx"])
+    db_session.commit()
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: None)
+    result = _close_and_erase(db_session, tmp_path)
+    assert result["deliverable_sweep_pending"] is True
+
+
+def test_the_second_owner_of_a_shared_file_deletes_it(
+    client, db_session, test_user_headers, test_project, test_client, test_user, outputs_dir, store
+):
+    """Deleted one after the other, the last owner removes the shared legacy file."""
+    other = Client(id=f"c-{uuid.uuid4().hex[:6]}", user_id=test_user.id, name="Other")
+    db_session.add(other)
+    db_session.commit()
+    _deliverable(db_session, test_project.id, test_client.id, path="Shared/legacy.docx")
+    _deliverable(db_session, None, other.id, path="Shared/legacy.docx")
+    store.objects["deliverables/Shared/legacy.docx"] = b"x"
+
+    first = client.delete(f"/api/clients/{test_client.id}?force=true", headers=test_user_headers)
+    assert first.status_code in (200, 204) and store.objects
+    second = client.delete(f"/api/clients/{other.id}?force=true", headers=test_user_headers)
+    assert second.status_code in (200, 204), second.text
+    assert store.objects == {}

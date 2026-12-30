@@ -255,6 +255,7 @@ def _set_config(db: Session, key: str, value: Optional[str]) -> None:
             db.delete(row)
     elif row is None:
         db.add(InstanceConfig(key=key, value=value, is_encrypted=False))
+        db.flush()  # sessions here may not autoflush: the next read must see it
     else:
         setattr(row, "value", value)
 
@@ -270,12 +271,34 @@ def storage_used(db: Session) -> bool:
     return durable_storage() is not None or _config_value(db, USED_FLAG_KEY) == "true"
 
 
+def _locked_queue(db: Session) -> List[str]:
+    """The delete queue, row-locked. The row is created once (empty) and never
+    deleted, so the lock always has a row to hold: two first writers can't both
+    see "no queue" and overwrite each other (Codex review of c1d130e9)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from backend.models import InstanceConfig
+
+    if _config_value(db, DELETE_QUEUE_KEY) is None:
+        try:
+            with db.begin_nested():
+                db.add(InstanceConfig(key=DELETE_QUEUE_KEY, value="[]", is_encrypted=False))
+        except IntegrityError:
+            pass  # another transaction created it first
+    return list(json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]"))
+
+
 def queue_deletes(db: Session, keys: List[str]) -> None:
-    """Add keys to the durable delete queue in the caller's transaction (no commit)."""
+    """Add keys to the durable delete queue in the caller's transaction (no commit).
+
+    A queued key means durable copies exist, so this also sets the instance flag:
+    a workspace wipe then sweeps them even if credentials are gone by then.
+    """
     if not keys:
         return
-    queued = json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]")
+    queued = _locked_queue(db)
     _set_config(db, DELETE_QUEUE_KEY, json.dumps(sorted(set(queued) | set(keys))))
+    mark_storage_used(db)
 
 
 def drain_delete_queue(db: Session) -> Optional[dict]:
@@ -291,9 +314,8 @@ def drain_delete_queue(db: Session) -> Optional[dict]:
     deleted = set(queued) - set(pending)
     # Re-read under a lock and remove only what was deleted: keys another request
     # queued meanwhile stay (Codex review of b3babd0c).
-    current = json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]")
-    remaining = sorted(set(current) - deleted)
-    _set_config(db, DELETE_QUEUE_KEY, json.dumps(remaining) if remaining else None)
+    remaining = sorted(set(_locked_queue(db)) - deleted)
+    _set_config(db, DELETE_QUEUE_KEY, json.dumps(remaining))
     db.commit()
     return {"deleted": len(deleted), "pending": len(remaining)}
 
@@ -301,7 +323,8 @@ def drain_delete_queue(db: Session) -> Optional[dict]:
 def clear_delete_queue(db: Session) -> None:
     """Drop the queue (no commit): a workspace sweep covers every queued key, and
     the keys name clients, so they must not outlive an erased workspace."""
-    _set_config(db, DELETE_QUEUE_KEY, None)
+    if _config_value(db, DELETE_QUEUE_KEY) is not None:
+        _set_config(db, DELETE_QUEUE_KEY, "[]")
 
 
 def sweep_all() -> tuple:
