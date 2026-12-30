@@ -1,5 +1,11 @@
 import apiClient from './client';
-import { ClientSchema, type Client, type Platform } from '@/types/domain';
+import {
+  ClientSchema,
+  GoogleListingCandidatesSchema,
+  type Client,
+  type GoogleListingCandidates,
+  type Platform,
+} from '@/types/domain';
 import { z } from 'zod';
 
 export interface CreateClientInput {
@@ -163,6 +169,59 @@ export const clientsApi = {
 
   async permanentDelete(clientId: string): Promise<void> {
     await apiClient.delete(`/api/clients/${clientId}?force=true`);
+  },
+
+  /**
+   * Google Maps listings the operator can confirm as this client's own (BUGS #359).
+   * One paid Maps search; nothing is saved. Name and location default to the profile.
+   *
+   * @param clientId - The client's id.
+   * @param query - Optional name, location and website to search with instead.
+   * @returns The listings, most likely first, with the likely one marked `suggested`.
+   */
+  async findGoogleListingCandidates(
+    clientId: string,
+    query: { name?: string; location?: string; website?: string } = {},
+  ): Promise<GoogleListingCandidates> {
+    const params = Object.fromEntries(
+      Object.entries(query).filter(([, value]) => typeof value === 'string' && value.trim() !== ''),
+    );
+    const { data } = await apiClient.get(`/api/clients/${clientId}/google-listing/candidates`, {
+      params,
+    });
+    return GoogleListingCandidatesSchema.parse(data);
+  },
+
+  /**
+   * Saves the client's confirmed Google listing, or records that it has none (BUGS #359).
+   *
+   * `forName` and `forLocation` are the search's `queryName` / `queryLocation`: the
+   * server refuses the save (409) if the client's profile has moved since.
+   *
+   * @param clientId - The client's id.
+   * @param listing - The chosen listing, or `{ status: 'no_listing' }`, with the searched subject.
+   * @returns The updated client.
+   */
+  async setGoogleListing(
+    clientId: string,
+    listing: { forName: string; forLocation: string } & (
+      | { status: 'confirmed'; placeId: string; name?: string | null; address?: string | null }
+      | { status: 'no_listing' }
+    ),
+  ): Promise<Client> {
+    const { data } = await apiClient.put(`/api/clients/${clientId}/google-listing`, listing);
+    return ClientSchema.parse(data);
+  },
+
+  /**
+   * Forgets the client's confirmed Google listing (BUGS #359).
+   *
+   * @param clientId - The client's id.
+   * @returns The updated client.
+   */
+  async clearGoogleListing(clientId: string): Promise<Client> {
+    const { data } = await apiClient.delete(`/api/clients/${clientId}/google-listing`);
+    return ClientSchema.parse(data);
   },
 
   async archive(clientId: string): Promise<void> {

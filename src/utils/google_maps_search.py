@@ -12,6 +12,26 @@ from dataclasses import dataclass
 from .logger import logger
 
 
+def _redacted_reason(exc: Exception) -> str:
+    """Describe a SerpAPI failure without the request URL (BUGS #359).
+
+    SerpAPI takes the key as the ``api_key`` query parameter, and a requests error's
+    message (and traceback) includes the full URL. Log and raise only the HTTP
+    status or the error type, so the instance's key never reaches the logs.
+
+    Args:
+        exc: The failure from the SerpAPI call.
+
+    Returns:
+        "HTTP <status>" for an HTTP error, else the exception's class name.
+    """
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    if isinstance(status_code, int):
+        return f"HTTP {status_code}"
+    return type(exc).__name__
+
+
 @dataclass
 class GoogleMapsPlace:
     """Google Maps place/business result"""
@@ -71,6 +91,7 @@ class GoogleMapsClient:
         query: str,
         location: str,
         max_results: int = 10,
+        raise_errors: bool = False,
     ) -> List[GoogleMapsPlace]:
         """Search for local businesses on Google Maps
 
@@ -78,11 +99,19 @@ class GoogleMapsClient:
             query: Search query (e.g., "coffee shops", "marketing agencies")
             location: Location (e.g., "San Francisco, CA", "New York")
             max_results: Maximum number of results to return
+            raise_errors: Raise on a missing key or failed request instead of
+                returning an empty list, so a caller can tell "no results" from
+                "the search did not run" (Bug #359)
 
         Returns:
             List of Google Maps places
+
+        Raises:
+            RuntimeError: Only when ``raise_errors`` and the search could not run.
         """
         if not self.api_key:
+            if raise_errors:
+                raise RuntimeError("No SerpAPI key configured")
             logger.warning("No SerpAPI key configured - returning empty results")
             return []
 
@@ -131,24 +160,35 @@ class GoogleMapsClient:
             return places
 
         except Exception as e:
-            logger.error(f"Google Maps search failed: {e}", exc_info=True)
+            reason = _redacted_reason(e)
+            logger.error(f"Google Maps search failed: {reason}")
+            if raise_errors:
+                raise RuntimeError(f"Google Maps search failed: {reason}") from None
             return []
 
     def get_place_reviews(
         self,
         place_id: str,
         max_reviews: int = 40,
+        raise_errors: bool = False,
     ) -> PlaceWithReviews:
         """Get reviews for a specific Google Maps place
 
         Args:
             place_id: Google Maps place ID
             max_reviews: Maximum number of reviews to fetch
+            raise_errors: Raise on a missing key or failed request instead of
+                returning no reviews (Bug #359)
 
         Returns:
             PlaceWithReviews object with place data and reviews
+
+        Raises:
+            RuntimeError: Only when ``raise_errors`` and the reviews could not be fetched.
         """
         if not self.api_key:
+            if raise_errors:
+                raise RuntimeError("No SerpAPI key configured")
             logger.warning("No SerpAPI key configured - returning empty reviews")
             return PlaceWithReviews(
                 place=GoogleMapsPlace(place_id=place_id, name="Unknown", address=""),
@@ -204,7 +244,10 @@ class GoogleMapsClient:
             )
 
         except Exception as e:
-            logger.error(f"Failed to fetch reviews: {e}", exc_info=True)
+            reason = _redacted_reason(e)
+            logger.error(f"Failed to fetch reviews: {reason}")
+            if raise_errors:
+                raise RuntimeError(f"Failed to fetch reviews: {reason}") from None
             return PlaceWithReviews(
                 place=GoogleMapsPlace(place_id=place_id, name="Unknown", address=""),
                 reviews=[],

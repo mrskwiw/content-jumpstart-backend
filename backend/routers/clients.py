@@ -18,14 +18,24 @@ from backend.schemas.client import (
     ClientRestoreResponse,
     ClientResponse,
     ClientUpdate,
+    GoogleListingCandidate,
+    GoogleListingCandidatesResponse,
+    GoogleListingUpdate,
 )
 from backend.services import crud
 from backend.services.audit_service import get_client_ip, log_action
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Client, User
-from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
+from backend.models.client import same_subject, subject_key
+from backend.utils.http_rate_limiter import (
+    LISTING_SEARCH_LIMIT,
+    READ_LIMIT,
+    WRITE_LIMIT,
+    standard_limiter,
+)
 from backend.utils.logger import logger
 
 router = APIRouter()
@@ -143,6 +153,249 @@ async def update_client(
         ip_address=get_client_ip(request),
     )
     return updated_client
+
+
+# ── BUGS #359: the client's operator-confirmed Google listing ────────────────
+#
+# The Business Report reads reviews only from the listing confirmed here; it never
+# searches Maps and picks one itself (that picked another bakery's reviews).
+
+
+@router.get(
+    "/{client_id}/google-listing/candidates",
+    response_model=GoogleListingCandidatesResponse,
+)
+@standard_limiter.limit(LISTING_SEARCH_LIMIT)  # each call is a paid SerpAPI search
+async def find_google_listing_candidates(
+    request: Request,
+    client_id: str,
+    name: str | None = Query(default=None, max_length=200),
+    location: str | None = Query(default=None, max_length=200),
+    website: str | None = Query(default=None, max_length=500),
+    client: Client = Depends(verify_client_ownership),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List Google Maps listings the operator can confirm as this client's own.
+
+    ``name`` and ``location`` default to the client's profile. The results are
+    ranked and the likely one is marked ``suggested``; nothing is saved.
+
+    Rate limit: LISTING_SEARCH_LIMIT (30/hour per user; paid search)
+    Authorization: TR-021 - User must own client
+    Errors: 400 without a name and location; 503 when Maps search is not
+    configured; 502 when the search fails.
+    """
+    from backend.services.web_search_factory import get_instance_search_client
+    from src.research.business_report import find_listing_candidates
+    from src.utils.web_search import use_search_client
+
+    query_name = (name or client.name or "").strip()
+    query_location = (location or client.location or "").strip()
+    if len(query_name) < 2 or len(query_location) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A business name and location are needed to look up the Google listing.",
+        )
+    # The instance's SerpAPI key may live only in Settings, so search with the
+    # instance client, as research runs do. The provider call blocks (requests), so
+    # run it off the event loop.
+    search_client = get_instance_search_client(db)
+
+    def _search() -> list:
+        with use_search_client(search_client):
+            return find_listing_candidates(query_name, query_location, website=website)
+
+    try:
+        found = await run_in_threadpool(_search)
+    except RuntimeError as exc:
+        if "SerpAPI key" in str(exc):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Google Maps search is not configured on this instance.",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The Google Maps search failed. Please try again.",
+        ) from exc
+    return GoogleListingCandidatesResponse(
+        query_name=query_name,
+        query_location=query_location,
+        candidates=[GoogleListingCandidate(**c) for c in found],
+    )
+
+
+def _write_google_listing(
+    db: Session,
+    client: Client,
+    *,
+    listing_status: str | None,
+    place_id: str | None,
+    name: str | None,
+    address: str | None,
+    confirmed_at: datetime | None,
+    confirmed_by: str | None,
+    subject: str | None,
+    expect_profile: tuple[str | None, str | None] | None = None,
+) -> None:
+    """Write all seven listing columns in one UPDATE, then reload the client.
+
+    Setting attributes on the loaded row would write only the ones that changed
+    since it was loaded, so two overlapping saves could leave one save's place id
+    with the other's status. One statement that sets every column cannot mix them.
+    It matches only a live client: a client deleted or anonymised since it was
+    loaded is not written back to (404). With ``expect_profile`` it also matches
+    only while the profile's name and location are still the ones checked, so a
+    profile move that lands meanwhile makes the save fail (409) instead of binding
+    the listing to the moved profile.
+
+    Args:
+        db: Database session.
+        client: The client row (reloaded after the write).
+        listing_status: "confirmed", "no_listing" or None (cleared).
+        place_id: Google place id, only with "confirmed".
+        name: Listing name, only with "confirmed".
+        address: Listing address, only with "confirmed".
+        confirmed_at: When the choice was made, or None when cleared.
+        confirmed_by: Id of the user who made it, or None when cleared.
+        subject: ``subject_key`` of the business the choice is for, or None when cleared.
+        expect_profile: The (name, location) the save was checked against, if any.
+
+    Raises:
+        HTTPException: 404 when the client was deleted or anonymised meanwhile;
+            409 when its name or location changed meanwhile.
+    """
+    # Read the id now: after a rollback the row is expired, and if it was deleted
+    # meanwhile, reading client.id would raise instead of answering 404.
+    client_id = client.id
+    conditions = [Client.id == client_id, Client.is_deleted.is_(False)]
+    if expect_profile is not None:
+        for column, value in zip((Client.name, Client.location), expect_profile):
+            conditions.append(column.is_(None) if value is None else column == value)
+    written = db.execute(
+        update(Client)
+        .where(*conditions)
+        .values(
+            google_listing_status=listing_status,
+            google_place_id=place_id,
+            google_listing_name=name,
+            google_listing_address=address,
+            google_listing_confirmed_at=confirmed_at,
+            google_listing_confirmed_by=confirmed_by,
+            google_listing_subject=subject,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if written.rowcount == 0:
+        db.rollback()
+        live = (
+            db.query(Client.id).filter(Client.id == client_id, Client.is_deleted.is_(False)).first()
+        )
+        if live is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PROFILE_MOVED)
+    db.commit()
+    db.refresh(client)
+
+
+_PROFILE_MOVED = (
+    "The client's name or location changed since this search, so the listing may "
+    "not be this business. Search again."
+)
+
+
+@router.put("/{client_id}/google-listing", response_model=ClientResponse)
+@standard_limiter.limit(WRITE_LIMIT)
+async def confirm_google_listing(
+    request: Request,
+    client_id: str,
+    body: GoogleListingUpdate,
+    client: Client = Depends(verify_client_ownership),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Save the client's Google listing, or record that it has none.
+
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
+    Authorization: TR-021 - User must own client
+    """
+    # The choice is for the business the operator searched for. If the profile no
+    # longer names it (it moved while the picker was open), refuse: search again.
+    if not (
+        same_subject(body.for_name, client.name)
+        and same_subject(body.for_location, client.location)
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PROFILE_MOVED)
+    confirmed = body.status == "confirmed"
+    _write_google_listing(
+        db,
+        client,
+        expect_profile=(client.name, client.location),
+        subject=subject_key(client.name, client.location),
+        listing_status=body.status,
+        place_id=body.place_id if confirmed else None,
+        name=body.name if confirmed else None,
+        address=body.address if confirmed else None,
+        confirmed_at=datetime.now(timezone.utc),
+        confirmed_by=current_user.id,
+    )
+    log_action(
+        db,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_name=current_user.full_name or current_user.email,
+        action=(
+            f"Confirmed Google listing: {body.name or body.place_id}"
+            if confirmed
+            else "Confirmed client has no Google listing"
+        ),
+        action_type="update",
+        resource_type="client",
+        resource_id=client_id,
+        resource_name=client.name,
+        ip_address=get_client_ip(request),
+    )
+    return client
+
+
+@router.delete("/{client_id}/google-listing", response_model=ClientResponse)
+@standard_limiter.limit(WRITE_LIMIT)
+async def clear_google_listing(
+    request: Request,
+    client_id: str,
+    client: Client = Depends(verify_client_ownership),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Forget the client's confirmed Google listing (reports then use no reviews).
+
+    Rate limit: WRITE_LIMIT (120/minute per user; cheap write)
+    Authorization: TR-021 - User must own client
+    """
+    _write_google_listing(
+        db,
+        client,
+        listing_status=None,
+        subject=None,
+        place_id=None,
+        name=None,
+        address=None,
+        confirmed_at=None,
+        confirmed_by=None,
+    )
+    log_action(
+        db,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_name=current_user.full_name or current_user.email,
+        action="Cleared Google listing",
+        action_type="update",
+        resource_type="client",
+        resource_id=client_id,
+        resource_name=client.name,
+        ip_address=get_client_ip(request),
+    )
+    return client
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)

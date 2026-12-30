@@ -116,3 +116,28 @@ describe('ClientDetail load failures (#341)', () => {
     expect(screen.queryByText('No stories yet')).not.toBeInTheDocument();
   });
 });
+
+describe('ClientDetail Google listing (#359)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (clientsApi.get as jest.Mock).mockResolvedValue({
+      ...client,
+      googleListing: { status: 'confirmed', placeId: 'ChIJ-x', name: 'Acme Corp', address: '1 Main St' },
+    });
+    (clientsApi.list as jest.Mock).mockResolvedValue([]);
+    (projectsApi.list as jest.Mock).mockResolvedValue(emptyPage);
+    (postsApi.list as jest.Mock).mockResolvedValue(emptyPage);
+    (deliverablesApi.list as jest.Mock).mockResolvedValue([]);
+    (researchApi.getClientResearchResults as jest.Mock).mockResolvedValue({ results: [], total: 0, clientId: 'client-1' });
+    (communicationsApi.listClientCommunications as jest.Mock).mockResolvedValue([]);
+    (storiesApi.listClientStories as jest.Mock).mockResolvedValue({ stories: [], total: 0 });
+  });
+
+  it('shows the confirmed listing on the client profile, with Change and Clear', async () => {
+    renderPage();
+    const region = await screen.findByRole('region', { name: 'Google listing' });
+    expect(region).toHaveTextContent('Confirmed: Acme Corp — 1 Main St.');
+    expect(screen.getByRole('button', { name: 'Change listing' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeInTheDocument();
+  });
+});

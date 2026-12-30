@@ -3,7 +3,7 @@ Pydantic schemas for Client API.
 """
 
 from datetime import datetime
-from typing import Optional, List
+from typing import Literal, Optional, List
 
 from pydantic import (
     BaseModel,
@@ -13,6 +13,7 @@ from pydantic import (
     AliasChoices,
     field_serializer,
     field_validator,
+    model_validator,
 )
 from backend.schemas.enums import Platform
 
@@ -268,6 +269,95 @@ class ClientUpdate(BaseModel):
     )
 
 
+class GoogleListingResponse(BaseModel):
+    """The client's operator-confirmed Google Maps listing (BUGS #359)."""
+
+    status: Literal["confirmed", "no_listing"]
+    place_id: Optional[str] = Field(default=None, serialization_alias="placeId")
+    name: Optional[str] = None
+    address: Optional[str] = None
+    confirmed_at: Optional[datetime] = Field(default=None, serialization_alias="confirmedAt")
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    @field_serializer("confirmed_at")
+    def serialize_confirmed_at(self, value: Optional[datetime], _info: object) -> Optional[str]:
+        """Serialize with an explicit UTC offset, like the other client timestamps."""
+        if value is None:
+            return None
+        from datetime import timezone
+
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.isoformat()
+
+
+class GoogleListingUpdate(BaseModel):
+    """Body of PUT /api/clients/{id}/google-listing (BUGS #359).
+
+    ``confirmed`` saves the listing the operator picked; ``no_listing`` records that
+    the business has no Google listing, so reports stop asking.
+    """
+
+    status: Literal["confirmed", "no_listing"]
+    place_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        validation_alias=AliasChoices("place_id", "placeId"),
+    )
+    name: Optional[str] = Field(default=None, max_length=255)
+    address: Optional[str] = Field(default=None, max_length=500)
+    # The business name and location the operator searched with (the candidates
+    # response's queryName/queryLocation). The save is refused (409) if the client's
+    # profile no longer names that business, e.g. it moved while the picker was open.
+    for_name: str = Field(
+        min_length=1,
+        max_length=255,
+        validation_alias=AliasChoices("for_name", "forName"),
+    )
+    for_location: str = Field(
+        min_length=1,
+        max_length=500,
+        validation_alias=AliasChoices("for_location", "forLocation"),
+    )
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, str_strip_whitespace=True)
+
+    @model_validator(mode="after")
+    def _place_id_matches_status(self) -> "GoogleListingUpdate":
+        if self.status == "confirmed" and not self.place_id:
+            raise ValueError("placeId is required when status is 'confirmed'")
+        if self.status == "no_listing" and (self.place_id or self.name or self.address):
+            raise ValueError("A 'no_listing' answer carries no listing details")
+        return self
+
+
+class GoogleListingCandidate(BaseModel):
+    """One Google Maps listing an operator can confirm as the client's (BUGS #359)."""
+
+    place_id: str = Field(serialization_alias="placeId")
+    name: str
+    address: Optional[str] = None
+    website: Optional[str] = None
+    rating: Optional[float] = None
+    reviews_count: Optional[int] = Field(default=None, serialization_alias="reviewsCount")
+    category: Optional[str] = None
+    suggested: bool = False
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class GoogleListingCandidatesResponse(BaseModel):
+    """Result of GET /api/clients/{id}/google-listing/candidates (BUGS #359)."""
+
+    query_name: str = Field(serialization_alias="queryName")
+    query_location: str = Field(serialization_alias="queryLocation")
+    candidates: List[GoogleListingCandidate]
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class ClientResponse(BaseModel):
     """
     Schema for client response.
@@ -313,6 +403,9 @@ class ClientResponse(BaseModel):
         default=None, serialization_alias="recommendedPlatforms"
     )
     notes: Optional[str] = None  # BUGS #337
+    google_listing: Optional[GoogleListingResponse] = Field(
+        default=None, serialization_alias="googleListing"
+    )  # BUGS #359
     created_at: datetime = Field(..., serialization_alias="createdAt")
 
     model_config = ConfigDict(

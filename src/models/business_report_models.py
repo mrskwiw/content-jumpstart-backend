@@ -97,6 +97,13 @@ class BusinessReportOutput(BaseModel):
     total_reviews: Optional[int] = Field(
         None, ge=0, description="Total number of reviews on Google Maps (if available)"
     )
+    review_source: Optional[str] = Field(
+        None,
+        description=(
+            "Where the reviews came from (the matched Google Maps listing), or why "
+            "no reviews were used (Bug #359)"
+        ),
+    )
 
     # Analysis Metadata
     analysis_date: str = Field(..., description="Date of analysis (ISO 8601 format)")

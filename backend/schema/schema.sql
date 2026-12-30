@@ -1,7 +1,7 @@
 -- ============================================================
 -- Content Jumpstart — Full PostgreSQL Schema
 -- Applied to each new customer's Supabase project by provision_customer.py
--- Last updated: 2026-12-26 (schema v6: scheduled_posts.claim_id, BUGS #355)
+-- Last updated: 2026-12-28 (schema v7: clients Google listing columns, BUGS #359)
 -- ============================================================
 
 -- Schema version tracking (replaces SQLite PRAGMA user_version)
@@ -156,11 +156,26 @@ CREATE TABLE IF NOT EXISTS clients (
     key_phrases         JSONB,
     recommended_platforms JSONB,
     notes               TEXT,                                -- BUGS #337 (app schema v14): Custom Notes
+    google_place_id     VARCHAR(255),                        -- BUGS #359 (app schema v15): confirmed listing
+    google_listing_name VARCHAR(255),
+    google_listing_address VARCHAR(500),
+    google_listing_status VARCHAR(20),                       -- 'confirmed' | 'no_listing'
+    google_listing_confirmed_at TIMESTAMP WITH TIME ZONE,
+    google_listing_confirmed_by TEXT,
+    google_listing_subject TEXT,
     deleted_at          TIMESTAMP WITH TIME ZONE,
     is_deleted          BOOLEAN DEFAULT false NOT NULL
 );
 -- BUGS #337: existing databases built before notes existed get the column here.
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS notes TEXT;
+-- BUGS #359: the client's operator-confirmed Google Maps listing (Business Report reviews).
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_place_id VARCHAR(255);
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_name VARCHAR(255);
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_address VARCHAR(500);
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_status VARCHAR(20);
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_confirmed_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_confirmed_by TEXT;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_listing_subject TEXT;
 CREATE INDEX IF NOT EXISTS idx_clients_user_id    ON clients(user_id);
 CREATE INDEX IF NOT EXISTS idx_clients_team_id    ON clients(team_id);
 CREATE INDEX IF NOT EXISTS idx_clients_name       ON clients(name);
@@ -940,4 +955,5 @@ CREATE INDEX IF NOT EXISTS ix_stripe_payments_package_id     ON stripe_payments(
 -- v4 (2026-12-24): clients.notes (BUGS #337; app schema v14)
 -- v5 (2026-12-25): notifications, notification_email_outbox, notification_preferences
 -- v6 (2026-12-26): scheduled_posts.claim_id (BUGS #355: per-claim token for outcome writes)
-INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4), (5), (6) ON CONFLICT DO NOTHING;
+-- v7 (2026-12-28): clients.google_place_id + google_listing_* (BUGS #359; app schema v15)
+INSERT INTO schema_versions (version) VALUES (1), (2), (3), (4), (5), (6), (7) ON CONFLICT DO NOTHING;

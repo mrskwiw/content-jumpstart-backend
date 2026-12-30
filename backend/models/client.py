@@ -2,12 +2,68 @@
 Client model.
 """
 
+import re
+from typing import Any, Dict, Optional
+
 from sqlalchemy import Column, DateTime, ForeignKey, String, Text, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from backend.database import Base
 from backend.models.mixins import SoftDeleteMixin
+
+
+# BUGS #359: the six columns that hold a client's confirmed Google listing.
+GOOGLE_LISTING_COLUMNS = (
+    "google_listing_status",
+    "google_place_id",
+    "google_listing_name",
+    "google_listing_address",
+    "google_listing_confirmed_at",
+    "google_listing_confirmed_by",
+    "google_listing_subject",
+)
+
+
+def same_subject(a: Optional[str], b: Optional[str]) -> bool:
+    """Whether two business names (or two locations) name the same thing (BUGS #359).
+
+    Case, punctuation and spacing are ignored: "Austin, TX" equals "austin tx".
+    A confirmed Google listing belongs to the profile name and location it was
+    confirmed for; any other difference means another business or branch.
+
+    Args:
+        a: One name or location.
+        b: The other.
+
+    Returns:
+        True when both reduce to the same words.
+    """
+
+    def words(value: Optional[str]) -> str:
+        return " ".join(re.findall(r"\w+", (value or "").casefold()))
+
+    return words(a) == words(b)
+
+
+def subject_key(name: Optional[str], location: Optional[str]) -> str:
+    """The business a Google listing was confirmed for, as stored (BUGS #359).
+
+    Name and location reduced as ``same_subject`` reduces them, so two subjects
+    match exactly when their keys are equal.
+
+    Args:
+        name: Business name.
+        location: Business location.
+
+    Returns:
+        "<name words>|<location words>", lowercase.
+    """
+
+    def words(value: Optional[str]) -> str:
+        return " ".join(re.findall(r"\w+", (value or "").casefold()))
+
+    return f"{words(name)}|{words(location)}"
 
 
 class Client(Base, SoftDeleteMixin):
@@ -69,6 +125,38 @@ class Client(Base, SoftDeleteMixin):
         JSON, nullable=True
     )  # Platform recommendations from platform_strategy research tool (e.g., ["linkedin", "twitter", "blog"])
     notes = Column(Text, nullable=True)  # BUGS #337: the operator's free-text "Custom Notes"
+    # BUGS #359: the client's own Google Maps listing, confirmed by an operator. The
+    # Business Report reads reviews only from this listing; it never picks one itself.
+    # status: "confirmed" (place id set) or "no_listing" (the business has none).
+    google_place_id = Column(String(255), nullable=True)
+    google_listing_name = Column(String(255), nullable=True)
+    google_listing_address = Column(String(500), nullable=True)
+    google_listing_status = Column(String(20), nullable=True)
+    google_listing_confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    google_listing_confirmed_by = Column(Text, nullable=True)  # user id
+    # subject_key(name, location) of the profile the choice was made for. A report on
+    # any other name or location uses no reviews, whatever order edits land in.
+    google_listing_subject = Column(Text, nullable=True)
+
+    @property
+    def google_listing(self) -> Optional[Dict[str, Any]]:
+        """The confirmed Google listing as the API returns it, or None (BUGS #359).
+
+        None unless the choice was made for the profile's current name and location:
+        that is when a Business Report uses it, so the dashboard never shows a
+        listing as confirmed when reports would skip it.
+        """
+        if self.google_listing_status not in ("confirmed", "no_listing"):
+            return None
+        if self.google_listing_subject != subject_key(self.name, self.location):
+            return None
+        return {
+            "status": self.google_listing_status,
+            "place_id": self.google_place_id,
+            "name": self.google_listing_name,
+            "address": self.google_listing_address,
+            "confirmed_at": self.google_listing_confirmed_at,
+        }
 
     # Relationships (using fully qualified paths to avoid conflicts with Pydantic models in src.models)
     user = relationship("backend.models.user.User", foreign_keys=[user_id])  # TR-021: Client owner

@@ -27,6 +27,40 @@ export const PlatformSchema = z.enum([
 ]);
 export type Platform = z.infer<typeof PlatformSchema>;
 
+/**
+ * The client's operator-confirmed Google Maps listing (BUGS #359). The Business
+ * Report reads reviews only from this listing; `no_listing` records that the
+ * business has none.
+ */
+export const GoogleListingSchema = z.object({
+  status: z.enum(['confirmed', 'no_listing']),
+  placeId: z.string().nullish(),
+  name: z.string().nullish(),
+  address: z.string().nullish(),
+  confirmedAt: z.string().datetime({ offset: true }).nullish(),
+});
+export type GoogleListing = z.infer<typeof GoogleListingSchema>;
+
+/** One Google Maps listing an operator can confirm as the client's (BUGS #359). */
+export const GoogleListingCandidateSchema = z.object({
+  placeId: z.string(),
+  name: z.string(),
+  address: z.string().nullish(),
+  website: z.string().nullish(),
+  rating: z.number().nullish(),
+  reviewsCount: z.number().int().nullish(),
+  category: z.string().nullish(),
+  suggested: z.boolean(),
+});
+export type GoogleListingCandidate = z.infer<typeof GoogleListingCandidateSchema>;
+
+export const GoogleListingCandidatesSchema = z.object({
+  queryName: z.string(),
+  queryLocation: z.string(),
+  candidates: z.array(GoogleListingCandidateSchema),
+});
+export type GoogleListingCandidates = z.infer<typeof GoogleListingCandidatesSchema>;
+
 // Input schema that accepts both name and companyName from backend.
 // Exported so the API type-parity test can introspect its field set.
 export const ClientSchemaInput = z.object({
@@ -57,6 +91,7 @@ export const ClientSchemaInput = z.object({
   keyPhrases: z.array(z.string()).nullish(),
   recommendedPlatforms: z.array(z.string()).nullish(),
   notes: z.string().nullish(), // BUGS #337: Custom Notes
+  googleListing: GoogleListingSchema.nullish(), // BUGS #359: confirmed Google listing
   createdAt: z.string().datetime({ offset: true }),
 });
 
@@ -88,6 +123,7 @@ const ClientSchemaOutput = z.object({
   keyPhrases: z.array(z.string()).nullish(),
   recommendedPlatforms: z.array(z.string()).nullish(),
   notes: z.string().nullish(), // BUGS #337: Custom Notes
+  googleListing: GoogleListingSchema.nullish(), // BUGS #359: confirmed Google listing
   createdAt: z.string().datetime({ offset: true }),
 });
 

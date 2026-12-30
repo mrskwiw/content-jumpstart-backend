@@ -78,6 +78,7 @@ from backend.services.research_context_builder import invalidate_cache  # noqa: 
 
 # Absolute imports (backend.models) cause circular dependencies in production
 from backend.models import Project, Client  # noqa: E402
+from backend.models.client import subject_key  # noqa: E402
 from backend.services import crud  # noqa: E402
 from backend.schemas.research_schemas import (  # noqa: E402
     FAILED_RUN_PREFIX,
@@ -1476,6 +1477,36 @@ class ResearchService:
             # execute_research_tool can detect missing location and block the run.
             location = (params.get("location") or client.location or "").strip()
             inputs["location"] = location
+
+            # Bug #359: reviews come only from the listing an operator confirmed for
+            # this client. Always taken from the client record, never from the
+            # request, so a caller can't point the report at another business.
+            listing_status = getattr(client, "google_listing_status", None)
+            confirmed_for = getattr(client, "google_listing_subject", None)
+            profile_subject = subject_key(client.name, client.location)
+            listing: Dict[str, Any] = {
+                "google_listing_status": None,
+                "google_place_id": None,
+                "google_listing_name": None,
+                "google_listing_address": None,
+            }
+            if subject_key(company_name, location) != profile_subject:
+                # A report on another name or location than the profile: listings are
+                # confirmed for the profile's business only, so this one may be another
+                # business or branch. The fix is to run with the profile's subject.
+                listing["google_listing_status"] = "other_subject"
+            elif listing_status and confirmed_for == profile_subject:
+                # Confirmed for exactly this business (the stored subject is checked,
+                # so no ordering of profile edits and saves can move a listing).
+                listing = {
+                    "google_listing_status": listing_status,
+                    "google_place_id": getattr(client, "google_place_id", None),
+                    "google_listing_name": getattr(client, "google_listing_name", None),
+                    "google_listing_address": getattr(client, "google_listing_address", None),
+                }
+            # Otherwise never confirmed, or confirmed for a profile that has since
+            # moved: not confirmed, as the dashboard shows it; the fix is to confirm.
+            inputs.update(listing)
 
         elif tool_name in ("content_calendar", "content_calendar_strategy"):
             # Content calendar strategy needs primary platforms

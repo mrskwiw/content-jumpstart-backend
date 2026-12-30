@@ -17,6 +17,7 @@ from backend.schemas import (
 )
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm.attributes import flag_modified
 from backend.utils.query_cache import (
     cache_short,
     cache_medium,
@@ -32,6 +33,7 @@ from backend.models import (
     ResearchResult,
     User,
 )
+from backend.models.client import GOOGLE_LISTING_COLUMNS, same_subject
 
 
 # ==================== Cursor Pagination Utilities ====================
@@ -458,8 +460,24 @@ def update_client(db: Session, client_id: str, client_update: ClientUpdate) -> O
     update_data = client_update.model_dump(exclude_unset=True)
     print(f"[UPDATE] Update fields: {list(update_data.keys())}")
 
+    # BUGS #359: a confirmed Google listing belongs to the name and location it was
+    # confirmed for. If either now names another business or branch, forget the
+    # listing in this same commit, so no report reads the old one's reviews.
+    subject_changed = any(
+        field in update_data and not same_subject(update_data[field], getattr(db_client, field))
+        for field in ("name", "location")
+    )
+
     for key, value in update_data.items():
         setattr(db_client, key, value)
+
+    if subject_changed:
+        # Flag every column written, even if it loaded as None: a listing confirmed
+        # while this edit was in flight must be cleared by this same commit too.
+        for column in GOOGLE_LISTING_COLUMNS:
+            setattr(db_client, column, None)
+            flag_modified(db_client, column)
+        print(f"[UPDATE] Name or location changed: cleared the Google listing for {client_id}")
 
     try:
         db.commit()

@@ -1,5 +1,5 @@
 {
-  "current_version": 14,
+  "current_version": 15,
   "version_migrations": {
     "1": {
       "description": "Add file_size_bytes to deliverables table",
@@ -264,6 +264,55 @@
         "add_columns": [
           {
             "name": "notes",
+            "type": "TEXT",
+            "nullable": true,
+            "default": null
+          }
+        ]
+      }
+    },
+    "15": {
+      "description": "BUGS #359: the client's operator-confirmed Google Maps listing. The Business Report reads reviews only from google_place_id (status 'confirmed'); 'no_listing' records that the business has none. google_listing_subject is the profile name and location the choice was made for; a report on any other subject uses no reviews. Set by PUT/DELETE /api/clients/{id}/google-listing; cleared by client anonymisation. Nullable columns, added on boot to an existing clients table (ensure_media_visual_columns) and in schema.sql via ADD COLUMN IF NOT EXISTS.",
+      "clients": {
+        "add_columns": [
+          {
+            "name": "google_place_id",
+            "type": "VARCHAR",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_name",
+            "type": "VARCHAR",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_address",
+            "type": "VARCHAR",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_status",
+            "type": "VARCHAR",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_confirmed_at",
+            "type": "TIMESTAMP WITH TIME ZONE",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_confirmed_by",
+            "type": "TEXT",
+            "nullable": true,
+            "default": null
+          },
+          {
+            "name": "google_listing_subject",
             "type": "TEXT",
             "nullable": true,
             "default": null

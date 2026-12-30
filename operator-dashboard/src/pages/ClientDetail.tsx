@@ -51,6 +51,7 @@ import { getApiErrorMessage } from '@/utils/apiError';
 import { getHttpStatus } from '@/api/errors';
 import { useRestoreClient } from '@/hooks/useRestoreClient';
 import { toast } from 'sonner';
+import { GoogleListingPicker } from '@/components/clients/GoogleListingPicker';
 import { failureMessage } from '@/utils/mutationError';
 
 type TabType = 'overview' | 'projects' | 'research' | 'stories' | 'content' | 'deliverables' | 'billing' | 'communication';
@@ -749,6 +750,12 @@ export default function ClientDetail() {
               </div>
 
             </div>
+
+            {/* BUGS #359: the listing the Business Report reads reviews from */}
+            <GoogleListingPicker
+              clientId={client.id}
+              listing={client.googleListing}
+            />
 
             {/* Custom Notes */}
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
