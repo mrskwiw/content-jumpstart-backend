@@ -245,11 +245,17 @@ def _config_value(db: Session, key: str, *, lock: bool = False) -> Optional[str]
     return None if row is None else str(row.value)
 
 
-def _set_config(db: Session, key: str, value: Optional[str]) -> None:
-    """Upsert (or, for None, delete) a plain instance-config row; no commit."""
+def _set_config(db: Session, key: str, value: Optional[str], *, create_only: bool = False) -> None:
+    """Upsert (or, for None, delete) a plain instance-config row; no commit.
+
+    ``create_only`` inserts only if the row is missing and never overwrites one,
+    including one a concurrent transaction created first.
+    """
     from backend.models import InstanceConfig
 
     row = db.query(InstanceConfig).filter(InstanceConfig.key == key).first()
+    if create_only and row is not None:
+        return
     if value is None:
         if row is not None:
             db.delete(row)
@@ -263,6 +269,8 @@ def _set_config(db: Session, key: str, value: Optional[str]) -> None:
             with db.begin_nested():
                 db.add(InstanceConfig(key=key, value=value, is_encrypted=False))
         except IntegrityError:
+            if create_only:
+                return  # the winner's row (and whatever it holds) stays as is
             winner = db.query(InstanceConfig).filter(InstanceConfig.key == key).first()
             if winner is not None:
                 setattr(winner, "value", value)
@@ -286,7 +294,8 @@ def _locked_queue(db: Session) -> List[str]:
     deleted, so the lock always has a row to hold: two first writers can't both
     see "no queue" and overwrite each other (Codex review of c1d130e9)."""
     if _config_value(db, DELETE_QUEUE_KEY) is None:
-        _set_config(db, DELETE_QUEUE_KEY, "[]")  # race-safe create
+        # Race-safe create that never overwrites a queue another request made first.
+        _set_config(db, DELETE_QUEUE_KEY, "[]", create_only=True)
     return list(json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]"))
 
 

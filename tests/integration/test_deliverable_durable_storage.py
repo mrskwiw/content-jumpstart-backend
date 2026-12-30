@@ -995,3 +995,39 @@ def test_a_queue_without_the_flag_still_makes_the_wipe_sweep(db_session, tmp_pat
     db_session.commit()
     result = _close_and_erase(db_session, tmp_path)
     assert result["deliverable_sweep_pending"] is True
+
+
+# ── Codex review of ebe1bfc1 (round 5) ───────────────────────────────────────
+
+
+def test_losing_the_queue_create_race_keeps_the_winners_keys(db_session, store):
+    from backend.models import InstanceConfig
+
+    class MissesOnce:
+        def __init__(self, db):
+            self._db, self._missed = db, False
+
+        def query(self, *args):
+            if not self._missed:
+                self._missed = True
+                self._db.add(
+                    InstanceConfig(
+                        key=deliverable_files.DELETE_QUEUE_KEY,
+                        value='["deliverables/W/winner.docx"]',
+                        is_encrypted=False,
+                    )
+                )
+                self._db.flush()  # the winner's queue lands in the race window
+                return MagicMock(filter=lambda *a: MagicMock(first=lambda: None))
+            return self._db.query(*args)
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+    deliverable_files._set_config(
+        MissesOnce(db_session), deliverable_files.DELETE_QUEUE_KEY, "[]", create_only=True
+    )
+    deliverable_files.queue_deletes(db_session, ["deliverables/L/loser.docx"])
+    db_session.commit()
+    queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
+    assert json.loads(queued) == ["deliverables/L/loser.docx", "deliverables/W/winner.docx"]
