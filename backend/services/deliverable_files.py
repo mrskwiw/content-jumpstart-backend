@@ -254,8 +254,18 @@ def _set_config(db: Session, key: str, value: Optional[str]) -> None:
         if row is not None:
             db.delete(row)
     elif row is None:
-        db.add(InstanceConfig(key=key, value=value, is_encrypted=False))
-        db.flush()  # sessions here may not autoflush: the next read must see it
+        from sqlalchemy.exc import IntegrityError
+
+        try:
+            # A savepoint, so losing a create race to another transaction (two
+            # first exports at once) doesn't fail this one; flushed because these
+            # sessions may not autoflush and the next read must see it.
+            with db.begin_nested():
+                db.add(InstanceConfig(key=key, value=value, is_encrypted=False))
+        except IntegrityError:
+            winner = db.query(InstanceConfig).filter(InstanceConfig.key == key).first()
+            if winner is not None:
+                setattr(winner, "value", value)
     else:
         setattr(row, "value", value)
 
@@ -275,16 +285,8 @@ def _locked_queue(db: Session) -> List[str]:
     """The delete queue, row-locked. The row is created once (empty) and never
     deleted, so the lock always has a row to hold: two first writers can't both
     see "no queue" and overwrite each other (Codex review of c1d130e9)."""
-    from sqlalchemy.exc import IntegrityError
-
-    from backend.models import InstanceConfig
-
     if _config_value(db, DELETE_QUEUE_KEY) is None:
-        try:
-            with db.begin_nested():
-                db.add(InstanceConfig(key=DELETE_QUEUE_KEY, value="[]", is_encrypted=False))
-        except IntegrityError:
-            pass  # another transaction created it first
+        _set_config(db, DELETE_QUEUE_KEY, "[]")  # race-safe create
     return list(json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]"))
 
 
@@ -318,6 +320,11 @@ def drain_delete_queue(db: Session) -> Optional[dict]:
     _set_config(db, DELETE_QUEUE_KEY, json.dumps(remaining))
     db.commit()
     return {"deleted": len(deleted), "pending": len(remaining)}
+
+
+def queue_pending(db: Session) -> bool:
+    """True when durable deletes are queued."""
+    return bool(json.loads(_config_value(db, DELETE_QUEUE_KEY) or "[]"))
 
 
 def clear_delete_queue(db: Session) -> None:
@@ -359,6 +366,8 @@ def discard(file_path: Optional[Path], db: Optional[Session] = None) -> None:
     except ValueError:
         return
     file_path.unlink(missing_ok=True)
+    if durable_storage() is None:
+        return  # local-only instance: the upload never happened, nothing to queue
     failed = delete_durable([storage_key(rel)])
     if not failed:
         return

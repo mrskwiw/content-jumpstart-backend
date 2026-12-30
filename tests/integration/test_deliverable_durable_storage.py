@@ -932,3 +932,66 @@ def test_the_second_owner_of_a_shared_file_deletes_it(
     second = client.delete(f"/api/clients/{other.id}?force=true", headers=test_user_headers)
     assert second.status_code in (200, 204), second.text
     assert store.objects == {}
+
+
+# ── Codex review of 19fb8aa7 (round 4) ───────────────────────────────────────
+
+
+def test_a_local_only_discard_queues_nothing_and_sets_no_flag(outputs_dir, db_session, no_store):
+    (outputs_dir / "Acme").mkdir()
+    (outputs_dir / "Acme" / "p.csv").write_bytes(b"x")
+    deliverable_files.discard(Path("data/outputs/Acme/p.csv"), db_session)
+    assert not (outputs_dir / "Acme" / "p.csv").exists()
+    assert deliverable_files.queue_pending(db_session) is False
+    assert deliverable_files.storage_used(db_session) is False
+
+
+def test_losing_the_flag_create_race_reuses_the_winners_row(db_session):
+    """Two first exports at once: the second insert conflicts and must not fail."""
+    from backend.models import InstanceConfig
+
+    class MissesOnce:
+        """The session, except the first config lookup misses (the race window)."""
+
+        def __init__(self, db):
+            self._db, self._missed = db, False
+
+        def query(self, *args):
+            q = self._db.query(*args)
+            if not self._missed:
+                self._missed = True
+                self._db.add(
+                    InstanceConfig(
+                        key=deliverable_files.USED_FLAG_KEY, value="true", is_encrypted=False
+                    )
+                )
+                self._db.flush()  # the winner's row lands now
+                return MagicMock(filter=lambda *a: MagicMock(first=lambda: None))
+            return q
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+    deliverable_files._set_config(MissesOnce(db_session), deliverable_files.USED_FLAG_KEY, "true")
+    db_session.commit()
+    rows = db_session.query(InstanceConfig).filter(
+        InstanceConfig.key == deliverable_files.USED_FLAG_KEY
+    )
+    assert [r.value for r in rows] == ["true"]
+
+
+def test_a_queue_without_the_flag_still_makes_the_wipe_sweep(db_session, tmp_path, no_store):
+    """A queue seeded by an older build (no flag) is not silently dropped by erase."""
+    from backend.models import InstanceConfig
+
+    _workspace(db_session)
+    db_session.add(
+        InstanceConfig(
+            key=deliverable_files.DELETE_QUEUE_KEY,
+            value='["deliverables/acme/old.docx"]',
+            is_encrypted=False,
+        )
+    )
+    db_session.commit()
+    result = _close_and_erase(db_session, tmp_path)
+    assert result["deliverable_sweep_pending"] is True

@@ -719,9 +719,13 @@ def _erase(
         keys, local = _file_targets(db, outputs_dir)
         # Durable deliverable copies are swept by prefix after the rows are gone, so
         # copies whose row was already deleted (or never written) go too.
-        from backend.services.deliverable_files import clear_delete_queue, storage_used
+        from backend.services.deliverable_files import (
+            clear_delete_queue,
+            queue_pending,
+            storage_used,
+        )
 
-        sweep = storage_used(db)
+        sweep = storage_used(db) or queue_pending(db)
         clear_delete_queue(db)
         deleted = {t: _delete_rows(db, t) for t in present}
         db.query(InstanceConfig).filter(InstanceConfig.is_encrypted.is_(True)).delete(
