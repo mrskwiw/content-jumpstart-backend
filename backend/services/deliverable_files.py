@@ -240,7 +240,9 @@ def _config_value(db: Session, key: str, *, lock: bool = False) -> Optional[str]
 
     query = db.query(InstanceConfig).filter(InstanceConfig.key == key)
     if lock:
-        query = query.with_for_update()
+        # populate_existing: a row this session already loaded is re-read, not
+        # served from the identity map with values from before the lock.
+        query = query.with_for_update().populate_existing()
     row = query.first()
     return None if row is None else str(row.value)
 

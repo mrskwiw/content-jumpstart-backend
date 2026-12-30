@@ -1085,3 +1085,30 @@ def test_concurrent_enqueues_on_file_sqlite_keep_both_keys(tmp_path):
         queued = json.loads(real(s, deliverable_files.DELETE_QUEUE_KEY))
     assert queued == ["deliverables/a.docx", "deliverables/b.docx", "deliverables/seed.docx"]
     engine.dispose()
+
+
+def test_a_reused_session_re_reads_the_queue_after_locking(tmp_path):
+    """Codex round 7: a session that already loaded the queue must not write back stale keys."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.models import InstanceConfig
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'q.db'}")
+    InstanceConfig.__table__.create(engine)
+    make = sessionmaker(bind=engine)
+    reused = make()
+    deliverable_files.queue_deletes(reused, ["deliverables/a.docx"])
+    reused.commit()
+    reused.query(InstanceConfig).all()  # loaded, and kept: no commit expires it
+
+    with make() as other:  # another request queues a key
+        deliverable_files.queue_deletes(other, ["deliverables/b.docx"])
+        other.commit()
+
+    deliverable_files.queue_deletes(reused, ["deliverables/c.docx"])
+    reused.commit()
+    queued = json.loads(deliverable_files._config_value(reused, deliverable_files.DELETE_QUEUE_KEY))
+    assert queued == ["deliverables/a.docx", "deliverables/b.docx", "deliverables/c.docx"]
+    reused.close()
+    engine.dispose()
