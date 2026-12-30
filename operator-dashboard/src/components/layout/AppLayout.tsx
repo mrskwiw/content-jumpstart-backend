@@ -167,15 +167,17 @@ export default function AppLayout() {
 
   // The drawer is md:hidden. Close it when the window widens past the breakpoint
   // (rotation, resize), or an invisible modal would keep blocking the page.
+  // Listens only while the drawer is open, so a resize with it closed can't leave
+  // a stale close reason behind for the next dismissal.
   useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
+    if (!mobileNavOpen || typeof window.matchMedia !== 'function') return;
     const desktop = window.matchMedia('(min-width: 768px)');
     const onChange = (event: MediaQueryListEvent) => {
       if (event.matches) closeDrawerToContent();
     };
     desktop.addEventListener('change', onChange);
     return () => desktop.removeEventListener('change', onChange);
-  }, []);
+  }, [mobileNavOpen]);
 
   // After a client-side route change keyboard focus would otherwise fall to <body>
   // (the clicked control unmounts). Move it to <main> so Tab continues from the content.
@@ -224,7 +226,10 @@ export default function AppLayout() {
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => setMobileNavOpen(true)}
+              onClick={() => {
+                focusMainOnClose.current = false; // a fresh open starts as a plain dismissal
+                setMobileNavOpen(true);
+              }}
               aria-label="Open navigation menu"
               aria-expanded={mobileNavOpen}
               aria-controls="mobile-nav"

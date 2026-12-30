@@ -140,3 +140,36 @@ describe('AppLayout phone navigation: Buy Credits', () => {
     window.history.pushState({}, '', '/');
   });
 });
+
+/** Codex review of 86e13c87. */
+describe('AppLayout phone navigation: resize while closed', () => {
+  it('a breakpoint change with the drawer closed does not change where Escape sends focus', async () => {
+    const listeners: Array<(e: MediaQueryListEvent) => void> = [];
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => {
+        if (query === '(min-width: 768px)') listeners.push(cb);
+      },
+      removeEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => {
+        const i = listeners.indexOf(cb);
+        if (i >= 0) listeners.splice(i, 1);
+      },
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderWithProviders(<AppLayout />);
+      // Widen and narrow while the drawer is closed.
+      act(() => listeners.forEach((cb) => cb({ matches: true } as MediaQueryListEvent)));
+      act(() => listeners.forEach((cb) => cb({ matches: false } as MediaQueryListEvent)));
+      const open = screen.getByRole('button', { name: 'Open navigation menu' });
+      open.focus();
+      fireEvent.click(open);
+      fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(open);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});
