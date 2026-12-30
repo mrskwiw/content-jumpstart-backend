@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { usePreferences, useAutoRefreshInterval } from '@/hooks/usePreferences';
 import { shouldRetryQuery } from '@/providers/queryClient';
 import { AccessibleOverlay } from '@/components/ui/AccessibleOverlay';
+import { onMediaQueryChange } from '@/utils/mediaQuery';
 
 const navItems = [
   { to: '/dashboard', label: 'Overview', icon: PanelsTopLeft, end: true },
@@ -52,9 +53,7 @@ function isDesktopNow(): boolean {
 /** Subscribe to breakpoint changes (useSyncExternalStore). */
 function subscribeDesktop(onChange: () => void): () => void {
   if (typeof window.matchMedia !== 'function') return () => undefined;
-  const query = window.matchMedia(DESKTOP_QUERY);
-  query.addEventListener('change', onChange);
-  return () => query.removeEventListener('change', onChange);
+  return onMediaQueryChange(window.matchMedia(DESKTOP_QUERY), onChange);
 }
 
 const NAV_BOX =
