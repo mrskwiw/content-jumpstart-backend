@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.models import Client, User
 from backend.utils.http_rate_limiter import standard_limiter, READ_LIMIT, WRITE_LIMIT
+from backend.utils.logger import logger
 
 router = APIRouter()
 
@@ -195,6 +196,29 @@ async def delete_client(
             detail=f"Client has {len(projects)} associated project(s). Use force=true to delete all related data.",
         )
 
+    # BUGS #344: the deliverable rows go below; queue their durable copies' keys in
+    # this same transaction, so a copy can never outlive its row untracked.
+    from sqlalchemy import or_
+
+    from backend.services import deliverable_files
+
+    project_ids = [p.id for p in projects]
+    doc_paths = [
+        str(path)
+        for fmt, path in db.query(Deliverable.format, Deliverable.path)
+        .filter(or_(Deliverable.client_id == client_id, Deliverable.project_id.in_(project_ids)))
+        .all()
+        if path and (fmt or "").lower() not in deliverable_files.MEDIA_DELIVERABLE_FORMATS
+    ]
+    durable_keys = []
+    for path in doc_paths:
+        try:
+            durable_keys.append(deliverable_files.storage_key(path))
+        except ValueError:
+            logger.warning("Skipping unusable deliverable path %r", path)
+    if durable_keys and deliverable_files.storage_used(db):
+        deliverable_files.queue_deletes(db, durable_keys)
+
     if projects:
         for project in projects:
             project_id = project.id
@@ -294,6 +318,19 @@ async def delete_client(
 
     db.delete(client)
     db.commit()
+
+    # Delete the queued durable copies now; any that fail stay queued and the
+    # hourly loop retries them (account_erasure._tick).
+    try:
+        deliverable_files.drain_delete_queue(db)
+    except Exception:  # noqa: BLE001 - the queue is committed; the hourly loop retries
+        db.rollback()
+        logger.exception("Deliverable copy deletes for client %s left queued", client_id)
+    for path in doc_paths:
+        try:
+            deliverable_files.local_path(path).unlink(missing_ok=True)
+        except (ValueError, OSError):
+            pass  # a cache file; never more than that
 
     log_action(
         db,

@@ -19,6 +19,7 @@ import logging
 import os
 from dataclasses import dataclass
 from typing import List, Optional
+from urllib.parse import quote
 
 from backend.services.distribution.net_guard import safe_stream_get
 from backend.services.media.providers import dry_run_enabled
@@ -61,6 +62,16 @@ class MediaStorage:
         """Read an object; None if it doesn't exist. Raises StorageError otherwise."""
         raise NotImplementedError
 
+    def list_keys(self, prefix: str) -> List[str]:  # pragma: no cover
+        """Every object key under ``prefix`` (recursive). Raises StorageError."""
+        raise NotImplementedError
+
+
+def _url_key(key: str) -> str:
+    """A key as a URL path: each part percent-encoded, so '#', '?' or '%' in a
+    client or project name can't truncate it or change its meaning (BUGS #344)."""
+    return quote(key, safe="/")
+
 
 class StubStorage(MediaStorage):
     """No-network backend for dry-run/tests. Echoes deterministic stub URLs."""
@@ -82,6 +93,9 @@ class StubStorage(MediaStorage):
 
     def get_bytes(self, key: str) -> Optional[bytes]:
         return None  # dry-run never stores bytes
+
+    def list_keys(self, prefix: str) -> List[str]:
+        return []  # nothing was ever stored
 
 
 class SupabaseStorage(MediaStorage):
@@ -106,7 +120,7 @@ class SupabaseStorage(MediaStorage):
         import requests
 
         resp = requests.post(
-            f"{self.base}/storage/v1/object/{self.bucket}/{key}",
+            f"{self.base}/storage/v1/object/{self.bucket}/{_url_key(key)}",
             headers={**self._auth(), "Content-Type": mime, "x-upsert": "true"},
             data=data,
             timeout=_HTTP_TIMEOUT,
@@ -131,7 +145,7 @@ class SupabaseStorage(MediaStorage):
         import requests
 
         resp = requests.post(
-            f"{self.base}/storage/v1/object/sign/{self.bucket}/{key}",
+            f"{self.base}/storage/v1/object/sign/{self.bucket}/{_url_key(key)}",
             headers={**self._auth(), "Content-Type": "application/json"},
             json={"expiresIn": expires_s},
             timeout=(5, 30),
@@ -173,7 +187,7 @@ class SupabaseStorage(MediaStorage):
 
         try:
             resp = requests.get(
-                f"{self.base}/storage/v1/object/{self.bucket}/{key}",
+                f"{self.base}/storage/v1/object/{self.bucket}/{_url_key(key)}",
                 headers=self._auth(),
                 timeout=_HTTP_TIMEOUT,
             )
@@ -186,6 +200,43 @@ class SupabaseStorage(MediaStorage):
         if resp.status_code >= 400:
             raise StorageError(f"Supabase read {resp.status_code}: {resp.text[:300]}")
         return bytes(resp.content)
+
+    def list_keys(self, prefix: str) -> List[str]:
+        """Every object key under ``prefix``, walking folders (Storage ``object/list``).
+
+        The list API returns one level at a time: entries with an ``id`` are objects,
+        entries without one are folders to descend into. Pages of 1,000.
+        """
+        import requests
+
+        keys: List[str] = []
+        folders = [prefix.rstrip("/")]
+        while folders:
+            folder = folders.pop()
+            offset = 0
+            while True:
+                try:
+                    resp = requests.post(
+                        f"{self.base}/storage/v1/object/list/{self.bucket}",
+                        headers={**self._auth(), "Content-Type": "application/json"},
+                        json={"prefix": folder, "limit": 1000, "offset": offset},
+                        timeout=(5, 60),
+                    )
+                except requests.RequestException as exc:
+                    raise StorageError(f"Supabase list failed: {exc}") from exc
+                if resp.status_code >= 400:
+                    raise StorageError(f"Supabase list {resp.status_code}: {resp.text[:300]}")
+                entries = resp.json() or []
+                for entry in entries:
+                    path = f"{folder}/{entry['name']}" if folder else entry["name"]
+                    if entry.get("id"):
+                        keys.append(path)
+                    else:
+                        folders.append(path)
+                if len(entries) < 1000:
+                    break
+                offset += len(entries)
+        return keys
 
 
 def signed_url_for(key: str, *, expires_s: int = 3600) -> str:

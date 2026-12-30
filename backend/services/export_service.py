@@ -447,8 +447,18 @@ async def generate_export_file(
         StorageError: The durable upload failed; the local file is removed, so a
             deliverable is never recorded that would vanish at the next redeploy.
     """
-    from backend.services.deliverable_files import persist
+    import asyncio
+    import uuid
+
+    from backend.services.deliverable_files import mark_storage_used, persist
     from backend.services.media.storage import StorageError
+
+    # A unique name per export: two exports of same-named projects in the same
+    # second used to share one path (and so one file, locally and durably).
+    rel_in = Path(relative_path)
+    relative_path = rel_in.with_name(
+        f"{rel_in.stem}_{uuid.uuid4().hex[:8]}{rel_in.suffix}"
+    ).as_posix()
 
     file_path, file_size = await _write_export_file(
         posts,
@@ -464,11 +474,16 @@ async def generate_export_file(
     # The writer may change the extension (e.g. python-docx absent -> .txt).
     rel = file_path.resolve().relative_to(Path("data/outputs").resolve()).as_posix()
     try:
-        persist(file_path, rel)
+        # Blocking HTTP: off the event loop, so a slow upload can't stall other requests.
+        stored = await asyncio.to_thread(persist, file_path, rel)
     except StorageError:
         logger.exception("Durable copy of export %s failed; not keeping it", rel)
         file_path.unlink(missing_ok=True)
         raise
+    if stored and db is not None:
+        # Committed by the caller with the deliverable row: from now on the
+        # workspace wipe sweeps durable copies even if credentials go missing.
+        mark_storage_used(db)
     return file_path, file_size
 
 

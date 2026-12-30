@@ -5,6 +5,7 @@ from typing import List, Optional, cast
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from backend.middleware.auth_dependency import get_current_user
 from backend.services.project_status import advance_project_status
@@ -181,8 +182,11 @@ async def download_deliverable(
     from backend.services.media.storage import StorageError as _StorageError
 
     try:
-        file_path = ensure_local(
-            str(deliverable.path), written_at=cast(Optional[datetime], deliverable.created_at)
+        # Blocking HTTP on a cold cache: run it off the event loop.
+        file_path = await run_in_threadpool(
+            ensure_local,
+            str(deliverable.path),
+            written_at=cast(Optional[datetime], deliverable.created_at),
         )
     except ValueError as e:
         # Path escapes data/outputs or has illegal parts.
@@ -247,7 +251,8 @@ async def get_deliverable_details_endpoint(
     to display comprehensive information about a deliverable.
     """
     # TR-021: deliverable already verified by dependency
-    details = get_deliverable_details(db, deliverable_id)
+    # May restore the file from durable storage (blocking HTTP): off the event loop.
+    details = await run_in_threadpool(get_deliverable_details, db, deliverable_id)
     if not details:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deliverable not found")
     return details
@@ -286,6 +291,7 @@ async def generate_research_report(
     research_project = crud.get_or_create_research_project(db, client_id, current_user.id)
 
     # Generate research-only report (no posts, research context only)
+    exported_file = None  # BUGS #344: discarded if the deliverable row is not recorded
     try:
         from datetime import datetime as _dt
 
@@ -303,6 +309,7 @@ async def generate_research_report(
             is_research_only=True,
             db=db,
         )
+        exported_file = file_path
 
         # Store the ACTUAL path/format — export_service may fall back (e.g. python-docx
         # absent → .txt) and return a different extension than what was requested.
@@ -321,6 +328,7 @@ async def generate_research_report(
         )
         db.add(deliverable)
         db.commit()
+        exported_file = None  # recorded: never discard it now
         db.refresh(deliverable)
 
         logger.info(f"Generated research report for client {client_id}: {file_path}")
@@ -333,6 +341,10 @@ async def generate_research_report(
 
     except Exception:
         logger.exception("Failed to generate research report for client %s", client_id)
+        from backend.services.deliverable_files import discard
+
+        db.rollback()
+        discard(exported_file)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to generate the research report. Please try again.",

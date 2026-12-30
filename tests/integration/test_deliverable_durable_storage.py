@@ -53,6 +53,11 @@ class MemoryStore(MediaStorage):
             raise StorageError("Supabase read 503")
         return self.objects.get(key)
 
+    def list_keys(self, prefix):
+        if self.fail_get:
+            raise StorageError("Supabase list 503")
+        return [k for k in self.objects if k.startswith(prefix.rstrip("/") + "/")]
+
     def delete_objects(self, keys):
         for key in keys:
             if key not in self.fail_delete:
@@ -205,7 +210,51 @@ def test_an_export_is_stored_durably(outputs_dir, store):
         )
     )
     assert path.is_file() and size == path.stat().st_size
-    assert store.objects["deliverables/Acme/posts.csv"] == path.read_bytes()
+    assert path.name.startswith("posts_") and path.suffix == ".csv"
+    rel = path.relative_to(Path("data/outputs")).as_posix()
+    assert store.objects[f"deliverables/{rel}"] == path.read_bytes()
+
+
+def test_two_exports_of_the_same_name_never_share_a_file(outputs_dir, store):
+    """Same-named projects exporting in the same second used to overwrite each other."""
+    from backend.services.export_service import generate_export_file
+
+    def export():
+        return asyncio.run(
+            generate_export_file(
+                posts=[],
+                client=SimpleNamespace(name="Acme"),
+                project=None,
+                format="csv",
+                relative_path="Acme/Acme_20261229_120000_deliverable.csv",
+            )
+        )
+
+    first, _ = export()
+    second, _ = export()
+    assert first != second and first.is_file() and second.is_file()
+    assert len(store.objects) == 2
+
+
+def test_an_export_with_a_session_marks_the_instance_as_storing(
+    outputs_dir, store, db_session, monkeypatch
+):
+    from backend.services.export_service import generate_export_file
+
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: store)
+    asyncio.run(
+        generate_export_file(
+            posts=[],
+            client=SimpleNamespace(name="Acme"),
+            project=None,
+            format="csv",
+            relative_path="Acme/p.csv",
+            db=db_session,
+        )
+    )
+    db_session.commit()
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: None)  # creds gone
+    assert deliverable_files.storage_used(db_session) is True
 
 
 def test_a_failed_upload_fails_the_export_and_keeps_no_file(outputs_dir, monkeypatch):
@@ -476,25 +525,69 @@ def _close_and_erase(db, tmp_path):
     )
 
 
-def test_the_wipe_erases_durable_copies_and_retries_failures(db_session, tmp_path, store):
+def test_the_wipe_sweeps_every_copy_and_retries_failures(db_session, tmp_path, store):
     _workspace(db_session)
     store.objects["deliverables/acme/a.docx"] = b"a"
     store.objects["deliverables/acme/b.pdf"] = b"b"
+    store.objects["deliverables/gone-client/orphan.txt"] = b"row already deleted"
+    store.objects["media/u/j/v.mp4"] = b"not a deliverable"
     store.fail_delete = {"deliverables/acme/b.pdf"}
 
     result = _close_and_erase(db_session, tmp_path)
 
-    assert result["deliverable_objects_deleted"] == 1
-    assert result["pending_deliverable_keys"] == ["deliverables/acme/b.pdf"]
-    assert "deliverables/acme/a.docx" not in store.objects
+    assert result["deliverable_objects_deleted"] == 2
+    assert result["deliverable_sweep_pending"] is True
+    assert set(store.objects) == {"deliverables/acme/b.pdf", "media/u/j/v.mp4"}
 
     store.fail_delete = set()
     retried = workspace_wipe.retry_pending_file_purge(db_session, storage=_MediaStore())
     assert retried is not None
-    assert retried["deliverable_objects_deleted"] == 2
-    assert retried["pending_deliverable_keys"] == []
-    assert store.objects == {}
+    assert retried["deliverable_objects_deleted"] == 3
+    assert retried["deliverable_sweep_pending"] is False
+    assert set(store.objects) == {"media/u/j/v.mp4"}
     assert workspace_wipe.retry_pending_file_purge(db_session, storage=_MediaStore()) is None
+
+
+def test_erasure_without_credentials_keeps_the_sweep_pending(db_session, tmp_path, monkeypatch):
+    """Copies made under earlier credentials are still erased once they return."""
+    store = MemoryStore()
+    store.objects["deliverables/acme/a.docx"] = b"a"
+    _workspace(db_session)
+    deliverable_files.mark_storage_used(db_session)
+    db_session.commit()
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: None)
+
+    result = _close_and_erase(db_session, tmp_path)
+    assert result["deliverable_sweep_pending"] is True
+
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: store)
+    retried = workspace_wipe.retry_pending_file_purge(db_session, storage=_MediaStore())
+    assert retried["deliverable_sweep_pending"] is False and store.objects == {}
+
+
+def test_a_failed_listing_keeps_the_sweep_pending(monkeypatch):
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: MemoryStore(fail_get=True))
+    assert deliverable_files.sweep_all() == (0, False)
+
+
+def test_the_files_export_refuses_when_copies_exist_but_cannot_be_read(
+    db_session, tmp_path, monkeypatch
+):
+    _workspace(db_session)
+    deliverable_files.mark_storage_used(db_session)
+    db_session.commit()
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: None)
+    with pytest.raises(StorageError):
+        workspace_wipe.build_files_archive(db_session, storage=_MediaStore(), outputs_dir=tmp_path)
+
+
+def test_erasure_drops_the_delete_queue(db_session, tmp_path, store):
+    """Queued keys name clients; the sweep covers them, so the queue must go."""
+    _workspace(db_session)
+    deliverable_files.queue_deletes(db_session, ["deliverables/acme/x.docx"])
+    db_session.commit()
+    _close_and_erase(db_session, tmp_path)
+    assert deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY) is None
 
 
 def test_the_close_needs_the_files_export_when_only_durable_copies_exist(
@@ -525,6 +618,147 @@ def test_an_unusable_deliverable_path_is_skipped_by_the_wipe(db_session, tmp_pat
         "deliverables/acme/a.docx",
         "deliverables/acme/b.pdf",
     ]
+
+
+# ── client hard delete, discarded exports, the storage adapter ───────────────
+
+
+def test_a_client_hard_delete_deletes_its_copies_and_queues_failures(
+    client, db_session, test_user_headers, test_project, test_client, outputs_dir, store
+):
+    _deliverable(db_session, test_project.id, test_client.id, path="Acme/a.docx")
+    _deliverable(db_session, test_project.id, test_client.id, path="Acme/b.pdf", fmt="pdf")
+    _deliverable(db_session, test_project.id, test_client.id, path="media/u/j/v.mp4", fmt="video")
+    store.objects.update(
+        {"deliverables/Acme/a.docx": b"a", "deliverables/Acme/b.pdf": b"b", "media/u/j/v.mp4": b"v"}
+    )
+    store.fail_delete = {"deliverables/Acme/b.pdf"}
+    (outputs_dir / "Acme").mkdir()
+    (outputs_dir / "Acme" / "a.docx").write_bytes(b"a")
+
+    resp = client.delete(f"/api/clients/{test_client.id}?force=true", headers=test_user_headers)
+
+    assert resp.status_code in (200, 204), resp.text
+    assert set(store.objects) == {"deliverables/Acme/b.pdf", "media/u/j/v.mp4"}
+    assert not (outputs_dir / "Acme" / "a.docx").exists()
+    db_session.expire_all()
+    queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
+    assert json.loads(queued) == ["deliverables/Acme/b.pdf"]
+
+    store.fail_delete = set()  # the hourly loop's retry
+    assert deliverable_files.drain_delete_queue(db_session) == {"deleted": 1, "pending": 0}
+    assert set(store.objects) == {"media/u/j/v.mp4"}
+    assert deliverable_files.drain_delete_queue(db_session) is None
+
+
+def test_the_hourly_loop_drains_the_queue(db_session, store, monkeypatch):
+    from backend.services import account_erasure
+
+    store.objects["deliverables/Acme/a.docx"] = b"a"
+    deliverable_files.queue_deletes(db_session, ["deliverables/Acme/a.docx"])
+    db_session.commit()
+    monkeypatch.setattr(account_erasure, "SessionLocal", lambda: _NoClose(db_session))
+    account_erasure._tick()
+    assert store.objects == {}
+
+
+class _NoClose:
+    """The test's session, handed to code that closes what it opens."""
+
+    def __init__(self, db):
+        self._db = db
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def close(self):
+        pass
+
+
+def test_a_discarded_export_leaves_no_file_anywhere(outputs_dir, store):
+    f = outputs_dir / "Acme" / "p.csv"
+    f.parent.mkdir()
+    f.write_bytes(b"x")
+    store.objects["deliverables/Acme/p.csv"] = b"x"
+    deliverable_files.discard(Path("data/outputs/Acme/p.csv"))
+    assert not f.exists() and store.objects == {}
+    deliverable_files.discard(None)  # nothing exported yet: no-op
+    deliverable_files.discard(Path("/elsewhere/x.csv"))  # never outside data/outputs
+
+
+def test_a_failed_row_insert_discards_the_export(
+    client, db_session, test_user_headers, test_client, outputs_dir, store, monkeypatch
+):
+    """A research report whose deliverable row can't be saved leaves no copy behind."""
+    from backend.routers import deliverables as router
+
+    async def fake_export(**kwargs):
+        p = outputs_dir / "Acme" / "r.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"report")
+        store.objects["deliverables/Acme/r.md"] = b"report"
+        return p.resolve(), 6
+
+    monkeypatch.setattr(router, "generate_export_file", fake_export)
+    monkeypatch.setattr(router, "Deliverable", MagicMock(side_effect=RuntimeError("db down")))
+    resp = client.post(
+        "/api/deliverables/from-research",
+        params={"client_id": test_client.id, "tools": "business_report", "format": "md"},
+        headers=test_user_headers,
+    )
+    assert resp.status_code == 500
+    assert store.objects == {} and not (outputs_dir / "Acme" / "r.md").exists()
+
+
+def test_supabase_keys_are_percent_encoded_in_urls(monkeypatch):
+    """A '#' in a project name must not truncate the object key."""
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "k")  # pragma: allowlist secret
+    store = SupabaseStorage()
+    ok = SimpleNamespace(status_code=200, text="", content=b"x", json=lambda: {})
+    with (
+        patch("requests.post", return_value=ok) as post,
+        patch("requests.get", return_value=ok) as get,
+    ):
+        store.put_bytes(b"x", "deliverables/Launch#2/a b?.docx", "text/plain")
+        store.get_bytes("deliverables/Launch#2/a b?.docx")
+    assert post.call_args.args[0].endswith("/deliverables/Launch%232/a%20b%3F.docx")
+    assert get.call_args.args[0].endswith("/deliverables/Launch%232/a%20b%3F.docx")
+
+
+def test_supabase_listing_walks_folders_and_pages(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "k")  # pragma: allowlist secret
+    store = SupabaseStorage()
+    page1 = [{"name": f"f{i}.txt", "id": str(i)} for i in range(1000)]
+    pages = {
+        ("deliverables", 0): [{"name": "Acme", "id": None}],
+        ("deliverables/Acme", 0): page1,
+        ("deliverables/Acme", 1000): [{"name": "last.txt", "id": "x"}],
+    }
+
+    def fake_post(url, headers, json, timeout):
+        return SimpleNamespace(
+            status_code=200, text="", json=lambda: pages[(json["prefix"], json["offset"])]
+        )
+
+    with patch("requests.post", side_effect=fake_post):
+        keys = store.list_keys("deliverables")
+    assert len(keys) == 1001 and "deliverables/Acme/last.txt" in keys
+
+
+def test_supabase_listing_errors_raise(monkeypatch):
+    import requests
+
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "k")  # pragma: allowlist secret
+    store = SupabaseStorage()
+    with patch("requests.post", return_value=SimpleNamespace(status_code=500, text="boom")):
+        with pytest.raises(StorageError):
+            store.list_keys("deliverables")
+    with patch("requests.post", side_effect=requests.ConnectionError("down")):
+        with pytest.raises(StorageError):
+            store.list_keys("deliverables")
 
 
 def test_the_agent_tool_restores_a_wiped_file(

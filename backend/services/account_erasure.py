@@ -346,6 +346,12 @@ def _tick() -> None:
             retried = retry_pending_file_purge(db)
             if retried is not None:
                 logger.warning("workspace wipe file retry: %s", retried)
+            # Durable deliverable copies of hard-deleted clients (BUGS #344).
+            from backend.services.deliverable_files import drain_delete_queue
+
+            drained = drain_delete_queue(db)
+            if drained is not None:
+                logger.warning("deliverable copy delete retry: %s", drained)
         except Exception:  # noqa: BLE001 - logged; the next pass retries
             db.rollback()
             logger.exception("workspace erasure pass failed")

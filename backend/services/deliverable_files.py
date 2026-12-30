@@ -16,10 +16,18 @@ optionally ``DELIVERABLE_STORAGE_BUCKET`` (default: ``MEDIA_STORAGE_BUCKET``,
 else ``media``). The bucket is created (private) on first use if it is missing.
 Without the two Supabase variables, files stay local-only, as before, and every
 export logs a warning that they will not survive a redeploy.
+
+Erasure never depends on the current credentials: the first durable upload sets
+the ``deliverable_storage_used`` instance flag, and from then on the workspace
+wipe sweeps every object under ``deliverables/`` (also catching copies whose row
+is gone), keeping the sweep pending until it succeeds. A client hard delete
+queues its copies' keys in the same transaction as the row deletes
+(``deliverable_delete_pending``), retried hourly until deleted.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -27,6 +35,8 @@ import uuid
 from pathlib import Path, PurePosixPath
 from datetime import datetime
 from typing import List, Optional
+
+from sqlalchemy.orm import Session
 
 from backend.services.media.storage import MediaStorage, StorageError, SupabaseStorage
 
@@ -49,6 +59,9 @@ MEDIA_TYPES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".ics": "text/calendar",
 }
+
+USED_FLAG_KEY = "deliverable_storage_used"
+DELETE_QUEUE_KEY = "deliverable_delete_pending"
 
 _bucket_ready: set = set()
 _bucket_lock = threading.Lock()
@@ -215,3 +228,98 @@ def read_durable(key: str) -> Optional[bytes]:
     """
     store = durable_storage()
     return store.get_bytes(key) if store is not None else None
+
+
+# ── bookkeeping that survives missing credentials ─────────────────────────────
+
+
+def _config_value(db: Session, key: str) -> Optional[str]:
+    from backend.models import InstanceConfig
+
+    row = db.query(InstanceConfig).filter(InstanceConfig.key == key).first()
+    return None if row is None else str(row.value)
+
+
+def _set_config(db: Session, key: str, value: Optional[str]) -> None:
+    """Upsert (or, for None, delete) a plain instance-config row; no commit."""
+    from backend.models import InstanceConfig
+
+    row = db.query(InstanceConfig).filter(InstanceConfig.key == key).first()
+    if value is None:
+        if row is not None:
+            db.delete(row)
+    elif row is None:
+        db.add(InstanceConfig(key=key, value=value, is_encrypted=False))
+    else:
+        setattr(row, "value", value)
+
+
+def mark_storage_used(db: Session) -> None:
+    """Record that this instance holds durable deliverable copies (no commit)."""
+    if _config_value(db, USED_FLAG_KEY) != "true":
+        _set_config(db, USED_FLAG_KEY, "true")
+
+
+def storage_used(db: Session) -> bool:
+    """True when durable copies may exist, whether or not credentials are set now."""
+    return durable_storage() is not None or _config_value(db, USED_FLAG_KEY) == "true"
+
+
+def queue_deletes(db: Session, keys: List[str]) -> None:
+    """Add keys to the durable delete queue in the caller's transaction (no commit)."""
+    if not keys:
+        return
+    queued = json.loads(_config_value(db, DELETE_QUEUE_KEY) or "[]")
+    _set_config(db, DELETE_QUEUE_KEY, json.dumps(sorted(set(queued) | set(keys))))
+
+
+def drain_delete_queue(db: Session) -> Optional[dict]:
+    """Delete queued durable copies; keep the ones that fail. Commits.
+
+    Returns None when the queue is empty, else ``{"deleted": n, "pending": m}``.
+    """
+    queued = json.loads(_config_value(db, DELETE_QUEUE_KEY) or "[]")
+    if not queued:
+        return None
+    pending = delete_durable(queued)
+    _set_config(db, DELETE_QUEUE_KEY, json.dumps(pending) if pending else None)
+    db.commit()
+    return {"deleted": len(queued) - len(pending), "pending": len(pending)}
+
+
+def clear_delete_queue(db: Session) -> None:
+    """Drop the queue (no commit): a workspace sweep covers every queued key, and
+    the keys name clients, so they must not outlive an erased workspace."""
+    _set_config(db, DELETE_QUEUE_KEY, None)
+
+
+def sweep_all() -> tuple:
+    """Delete every durable deliverable copy (workspace erasure).
+
+    Returns ``(deleted, complete)``; ``complete`` is False when there is no store
+    or listing/deleting failed, so the caller keeps the sweep pending.
+    """
+    store = durable_storage()
+    if store is None:
+        return 0, False
+    try:
+        keys = store.list_keys(KEY_PREFIX.rstrip("/"))
+        failed = store.delete_objects(keys) if keys else []
+    except StorageError as exc:
+        logger.warning("Deliverable storage sweep failed (%s); kept pending", exc)
+        return 0, False
+    return len(keys) - len(failed), not failed
+
+
+def discard(file_path: Optional[Path]) -> None:
+    """Remove a just-written export (local file and durable copy) whose deliverable
+    row could not be recorded, so no untracked client file is left behind."""
+    if file_path is None:
+        return
+    try:
+        rel = file_path.resolve().relative_to(OUTPUTS_DIR.resolve()).as_posix()
+    except ValueError:
+        return
+    file_path.unlink(missing_ok=True)
+    if delete_durable([storage_key(rel)]):
+        logger.warning("Could not delete the durable copy of discarded export %s", rel)
