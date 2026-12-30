@@ -8,7 +8,7 @@ file previews, related posts, and QA summaries.
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, cast
 
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,8 @@ from backend.schemas.deliverable import (
     ResearchResultSummary,
 )
 from backend.services import crud
+from backend.services.deliverable_files import MEDIA_DELIVERABLE_FORMATS, ensure_local
+from backend.services.media.storage import StorageError
 from backend.utils.logger import logger
 
 
@@ -131,13 +133,25 @@ def get_deliverable_details(
         logger.warning(f"Deliverable not found: {deliverable_id}")
         return None
 
-    # Get file preview
-    file_path = Path("data/outputs") / deliverable.path
-    file_preview, was_truncated = get_file_preview(file_path)
+    # Get file preview. The local file is a cache of the durable copy (BUGS #344):
+    # restore it if a redeploy wiped the disk. Media deliverables are storage keys,
+    # not export files, and have no text preview.
+    file_path: Optional[Path] = None
+    if (deliverable.format or "").lower() not in MEDIA_DELIVERABLE_FORMATS:
+        try:
+            file_path = ensure_local(
+                str(deliverable.path), written_at=cast(Optional[datetime], deliverable.created_at)
+            )
+        except (ValueError, StorageError) as e:
+            logger.warning(f"Deliverable {deliverable_id} file unavailable for preview: {e}")
+    if file_path is not None:
+        file_preview, was_truncated = get_file_preview(file_path)
+    else:
+        file_preview, was_truncated = None, False
 
     # Get file modified time
     file_modified_at = None
-    if file_path.exists():
+    if file_path is not None and file_path.exists():
         try:
             file_modified_at = datetime.fromtimestamp(file_path.stat().st_mtime, tz=timezone.utc)
         except Exception as e:

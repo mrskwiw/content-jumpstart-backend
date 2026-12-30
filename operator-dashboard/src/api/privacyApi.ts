@@ -165,7 +165,12 @@ export interface WorkspaceWipePlan {
   tables: Record<string, number>;
   missing_tables: string[];
   retained: Record<string, string>;
-  files: { storage_objects: number; local_files: number };
+  files: {
+    storage_objects: number;
+    local_files: number;
+    /** Durable copies of document deliverables (BUGS #344); absent from older backends. */
+    deliverable_objects?: number;
+  };
   export: {
     data: WorkspaceExportStatus;
     files: WorkspaceExportStatus;

@@ -9,6 +9,7 @@ import {
   exportInstanceForExit,
   getWorkspaceClosePlan,
 } from '@/api/privacyApi';
+import { wipePlanFileCount } from '@/utils/wipePlan';
 import { CloseWorkspacePanel } from './CloseWorkspacePanel';
 
 /** Extract the server's `detail` from an axios-style error. */
@@ -45,7 +46,7 @@ export function DataTab() {
   const [busy, setBusy] = useState<'data' | 'files' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const filesCount = (plan.data?.files.storage_objects ?? 0) + (plan.data?.files.local_files ?? 0);
+  const filesCount = wipePlanFileCount(plan.data?.files);
 
   const downloadData = async () => {
     setBusy('data');

@@ -1,6 +1,7 @@
 """Deliverables router"""
 
-from typing import List, Optional
+from datetime import datetime
+from typing import List, Optional, cast
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -174,35 +175,37 @@ async def download_deliverable(
                 detail="This media file is temporarily unavailable. Please try again shortly.",
             )
 
-    # Construct file path
-    # Assuming files are stored in data/outputs/ relative to project root
-    base_path = Path("data/outputs")
-    file_path = base_path / deliverable.path
+    # The local file is a cache of the durable copy (BUGS #344): after a redeploy
+    # wiped the disk, it is restored from durable storage here.
+    from backend.services.deliverable_files import ensure_local, media_type_for
+    from backend.services.media.storage import StorageError as _StorageError
 
-    # Security: Ensure the resolved path is within the base directory
     try:
-        resolved_path = file_path.resolve()
-        resolved_base = base_path.resolve()
-        if not str(resolved_path).startswith(str(resolved_base)):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access to this file is forbidden",
-            )
-    except (ValueError, OSError) as e:
+        file_path = ensure_local(
+            str(deliverable.path), written_at=cast(Optional[datetime], deliverable.created_at)
+        )
+    except ValueError as e:
+        # Path escapes data/outputs or has illegal parts.
         logger.warning(f"Deliverable {deliverable.id} has an unusable path: {e}")
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file path",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access to this file is forbidden",
+        )
+    except _StorageError:
+        logger.exception("Deliverable %s could not be read from durable storage", deliverable_id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="This file is temporarily unavailable. Please try again shortly.",
         )
 
     # BUGS #336: a download serves the stored file and never rewrites it. The file is
     # what the client was delivered; regenerating it here (the old missing-file
     # fallback) overwrote the delivered record's path with a new document and moved
-    # its "last modified" to the moment of the download. Ruling: missing stored file
-    # → 404. On Render the disk is ephemeral, so this happens after a redeploy; a new
+    # its "last modified" to the moment of the download. Ruling: a file that exists
+    # neither locally nor in durable storage (lost before #344's fix) -> 404. A new
     # file is an explicit export (POST /api/generator/export), which creates a NEW
     # deliverable record.
-    if not file_path.is_file():
+    if file_path is None:
         logger.warning(
             f"Deliverable {deliverable.id} stored file is missing; not regenerating: "
             f"{deliverable.path}"
@@ -212,25 +215,9 @@ async def download_deliverable(
             detail=DELIVERABLE_FILE_MISSING_DETAIL,
         )
 
-    # Determine media type based on file extension
-    media_types = {
-        ".txt": "text/plain",
-        ".md": "text/markdown",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ".pdf": "application/pdf",
-        ".json": "application/json",
-        ".csv": "text/csv",
-        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ".ics": "text/calendar",
-    }
-
-    file_extension = file_path.suffix.lower()
-    media_type = media_types.get(file_extension, "application/octet-stream")
-
-    # Return file as download
     return FileResponse(
         path=file_path,
-        media_type=media_type,
+        media_type=media_type_for(file_path),
         filename=file_path.name,
         headers={"Content-Disposition": f'attachment; filename="{file_path.name}"'},
     )

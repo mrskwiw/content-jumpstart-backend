@@ -313,7 +313,7 @@ class TestDryRun:
         assert plan["tables"]["users"] == 2
         assert plan["tables"]["clients"] == 1
         assert plan["retained"]["credit_packages"]
-        assert plan["files"] == {"storage_objects": 2, "local_files": 1}
+        assert plan["files"] == {"storage_objects": 2, "local_files": 1, "deliverable_objects": 0}
         assert plan["export"]["data"]["fresh"] is False
         assert plan["export"]["files_required"] is True
         assert "export_id" not in json.dumps(plan)  # the id is the proof; never echoed
