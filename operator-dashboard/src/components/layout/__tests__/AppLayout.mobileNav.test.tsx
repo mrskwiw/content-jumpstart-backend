@@ -76,30 +76,6 @@ describe('AppLayout phone navigation', () => {
 
 /** Codex review of c5e2e5b7. */
 describe('AppLayout phone navigation: breakpoint and focus', () => {
-  it('closes the drawer when the window widens past the md breakpoint', async () => {
-    let listener: ((e: MediaQueryListEvent) => void) | undefined;
-    const original = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => {
-        if (query === '(min-width: 768px)') listener = cb; // others (theme) share matchMedia
-      },
-      removeEventListener: jest.fn(),
-    })) as unknown as typeof window.matchMedia;
-    try {
-      renderWithProviders(<AppLayout />);
-      fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
-      await screen.findByRole('dialog');
-      act(() => listener?.({ matches: true } as MediaQueryListEvent));
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      // The menu button is hidden at desktop width: focus goes to the content instead.
-      expect(document.activeElement).toBe(document.getElementById('main-content'));
-    } finally {
-      window.matchMedia = original;
-    }
-  });
-
   it('leaves focus on the page content after a link, not on the menu button', async () => {
     renderWithProviders(<AppLayout />);
     const open = screen.getByRole('button', { name: 'Open navigation menu' });
@@ -141,27 +117,73 @@ describe('AppLayout phone navigation: Buy Credits', () => {
   });
 });
 
-/** Codex review of 86e13c87. */
-describe('AppLayout phone navigation: resize while closed', () => {
-  it('a breakpoint change with the drawer closed does not change where Escape sends focus', async () => {
-    const listeners: Array<(e: MediaQueryListEvent) => void> = [];
-    const original = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: false,
+/**
+ * A controllable matchMedia: `set(width >= md)` flips the breakpoint and notifies
+ * the md-query listeners, like a real rotation or resize.
+ */
+function mockBreakpoint(initialDesktop = false) {
+  let desktop = initialDesktop;
+  const listeners = new Set<() => void>();
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => {
+    const isMd = query === '(min-width: 768px)';
+    return {
+      get matches() {
+        return isMd ? desktop : false;
+      },
       media: query,
-      addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => {
-        if (query === '(min-width: 768px)') listeners.push(cb);
+      addEventListener: (_: string, cb: () => void) => {
+        if (isMd) listeners.add(cb);
       },
-      removeEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => {
-        const i = listeners.indexOf(cb);
-        if (i >= 0) listeners.splice(i, 1);
+      removeEventListener: (_: string, cb: () => void) => {
+        listeners.delete(cb);
       },
-    })) as unknown as typeof window.matchMedia;
+    };
+  }) as unknown as typeof window.matchMedia;
+  return {
+    set(next: boolean) {
+      desktop = next;
+      act(() => listeners.forEach((cb) => cb()));
+    },
+    restore() {
+      window.matchMedia = original;
+    },
+  };
+}
+
+/** Codex reviews of c5e2e5b7, 86e13c87 and b19075ba: the md breakpoint. */
+describe('AppLayout phone navigation: breakpoint', () => {
+  it('closes the drawer when the window widens, focusing the content (the button is hidden)', async () => {
+    const bp = mockBreakpoint();
     try {
       renderWithProviders(<AppLayout />);
-      // Widen and narrow while the drawer is closed.
-      act(() => listeners.forEach((cb) => cb({ matches: true } as MediaQueryListEvent)));
-      act(() => listeners.forEach((cb) => cb({ matches: false } as MediaQueryListEvent)));
+      fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+      await screen.findByRole('dialog');
+      bp.set(true);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(document.getElementById('main-content'));
+    } finally {
+      bp.restore();
+    }
+  });
+
+  it('never opens the drawer when the width is already past the breakpoint (no change event)', async () => {
+    const bp = mockBreakpoint(true);
+    try {
+      renderWithProviders(<AppLayout />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    } finally {
+      bp.restore();
+    }
+  });
+
+  it('a resize with the drawer closed does not change where Escape sends focus', async () => {
+    const bp = mockBreakpoint();
+    try {
+      renderWithProviders(<AppLayout />);
+      bp.set(true);
+      bp.set(false);
       const open = screen.getByRole('button', { name: 'Open navigation menu' });
       open.focus();
       fireEvent.click(open);
@@ -169,7 +191,22 @@ describe('AppLayout phone navigation: resize while closed', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(document.activeElement).toBe(open);
     } finally {
-      window.matchMedia = original;
+      bp.restore();
+    }
+  });
+
+  it('stays closed after narrowing back: a widen-close is a real close', async () => {
+    const bp = mockBreakpoint();
+    try {
+      renderWithProviders(<AppLayout />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+      await screen.findByRole('dialog');
+      bp.set(true);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      bp.set(false);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } finally {
+      bp.restore();
     }
   });
 });

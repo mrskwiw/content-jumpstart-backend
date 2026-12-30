@@ -1,6 +1,6 @@
 import { LogOut, Menu, X, PanelsTopLeft, FileStack, ClipboardList, Settings, Rocket, Users, Library, FileSearch, BarChart3, Coins, Globe, Share2, Send, TrendingUp, Clapperboard, Film, Bell } from 'lucide-react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
 import ThemeToggle from '@/components/ui/ThemeToggle';
@@ -40,6 +40,22 @@ const researchToolsItems = [
   { to: '/dashboard/research-tools/client-research', label: 'Client Research', icon: Globe },
 ];
 
+
+/** The md breakpoint, where the sidebar replaces the phone menu (Bug #357). */
+const DESKTOP_QUERY = '(min-width: 768px)';
+
+/** Current breakpoint state; false where matchMedia is unavailable. */
+function isDesktopNow(): boolean {
+  return typeof window.matchMedia === 'function' && window.matchMedia(DESKTOP_QUERY).matches;
+}
+
+/** Subscribe to breakpoint changes (useSyncExternalStore). */
+function subscribeDesktop(onChange: () => void): () => void {
+  if (typeof window.matchMedia !== 'function') return () => undefined;
+  const query = window.matchMedia(DESKTOP_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
 
 const NAV_BOX =
   'space-y-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 shadow-sm';
@@ -154,9 +170,8 @@ export default function AppLayout() {
   const firstRender = useRef(true);
   // Bug #357: below the md breakpoint the sidebar is hidden; this drawer replaces it.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  // Set when the drawer closes for a reason other than a dismissal (a link or Buy
-  // Credits was followed, or the window widened past the breakpoint, which hides the
-  // menu button): focus then goes to <main>, not back to the menu button.
+  // Set when the drawer closes because a link or Buy Credits was followed: focus
+  // then goes to <main>, not back to the menu button.
   const focusMainOnClose = useRef(false);
 
   /** Close the drawer and continue from the page content. */
@@ -165,19 +180,11 @@ export default function AppLayout() {
     setMobileNavOpen(false);
   };
 
-  // The drawer is md:hidden. Close it when the window widens past the breakpoint
-  // (rotation, resize), or an invisible modal would keep blocking the page.
-  // Listens only while the drawer is open, so a resize with it closed can't leave
-  // a stale close reason behind for the next dismissal.
-  useEffect(() => {
-    if (!mobileNavOpen || typeof window.matchMedia !== 'function') return;
-    const desktop = window.matchMedia('(min-width: 768px)');
-    const onChange = (event: MediaQueryListEvent) => {
-      if (event.matches) closeDrawerToContent();
-    };
-    desktop.addEventListener('change', onChange);
-    return () => desktop.removeEventListener('change', onChange);
-  }, [mobileNavOpen]);
+  // The drawer and its menu button are md:hidden. Read the breakpoint as external
+  // state so the drawer is never open at desktop width (rotation, resize at any
+  // moment), where an invisible modal would keep blocking the page.
+  const isDesktop = useSyncExternalStore(subscribeDesktop, isDesktopNow, () => false);
+  if (isDesktop && mobileNavOpen) setMobileNavOpen(false); // adjust state during render
 
   // After a client-side route change keyboard focus would otherwise fall to <body>
   // (the clicked control unmounts). Move it to <main> so Tab continues from the content.
@@ -293,7 +300,8 @@ export default function AppLayout() {
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         shouldReturnFocus={() => {
-          const toContent = focusMainOnClose.current;
+          // At desktop width the menu button is hidden: continue from the content.
+          const toContent = focusMainOnClose.current || isDesktopNow();
           focusMainOnClose.current = false;
           // Covers a link to the current page too, where no route change refocuses.
           if (toContent) mainRef.current?.focus({ preventScroll: true });
