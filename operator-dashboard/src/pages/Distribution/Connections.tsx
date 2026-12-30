@@ -106,7 +106,7 @@ export default function Connections() {
         </label>
         <select
           id="connect-client"
-          className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
+          className="min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
           value={connectClientId}
           onChange={(e) => setConnectClientId(e.target.value)}
         >

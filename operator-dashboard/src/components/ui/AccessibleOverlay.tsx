@@ -16,6 +16,12 @@ export interface AccessibleOverlayProps {
   className?: string;
   /** Click handler for the wrapper (used by callers for click-the-backdrop-to-close). */
   onClick?: React.MouseEventHandler<HTMLDivElement>;
+  /**
+   * Asked on close whether focus should go back to the element that had it when
+   * the overlay opened (default: always). Return false when the close moved the
+   * user elsewhere, e.g. a navigation link whose route change focuses the page.
+   */
+  shouldReturnFocus?: () => boolean;
   children: React.ReactNode;
 }
 
@@ -54,6 +60,7 @@ export function AccessibleOverlay({
   title,
   className = 'fixed inset-0 z-50',
   onClick,
+  shouldReturnFocus,
   children,
 }: AccessibleOverlayProps) {
   // Radix only restores focus to a <Trigger>, which these overlays don't have (they
@@ -70,6 +77,7 @@ export function AccessibleOverlay({
     event.preventDefault();
     const target = returnFocusRef.current;
     returnFocusRef.current = null;
+    if (shouldReturnFocus && !shouldReturnFocus()) return;
     if (target && target.isConnected) target.focus();
   };
 

@@ -154,6 +154,21 @@ export default function AppLayout() {
   const firstRender = useRef(true);
   // Bug #357: below the md breakpoint the sidebar is hidden; this drawer replaces it.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Set when the drawer closes because a link was followed: focus then goes to
+  // <main>, as after any route change, not back to the menu button.
+  const navigatedFromDrawer = useRef(false);
+
+  // The drawer is md:hidden. Close it when the window widens past the breakpoint
+  // (rotation, resize), or an invisible modal would keep blocking the page.
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileNavOpen(false);
+    };
+    desktop.addEventListener('change', onChange);
+    return () => desktop.removeEventListener('change', onChange);
+  }, []);
 
   // After a client-side route change keyboard focus would otherwise fall to <body>
   // (the clicked control unmounts). Move it to <main> so Tab continues from the content.
@@ -265,6 +280,13 @@ export default function AppLayout() {
       <AccessibleOverlay
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
+        shouldReturnFocus={() => {
+          const navigated = navigatedFromDrawer.current;
+          navigatedFromDrawer.current = false;
+          // A followed link (even to the current page) continues from the content.
+          if (navigated) mainRef.current?.focus({ preventScroll: true });
+          return !navigated;
+        }}
         title="Navigation menu"
         className="fixed inset-0 z-50 bg-black/40 md:hidden"
         onClick={(e) => {
@@ -296,7 +318,10 @@ export default function AppLayout() {
           <SidebarNav
             label="Main (menu)"
             className="space-y-1"
-            onNavigate={() => setMobileNavOpen(false)}
+            onNavigate={() => {
+              navigatedFromDrawer.current = true;
+              setMobileNavOpen(false);
+            }}
           />
           <div className="mt-4 flex flex-col gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-700">
             <Button

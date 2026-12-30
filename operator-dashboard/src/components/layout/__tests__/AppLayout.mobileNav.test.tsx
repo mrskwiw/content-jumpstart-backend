@@ -1,5 +1,5 @@
 import { describe, it, expect, jest } from '@jest/globals';
-import { screen, waitFor, within, fireEvent } from '@testing-library/react';
+import { act, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '@/__tests__/setup/test-utils';
 import AppLayout from '../AppLayout';
 
@@ -71,5 +71,51 @@ describe('AppLayout phone navigation', () => {
   it('keeps the desktop sidebar landmark', () => {
     renderWithProviders(<AppLayout />);
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+  });
+});
+
+/** Codex review of c5e2e5b7. */
+describe('AppLayout phone navigation: breakpoint and focus', () => {
+  it('closes the drawer when the window widens past the md breakpoint', async () => {
+    let listener: ((e: MediaQueryListEvent) => void) | undefined;
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => {
+        if (query === '(min-width: 768px)') listener = cb; // others (theme) share matchMedia
+      },
+      removeEventListener: jest.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderWithProviders(<AppLayout />);
+      fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+      await screen.findByRole('dialog');
+      act(() => listener?.({ matches: true } as MediaQueryListEvent));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('leaves focus on the page content after a link, not on the menu button', async () => {
+    renderWithProviders(<AppLayout />);
+    const open = screen.getByRole('button', { name: 'Open navigation menu' });
+    open.focus();
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('link', { name: 'Clients' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(document.getElementById('main-content'));
+  });
+
+  it('still returns focus to the menu button when dismissed without navigating', async () => {
+    renderWithProviders(<AppLayout />);
+    const open = screen.getByRole('button', { name: 'Open navigation menu' });
+    open.focus();
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close navigation menu' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(open);
   });
 });
