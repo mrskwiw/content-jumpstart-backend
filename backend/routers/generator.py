@@ -2695,7 +2695,7 @@ async def export_package(
         from backend.services.deliverable_files import discard
 
         db.rollback()
-        discard(exported_file)
+        discard(exported_file, db)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Export failed. Please try again.",

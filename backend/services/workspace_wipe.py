@@ -888,14 +888,14 @@ def build_files_archive(
                 read_durable,
             )
 
-            if dkeys and durable_storage() is None:
-                # Copies exist but can't be read: an archive without them must not
-                # satisfy the export check.
-                raise StorageError("deliverable storage is not configured (SUPABASE_URL/KEY)")
             for dkey in dkeys:
                 rel = dkey[len(KEY_PREFIX) :]
                 if rel in manifest["local_files"]:
                     continue
+                if durable_storage() is None:
+                    # Not on disk and its copy can't be read: an archive without it
+                    # must not satisfy the export check.
+                    raise StorageError("deliverable storage is not configured (SUPABASE_URL/KEY)")
                 data = read_durable(dkey)
                 if data is None:
                     manifest["missing"].append(dkey)

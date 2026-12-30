@@ -233,10 +233,15 @@ def read_durable(key: str) -> Optional[bytes]:
 # ── bookkeeping that survives missing credentials ─────────────────────────────
 
 
-def _config_value(db: Session, key: str) -> Optional[str]:
+def _config_value(db: Session, key: str, *, lock: bool = False) -> Optional[str]:
+    """A plain instance-config value. ``lock`` takes a row lock (Postgres) so a
+    read-modify-write of the queue can't overwrite a concurrent one."""
     from backend.models import InstanceConfig
 
-    row = db.query(InstanceConfig).filter(InstanceConfig.key == key).first()
+    query = db.query(InstanceConfig).filter(InstanceConfig.key == key)
+    if lock:
+        query = query.with_for_update()
+    row = query.first()
     return None if row is None else str(row.value)
 
 
@@ -269,7 +274,7 @@ def queue_deletes(db: Session, keys: List[str]) -> None:
     """Add keys to the durable delete queue in the caller's transaction (no commit)."""
     if not keys:
         return
-    queued = json.loads(_config_value(db, DELETE_QUEUE_KEY) or "[]")
+    queued = json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]")
     _set_config(db, DELETE_QUEUE_KEY, json.dumps(sorted(set(queued) | set(keys))))
 
 
@@ -281,10 +286,16 @@ def drain_delete_queue(db: Session) -> Optional[dict]:
     queued = json.loads(_config_value(db, DELETE_QUEUE_KEY) or "[]")
     if not queued:
         return None
+    db.rollback()  # no lock held across the (slow) deletes
     pending = delete_durable(queued)
-    _set_config(db, DELETE_QUEUE_KEY, json.dumps(pending) if pending else None)
+    deleted = set(queued) - set(pending)
+    # Re-read under a lock and remove only what was deleted: keys another request
+    # queued meanwhile stay (Codex review of b3babd0c).
+    current = json.loads(_config_value(db, DELETE_QUEUE_KEY, lock=True) or "[]")
+    remaining = sorted(set(current) - deleted)
+    _set_config(db, DELETE_QUEUE_KEY, json.dumps(remaining) if remaining else None)
     db.commit()
-    return {"deleted": len(queued) - len(pending), "pending": len(pending)}
+    return {"deleted": len(deleted), "pending": len(remaining)}
 
 
 def clear_delete_queue(db: Session) -> None:
@@ -311,9 +322,13 @@ def sweep_all() -> tuple:
     return len(keys) - len(failed), not failed
 
 
-def discard(file_path: Optional[Path]) -> None:
+def discard(file_path: Optional[Path], db: Optional[Session] = None) -> None:
     """Remove a just-written export (local file and durable copy) whose deliverable
-    row could not be recorded, so no untracked client file is left behind."""
+    row could not be recorded, so no untracked client file is left behind.
+
+    If the durable delete fails, its key is queued (committed on ``db``, which the
+    caller has rolled back) for the hourly retry.
+    """
     if file_path is None:
         return
     try:
@@ -321,5 +336,15 @@ def discard(file_path: Optional[Path]) -> None:
     except ValueError:
         return
     file_path.unlink(missing_ok=True)
-    if delete_durable([storage_key(rel)]):
-        logger.warning("Could not delete the durable copy of discarded export %s", rel)
+    failed = delete_durable([storage_key(rel)])
+    if not failed:
+        return
+    logger.warning("Could not delete the durable copy of discarded export %s; queued", rel)
+    if db is None:
+        return
+    try:
+        queue_deletes(db, failed)
+        db.commit()
+    except Exception:  # noqa: BLE001 - the erase sweep is the last resort
+        db.rollback()
+        logger.exception("Could not queue the durable copy of %s for deletion", rel)

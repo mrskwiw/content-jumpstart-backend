@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from backend.middleware.auth_dependency import get_current_user
 from backend.middleware.authorization import (
@@ -210,6 +211,18 @@ async def delete_client(
         .all()
         if path and (fmt or "").lower() not in deliverable_files.MEDIA_DELIVERABLE_FORMATS
     ]
+    # A path made before export names were unique (BUGS #344) could be shared by
+    # another client's deliverable: never delete a file a surviving row uses.
+    shared = {
+        str(path)
+        for (path,) in db.query(Deliverable.path)
+        .filter(
+            Deliverable.client_id != client_id,
+            Deliverable.path.in_(doc_paths),
+        )
+        .all()
+    }
+    doc_paths = [p for p in doc_paths if p not in shared]
     durable_keys = []
     for path in doc_paths:
         try:
@@ -322,7 +335,8 @@ async def delete_client(
     # Delete the queued durable copies now; any that fail stay queued and the
     # hourly loop retries them (account_erasure._tick).
     try:
-        deliverable_files.drain_delete_queue(db)
+        # Blocking HTTP: off the event loop.
+        await run_in_threadpool(deliverable_files.drain_delete_queue, db)
     except Exception:  # noqa: BLE001 - the queue is committed; the hourly loop retries
         db.rollback()
         logger.exception("Deliverable copy deletes for client %s left queued", client_id)

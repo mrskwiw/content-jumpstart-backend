@@ -344,7 +344,7 @@ async def generate_research_report(
         from backend.services.deliverable_files import discard
 
         db.rollback()
-        discard(exported_file)
+        discard(exported_file, db)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to generate the research report. Please try again.",

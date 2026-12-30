@@ -779,3 +779,86 @@ def test_the_agent_tool_restores_a_wiped_file(
     gone = _deliverable(db_session, test_project.id, test_client.id, path="Acme/gone.docx")
     with patch.object(AgentTools, "_get_backend_session", return_value=other, create=True):
         assert tools.get_deliverable_download_path(gone.id)["success"] is False
+
+
+# ── Codex review of b3babd0c (round 2) ───────────────────────────────────────
+
+
+def test_a_drain_keeps_keys_queued_while_it_was_deleting(db_session, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    class Racing(MemoryStore):
+        def delete_objects(self, keys):
+            other = Session(bind=db_session.get_bind())
+            try:  # another request queues a key mid-drain
+                deliverable_files.queue_deletes(other, ["deliverables/B/late.docx"])
+                other.commit()
+            finally:
+                other.close()
+            return super().delete_objects(keys)
+
+    store = Racing()
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: store)
+    deliverable_files.queue_deletes(db_session, ["deliverables/A/a.docx"])
+    db_session.commit()
+
+    assert deliverable_files.drain_delete_queue(db_session) == {"deleted": 1, "pending": 1}
+    queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
+    assert json.loads(queued) == ["deliverables/B/late.docx"]
+
+
+def test_a_hard_delete_keeps_a_file_another_client_still_uses(
+    client, db_session, test_user_headers, test_project, test_client, test_user, outputs_dir, store
+):
+    other = Client(id=f"c-{uuid.uuid4().hex[:6]}", user_id=test_user.id, name="Other")
+    db_session.add(other)
+    db_session.commit()
+    _deliverable(db_session, test_project.id, test_client.id, path="Shared/legacy.docx")
+    _deliverable(db_session, None, other.id, path="Shared/legacy.docx")
+    store.objects["deliverables/Shared/legacy.docx"] = b"still used"
+
+    resp = client.delete(f"/api/clients/{test_client.id}?force=true", headers=test_user_headers)
+
+    assert resp.status_code in (200, 204), resp.text
+    assert store.objects == {"deliverables/Shared/legacy.docx": b"still used"}
+
+
+def test_a_failed_discard_is_queued_for_retry(outputs_dir, db_session, monkeypatch):
+    store = MemoryStore(fail_delete={"deliverables/Acme/p.csv"})
+    store.objects["deliverables/Acme/p.csv"] = b"x"
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: store)
+    (outputs_dir / "Acme").mkdir()
+    (outputs_dir / "Acme" / "p.csv").write_bytes(b"x")
+
+    deliverable_files.discard(Path("data/outputs/Acme/p.csv"), db_session)
+
+    queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
+    assert json.loads(queued) == ["deliverables/Acme/p.csv"]
+
+
+def test_a_failed_discard_without_a_session_only_logs(outputs_dir, monkeypatch, caplog):
+    monkeypatch.setattr(
+        deliverable_files,
+        "durable_storage",
+        lambda: MemoryStore(fail_delete={"deliverables/Acme/p.csv"}),
+    )
+    with caplog.at_level("WARNING"):
+        deliverable_files.discard(Path("data/outputs/Acme/p.csv"))
+    assert "queued" in caplog.text
+
+
+def test_without_credentials_a_files_export_complete_on_disk_succeeds(
+    db_session, tmp_path, monkeypatch
+):
+    _workspace(db_session)
+    deliverable_files.mark_storage_used(db_session)
+    db_session.commit()
+    monkeypatch.setattr(deliverable_files, "durable_storage", lambda: None)
+    (tmp_path / "acme").mkdir()
+    (tmp_path / "acme" / "a.docx").write_bytes(b"a")
+    (tmp_path / "acme" / "b.pdf").write_bytes(b"b")
+    path, _, manifest = workspace_wipe.build_files_archive(
+        db_session, storage=_MediaStore(), outputs_dir=tmp_path
+    )
+    path.unlink()
+    assert sorted(manifest["local_files"]) == ["acme/a.docx", "acme/b.pdf"]
