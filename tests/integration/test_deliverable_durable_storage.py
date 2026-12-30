@@ -1031,3 +1031,57 @@ def test_losing_the_queue_create_race_keeps_the_winners_keys(db_session, store):
     db_session.commit()
     queued = deliverable_files._config_value(db_session, deliverable_files.DELETE_QUEUE_KEY)
     assert json.loads(queued) == ["deliverables/L/loser.docx", "deliverables/W/winner.docx"]
+
+
+def test_concurrent_enqueues_on_file_sqlite_keep_both_keys(tmp_path):
+    """Codex round 6: SQLite ignores FOR UPDATE; two connections must not lose a key."""
+    import threading
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.models import InstanceConfig
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'q.db'}", connect_args={"timeout": 30, "check_same_thread": False}
+    )
+    InstanceConfig.__table__.create(engine)
+    make = sessionmaker(bind=engine)
+    with make() as s:
+        deliverable_files.queue_deletes(s, ["deliverables/seed.docx"])
+        s.commit()
+
+    read_done = threading.Event()
+    real = deliverable_files._config_value
+
+    def slow_read(db, key, *, lock=False):
+        value = real(db, key, lock=lock)
+        if lock and threading.current_thread().name == "first":
+            read_done.set()
+            threading.Event().wait(0.5)  # hold the read-modify-write open
+        return value
+
+    errors = []
+
+    def enqueue(key):
+        try:
+            with make() as s:
+                deliverable_files.queue_deletes(s, [key])
+                s.commit()
+        except Exception as exc:  # noqa: BLE001 - surfaced below
+            errors.append(exc)
+
+    with patch.object(deliverable_files, "_config_value", slow_read):
+        first = threading.Thread(target=enqueue, args=("deliverables/a.docx",), name="first")
+        first.start()
+        read_done.wait(5)
+        second = threading.Thread(target=enqueue, args=("deliverables/b.docx",), name="second")
+        second.start()
+        first.join(10)
+        second.join(10)
+
+    assert not errors, errors
+    with make() as s:
+        queued = json.loads(real(s, deliverable_files.DELETE_QUEUE_KEY))
+    assert queued == ["deliverables/a.docx", "deliverables/b.docx", "deliverables/seed.docx"]
+    engine.dispose()

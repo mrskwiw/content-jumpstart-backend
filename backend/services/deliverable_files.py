@@ -293,6 +293,12 @@ def _locked_queue(db: Session) -> List[str]:
     """The delete queue, row-locked. The row is created once (empty) and never
     deleted, so the lock always has a row to hold: two first writers can't both
     see "no queue" and overwrite each other (Codex review of c1d130e9)."""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores FOR UPDATE: take the database write lock first (a no-op
+        # write), as workspace_wipe._serialize does, so read-modify-writes queue up.
+        from sqlalchemy import text
+
+        db.execute(text("UPDATE instance_config SET key = key WHERE 1 = 0"))
     if _config_value(db, DELETE_QUEUE_KEY) is None:
         # Race-safe create that never overwrites a queue another request made first.
         _set_config(db, DELETE_QUEUE_KEY, "[]", create_only=True)
