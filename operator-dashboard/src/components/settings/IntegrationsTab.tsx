@@ -400,7 +400,7 @@ export function IntegrationsTab() {
           const Icon = getIntegrationIcon(integration.type);
           return (
             <div key={integration.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
-              <div className="flex items-start justify-between">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-4">
                   <div className="rounded-lg bg-neutral-100 dark:bg-neutral-800 p-3"><Icon className="h-6 w-6 text-neutral-600 dark:text-neutral-400" /></div>
                   <div>

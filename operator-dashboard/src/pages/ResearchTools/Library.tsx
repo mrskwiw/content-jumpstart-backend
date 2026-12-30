@@ -446,8 +446,8 @@ export default function ResearchToolsLibrary() {
 
           {/* Category Filter */}
           <div className="flex items-center gap-2">
-            <Filter className="h-4 w-4 text-gray-400" />
-            <div className="flex gap-2">
+            <Filter className="h-4 w-4 flex-shrink-0 text-gray-400" />
+            <div className="flex flex-wrap gap-2">
               {categories.map((category: string) => (
                 <button
                   key={category}

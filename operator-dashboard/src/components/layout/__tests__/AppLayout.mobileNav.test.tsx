@@ -1,0 +1,75 @@
+import { describe, it, expect, jest } from '@jest/globals';
+import { screen, waitFor, within, fireEvent } from '@testing-library/react';
+import { renderWithProviders } from '@/__tests__/setup/test-utils';
+import AppLayout from '../AppLayout';
+
+jest.mock('sonner', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
+jest.mock('@/api/credits', () => ({ creditsApi: { getBalance: jest.fn(() => Promise.resolve({ balance: 5 })) } }));
+jest.mock('@/api/stripe', () => ({ stripeApi: { getConfig: jest.fn(() => Promise.resolve({ enabled: true })) } }));
+jest.mock('@/api/teams', () => ({
+  TEAM_KEYS: { myInvites: ['team', 'invites', 'mine'] },
+  teamsApi: { listMyInvites: jest.fn(() => Promise.resolve({ invites: [] })) },
+}));
+jest.mock('@/components/ui/AIAssistantSidebar', () => ({ __esModule: true, default: () => null }));
+
+/** Bug #357: at phone width the sidebar is hidden; a menu button must reach every page. */
+describe('AppLayout phone navigation', () => {
+  it('shows a menu button for small screens only', () => {
+    renderWithProviders(<AppLayout />);
+    const button = screen.getByRole('button', { name: 'Open navigation menu' });
+    expect(button).toHaveClass('md:hidden');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens a drawer with every navigation link, account actions and a close button', async () => {
+    renderWithProviders(<AppLayout />);
+    const open = screen.getByRole('button', { name: 'Open navigation menu' });
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog', { name: 'Navigation menu' });
+    const nav = within(dialog).getByRole('navigation', { name: 'Main (menu)' });
+    for (const label of ['Overview', 'Projects', 'Clients', 'Settings', 'Tool Library', 'Publishing Queue']) {
+      expect(within(nav).getByRole('link', { name: label })).toBeInTheDocument();
+    }
+    expect(within(dialog).getByRole('button', { name: /buy credits/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /logout/i })).toBeInTheDocument();
+    // The modal hides the page behind it from assistive tech, so check the kept reference.
+    expect(open).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('closes after a link is followed', async () => {
+    renderWithProviders(<AppLayout />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Navigation menu' });
+    fireEvent.click(within(dialog).getByRole('link', { name: 'Clients' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('closes with the close button, Escape and a backdrop click', async () => {
+    renderWithProviders(<AppLayout />);
+    const open = screen.getByRole('button', { name: 'Open navigation menu' });
+
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close navigation menu' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(open);
+    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(open);
+    const backdrop = (await screen.findByRole('dialog')).closest('.bg-black\\/40') ?? screen.getByRole('dialog');
+    fireEvent.click(backdrop);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('keeps wide content from widening the page: main can shrink below its content', () => {
+    renderWithProviders(<AppLayout />);
+    expect(document.getElementById('main-content')).toHaveClass('min-w-0', 'flex-1');
+  });
+
+  it('keeps the desktop sidebar landmark', () => {
+    renderWithProviders(<AppLayout />);
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
+  });
+});

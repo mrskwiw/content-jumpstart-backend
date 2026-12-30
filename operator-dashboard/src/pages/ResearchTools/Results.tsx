@@ -74,7 +74,7 @@ export default function ResearchResults() {
 
       {/* Filter Bar */}
       <div className="bg-white dark:bg-neutral-900 rounded-lg border border-gray-200 dark:border-neutral-700 p-4">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <Filter className="h-4 w-4 text-gray-400" />
 
           <select
