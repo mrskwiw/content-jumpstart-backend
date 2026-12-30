@@ -2805,7 +2805,6 @@ class AgentTools:
             Dictionary with file path and download info.
         """
         try:
-            from pathlib import Path
             from backend.models import Deliverable
 
             db = self._get_backend_session()
@@ -2815,11 +2814,13 @@ class AgentTools:
                 if not deliverable:
                     return {"success": False, "error": f"Deliverable {deliverable_id} not found"}
 
-                # Construct file path
-                base_path = Path("data/outputs")
-                file_path = base_path / deliverable.path
+                # The local file is a cache of the durable copy (BUGS #344): restore
+                # it if a redeploy wiped the disk.
+                from backend.services.deliverable_files import ensure_local
 
-                if not file_path.exists():
+                file_path = ensure_local(deliverable.path, written_at=deliverable.created_at)
+
+                if file_path is None:
                     return {
                         "success": False,
                         "error": f"File not found: {deliverable.path}",

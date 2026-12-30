@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { closeWorkspace, type WorkspaceWipePlan } from '@/api/privacyApi';
+import { wipePlanFileCount } from '@/utils/wipePlan';
 
 /** Extract the server's `detail` from an axios-style error. */
 function detailOf(err: unknown, fallback: string): string {
@@ -38,7 +39,7 @@ export function CloseWorkspacePanel({ plan, dataExportId, filesExportId, onClose
   const exportsReady = !!dataExportId && (!filesRequired || !!filesExportId);
   const tableCounts = Object.values(plan.tables);
   const rows = tableCounts.reduce((sum, n) => sum + n, 0);
-  const files = plan.files.storage_objects + plan.files.local_files;
+  const files = wipePlanFileCount(plan.files);
 
   const cancel = () => {
     setOpen(false);

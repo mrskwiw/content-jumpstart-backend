@@ -355,6 +355,29 @@ def _file_targets(db: Session, outputs_dir: Path) -> Tuple[List[str], List[Path]
     return sorted(set(keys)), sorted(set(local))
 
 
+def _deliverable_keys(db: Session) -> List[str]:
+    """Durable-storage keys of the workspace's document deliverables (BUGS #344).
+
+    Empty when this instance has never stored a durable copy: then the only copies
+    are the local files ``_file_targets`` already lists. Decided by the instance
+    flag, not the current credentials (Codex review of 36df621f): copies made under
+    earlier credentials still count.
+    """
+    from backend.services.deliverable_files import storage_key, storage_used
+
+    if not storage_used(db):
+        return []
+    keys: List[str] = []
+    for fmt, path in db.query(Deliverable.format, Deliverable.path).all():
+        if not path or (fmt or "").lower() in _MEDIA_DELIVERABLE_FORMATS:
+            continue
+        try:
+            keys.append(storage_key(str(path)))
+        except ValueError:
+            logger.warning("workspace wipe: skipping unusable deliverable path %r", path)
+    return sorted(set(keys))
+
+
 # ── the wipe ───────────────────────────────────────────────────────────────────
 
 
@@ -468,16 +491,21 @@ def wipe_plan(
     existing = _existing_tables(db)
     present, missing = _wipe_order(existing)
     keys, local = _file_targets(db, outputs_dir)
+    dkeys = _deliverable_keys(db)
     return {
         "dry_run": True,
         "tables": {t: _count(db, t) for t in present},
         "missing_tables": missing,
         "retained": _retained(existing),
-        "files": {"storage_objects": len(keys), "local_files": len(local)},
+        "files": {
+            "storage_objects": len(keys),
+            "local_files": len(local),
+            "deliverable_objects": len(dkeys),
+        },
         "export": {
             "data": export_status(db, now, "data"),
             "files": export_status(db, now, "files"),
-            "files_required": bool(keys or local),
+            "files_required": bool(keys or local or dkeys),
         },
         "closed": is_workspace_closed(db),
         "closing": closing_record(db) is not None,
@@ -539,7 +567,8 @@ def close_workspace(
         _lock_tables(db, ["users"])
         if reason is None:
             keys, local = _file_targets(db, outputs_dir)
-            statuses = _check_exports(db, now, export_id, files_export_id, bool(keys or local))
+            files_exist = bool(keys or local or _deliverable_keys(db))
+            statuses = _check_exports(db, now, export_id, files_export_id, files_exist)
             export_check = "passed"
         else:
             statuses = {"data": export_status(db, now, "data"), "files": None}
@@ -688,6 +717,16 @@ def _erase(
         # row between the scan and the delete (Codex review of 079ef4a).
         _lock_tables(db, present)
         keys, local = _file_targets(db, outputs_dir)
+        # Durable deliverable copies are swept by prefix after the rows are gone, so
+        # copies whose row was already deleted (or never written) go too.
+        from backend.services.deliverable_files import (
+            clear_delete_queue,
+            queue_pending,
+            storage_used,
+        )
+
+        sweep = storage_used(db) or queue_pending(db)
+        clear_delete_queue(db)
         deleted = {t: _delete_rows(db, t) for t in present}
         db.query(InstanceConfig).filter(InstanceConfig.is_encrypted.is_(True)).delete(
             synchronize_session=False
@@ -711,6 +750,8 @@ def _erase(
             "local_files_deleted": 0,
             "pending_storage_keys": keys,
             "pending_local_files": [str(p) for p in local],
+            "deliverable_objects_deleted": 0,
+            "deliverable_sweep_pending": sweep,
         }
         _put_config(db, TOMBSTONE_KEY, json.dumps(record))
         db.commit()
@@ -739,6 +780,16 @@ def _apply_file_purge(
     record["local_files_deleted"] = int(record.get("local_files_deleted", 0)) + done_local
     record["pending_storage_keys"] = pending_keys
     record["pending_local_files"] = pending_local
+    # Durable deliverable copies (BUGS #344): sweep everything under the prefix,
+    # kept pending (and retried hourly) until a sweep completes.
+    if record.get("deliverable_sweep_pending"):
+        from backend.services.deliverable_files import sweep_all
+
+        swept, complete = sweep_all()
+        record["deliverable_objects_deleted"] = (
+            int(record.get("deliverable_objects_deleted", 0)) + swept
+        )
+        record["deliverable_sweep_pending"] = not complete
     _put_config(db, TOMBSTONE_KEY, json.dumps(record))
     db.commit()
     _invalidate_config_cache()
@@ -751,6 +802,8 @@ def _file_summary(record: Dict[str, Any]) -> Dict[str, Any]:
         "local_files_deleted": record["local_files_deleted"],
         "pending_storage_keys": record["pending_storage_keys"],
         "pending_local_files": record["pending_local_files"],
+        "deliverable_objects_deleted": record.get("deliverable_objects_deleted", 0),
+        "deliverable_sweep_pending": bool(record.get("deliverable_sweep_pending")),
     }
 
 
@@ -771,7 +824,11 @@ def retry_pending_file_purge(
     matters: the wipe deleted every account (Codex review of 079ef4a).
     """
     record = tombstone(db)
-    if not record or not (record.get("pending_storage_keys") or record.get("pending_local_files")):
+    if not record or not (
+        record.get("pending_storage_keys")
+        or record.get("pending_local_files")
+        or record.get("deliverable_sweep_pending")
+    ):
         return None
     return retry_file_purge(db, storage)
 
@@ -800,6 +857,7 @@ def build_files_archive(
         StorageError: A storage object could not be read.
     """
     keys, local = _file_targets(db, outputs_dir)
+    dkeys = _deliverable_keys(db)
     export_id = new_export_id()
     manifest: Dict[str, Any] = {
         "export_id": export_id,
@@ -825,6 +883,28 @@ def build_files_archive(
             for file in local:
                 rel = file.relative_to(base).as_posix()
                 archive.write(file, f"deliverables/{rel}")
+                manifest["local_files"].append(rel)
+            # Durable copies of deliverables whose local file a redeploy removed
+            # (BUGS #344). A file already archived from disk is not added twice.
+            from backend.services.deliverable_files import (
+                KEY_PREFIX,
+                durable_storage,
+                read_durable,
+            )
+
+            for dkey in dkeys:
+                rel = dkey[len(KEY_PREFIX) :]
+                if rel in manifest["local_files"]:
+                    continue
+                if durable_storage() is None:
+                    # Not on disk and its copy can't be read: an archive without it
+                    # must not satisfy the export check.
+                    raise StorageError("deliverable storage is not configured (SUPABASE_URL/KEY)")
+                data = read_durable(dkey)
+                if data is None:
+                    manifest["missing"].append(dkey)
+                    continue
+                archive.writestr(f"deliverables/{rel}", data)
                 manifest["local_files"].append(rel)
             archive.writestr("manifest.json", json.dumps(manifest, indent=2))
     except Exception:

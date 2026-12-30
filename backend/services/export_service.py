@@ -437,6 +437,67 @@ async def generate_export_file(
     is_research_only: bool = False,
     db: Optional[Session] = None,
 ) -> Tuple[Path, int]:
+    """Generate an export file and store a durable copy of it (BUGS #344).
+
+    Same arguments and result as ``_write_export_file``. The local file is a
+    cache: Render's disk is wiped by every redeploy, so the file is also uploaded
+    to durable storage before the caller records it as a ready deliverable.
+
+    Raises:
+        StorageError: The durable upload failed; the local file is removed, so a
+            deliverable is never recorded that would vanish at the next redeploy.
+    """
+    import asyncio
+    import uuid
+
+    from backend.services.deliverable_files import mark_storage_used, persist
+    from backend.services.media.storage import StorageError
+
+    # A unique name per export: two exports of same-named projects in the same
+    # second used to share one path (and so one file, locally and durably).
+    rel_in = Path(relative_path)
+    relative_path = rel_in.with_name(
+        f"{rel_in.stem}_{uuid.uuid4().hex[:8]}{rel_in.suffix}"
+    ).as_posix()
+
+    file_path, file_size = await _write_export_file(
+        posts,
+        client,
+        project,
+        format,
+        relative_path,
+        include_audit_log=include_audit_log,
+        include_research=include_research,
+        is_research_only=is_research_only,
+        db=db,
+    )
+    # The writer may change the extension (e.g. python-docx absent -> .txt).
+    rel = file_path.resolve().relative_to(Path("data/outputs").resolve()).as_posix()
+    try:
+        # Blocking HTTP: off the event loop, so a slow upload can't stall other requests.
+        stored = await asyncio.to_thread(persist, file_path, rel)
+    except StorageError:
+        logger.exception("Durable copy of export %s failed; not keeping it", rel)
+        file_path.unlink(missing_ok=True)
+        raise
+    if stored and db is not None:
+        # Committed by the caller with the deliverable row: from now on the
+        # workspace wipe sweeps durable copies even if credentials go missing.
+        mark_storage_used(db)
+    return file_path, file_size
+
+
+async def _write_export_file(
+    posts: List[Post],
+    client: Client,
+    project: Optional[Project],
+    format: str,
+    relative_path: str,
+    include_audit_log: bool = False,
+    include_research: bool = False,
+    is_research_only: bool = False,
+    db: Optional[Session] = None,
+) -> Tuple[Path, int]:
     """
     Generate export file in specified format.
 

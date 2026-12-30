@@ -2524,6 +2524,7 @@ async def export_package(
     Creates a deliverable file (TXT/DOCX) from generated posts.
     Supports format selection and optional audit log inclusion.
     """
+    exported_file = None  # BUGS #344: discarded if the deliverable row is not recorded
     try:
         # CSV is a flat post table and cannot carry the audit-log or research
         # appendix that TXT/MD/DOCX do. Reject the combination explicitly rather
@@ -2656,6 +2657,7 @@ async def export_package(
             include_research=input.include_research,  # NEW
             db=db,
         )
+        exported_file = file_path
 
         # Store the ACTUAL file path and format, not the requested ones.
         # export_service may fall back (e.g. python-docx absent → .txt) and return a
@@ -2679,6 +2681,7 @@ async def export_package(
 
         db.add(db_deliverable)
         db.commit()
+        exported_file = None  # recorded: never discard it now
         db.refresh(db_deliverable)
 
         logger.info(f"Deliverable created successfully: {db_deliverable.id} at {file_path}")
@@ -2689,6 +2692,10 @@ async def export_package(
         raise
     except Exception:
         logger.exception("Export failed")
+        from backend.services.deliverable_files import discard
+
+        db.rollback()
+        discard(exported_file, db)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Export failed. Please try again.",
