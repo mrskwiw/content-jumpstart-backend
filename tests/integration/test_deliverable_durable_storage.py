@@ -1100,7 +1100,9 @@ def test_a_reused_session_re_reads_the_queue_after_locking(tmp_path):
     reused = make()
     deliverable_files.queue_deletes(reused, ["deliverables/a.docx"])
     reused.commit()
-    reused.query(InstanceConfig).all()  # loaded, and kept: no commit expires it
+    # Loaded and held (the identity map is weak), with no commit to expire it.
+    held = reused.query(InstanceConfig).all()
+    assert held
 
     with make() as other:  # another request queues a key
         deliverable_files.queue_deletes(other, ["deliverables/b.docx"])
