@@ -93,6 +93,8 @@ describe('AppLayout phone navigation: breakpoint and focus', () => {
       await screen.findByRole('dialog');
       act(() => listener?.({ matches: true } as MediaQueryListEvent));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      // The menu button is hidden at desktop width: focus goes to the content instead.
+      expect(document.activeElement).toBe(document.getElementById('main-content'));
     } finally {
       window.matchMedia = original;
     }
@@ -117,5 +119,24 @@ describe('AppLayout phone navigation: breakpoint and focus', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close navigation menu' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(document.activeElement).toBe(open);
+  });
+});
+
+/** Codex review of 72248677. */
+describe('AppLayout phone navigation: Buy Credits', () => {
+  it('leaves focus on the page content after Buy Credits, even when only the query changes', async () => {
+    window.history.pushState({}, '', '/dashboard/settings'); // BrowserRouter reads the URL
+    renderWithProviders(<AppLayout />);
+    const open = screen.getByRole('button', { name: 'Open navigation menu' });
+    open.focus();
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog');
+    const buy = within(dialog).getByRole('button', { name: /buy credits/i });
+    await waitFor(() => expect(buy).toBeEnabled());
+    fireEvent.click(buy);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(window.location.search).toBe('?tab=credits');
+    expect(document.activeElement).toBe(document.getElementById('main-content'));
+    window.history.pushState({}, '', '/');
   });
 });

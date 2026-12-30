@@ -154,9 +154,16 @@ export default function AppLayout() {
   const firstRender = useRef(true);
   // Bug #357: below the md breakpoint the sidebar is hidden; this drawer replaces it.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  // Set when the drawer closes because a link was followed: focus then goes to
-  // <main>, as after any route change, not back to the menu button.
-  const navigatedFromDrawer = useRef(false);
+  // Set when the drawer closes for a reason other than a dismissal (a link or Buy
+  // Credits was followed, or the window widened past the breakpoint, which hides the
+  // menu button): focus then goes to <main>, not back to the menu button.
+  const focusMainOnClose = useRef(false);
+
+  /** Close the drawer and continue from the page content. */
+  const closeDrawerToContent = () => {
+    focusMainOnClose.current = true;
+    setMobileNavOpen(false);
+  };
 
   // The drawer is md:hidden. Close it when the window widens past the breakpoint
   // (rotation, resize), or an invisible modal would keep blocking the page.
@@ -164,7 +171,7 @@ export default function AppLayout() {
     if (typeof window.matchMedia !== 'function') return;
     const desktop = window.matchMedia('(min-width: 768px)');
     const onChange = (event: MediaQueryListEvent) => {
-      if (event.matches) setMobileNavOpen(false);
+      if (event.matches) closeDrawerToContent();
     };
     desktop.addEventListener('change', onChange);
     return () => desktop.removeEventListener('change', onChange);
@@ -281,11 +288,11 @@ export default function AppLayout() {
         open={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         shouldReturnFocus={() => {
-          const navigated = navigatedFromDrawer.current;
-          navigatedFromDrawer.current = false;
-          // A followed link (even to the current page) continues from the content.
-          if (navigated) mainRef.current?.focus({ preventScroll: true });
-          return !navigated;
+          const toContent = focusMainOnClose.current;
+          focusMainOnClose.current = false;
+          // Covers a link to the current page too, where no route change refocuses.
+          if (toContent) mainRef.current?.focus({ preventScroll: true });
+          return !toContent;
         }}
         title="Navigation menu"
         className="fixed inset-0 z-50 bg-black/40 md:hidden"
@@ -318,17 +325,14 @@ export default function AppLayout() {
           <SidebarNav
             label="Main (menu)"
             className="space-y-1"
-            onNavigate={() => {
-              navigatedFromDrawer.current = true;
-              setMobileNavOpen(false);
-            }}
+            onNavigate={closeDrawerToContent}
           />
           <div className="mt-4 flex flex-col gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-700">
             <Button
               variant="outline"
               size="sm"
               onClick={() => {
-                setMobileNavOpen(false);
+                closeDrawerToContent();
                 handleBuyCredits();
               }}
               disabled={!paymentsEnabled}
