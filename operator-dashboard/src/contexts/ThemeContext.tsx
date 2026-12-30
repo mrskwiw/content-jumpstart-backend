@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- intentional mixed export: context Provider component + `useTheme` hook share this module by design (HMR/DX rule, not correctness). */
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { onMediaQueryChange } from '@/utils/mediaQuery';
 
 type Theme = 'light' | 'dark' | 'system';
 
@@ -44,8 +45,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
       const handleChange = () => applyTheme('system');
 
-      mediaQuery.addEventListener('change', handleChange);
-      return () => mediaQuery.removeEventListener('change', handleChange);
+      // Legacy-safe (Safari < 14 has only addListener; calling the modern method threw, #363).
+      return onMediaQueryChange(mediaQuery, handleChange);
     }
   }, [theme]);
 

@@ -204,4 +204,33 @@ describe('ThemeContext', () => {
       }).toThrow('useTheme must be used within a ThemeProvider');
     });
   });
+
+  /** Bug #363: a MediaQueryList with only addListener (Safari < 14, old WebViews). */
+  describe('legacy MediaQueryList', () => {
+    it('follows system theme changes and unsubscribes, using addListener', () => {
+      let dark = false;
+      const listeners = new Set<() => void>();
+      window.matchMedia = ((query: string) => ({
+        get matches() {
+          return dark;
+        },
+        media: query,
+        addListener: (cb: () => void) => listeners.add(cb),
+        removeListener: (cb: () => void) => listeners.delete(cb),
+      })) as unknown as typeof window.matchMedia;
+
+      const { result, unmount } = renderHook(() => useTheme(), {
+        wrapper: ({ children }) => <ThemeProvider>{children}</ThemeProvider>,
+      });
+      expect(result.current.theme).toBe('system');
+      expect(listeners.size).toBe(1);
+
+      dark = true;
+      act(() => listeners.forEach((cb) => cb()));
+      expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+      unmount();
+      expect(listeners.size).toBe(0);
+    });
+  });
 });

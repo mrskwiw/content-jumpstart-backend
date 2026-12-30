@@ -213,9 +213,10 @@ describe('AppLayout phone navigation: breakpoint', () => {
 
 /** Codex review of 0af785ed: the layout mounts on a legacy-only MediaQueryList. */
 describe('AppLayout phone navigation: legacy matchMedia', () => {
-  it('mounts, closes on widen and unsubscribes with only addListener/removeListener', async () => {
+  it('mounts on a first visit, closes on widen and unsubscribes with only addListener/removeListener', async () => {
     let desktop = false;
     const listeners = new Set<() => void>();
+    const themeListeners = new Set<() => void>();
     const original = window.matchMedia;
     window.matchMedia = ((query: string) => ({
       get matches() {
@@ -224,17 +225,20 @@ describe('AppLayout phone navigation: legacy matchMedia', () => {
       media: query,
       addListener: (cb: () => void) => {
         if (query === '(min-width: 768px)') listeners.add(cb);
+        if (query === '(prefers-color-scheme: dark)') themeListeners.add(cb);
       },
       removeListener: (cb: () => void) => {
         listeners.delete(cb);
+        themeListeners.delete(cb);
       },
     })) as unknown as typeof window.matchMedia;
     try {
-      // ThemeContext uses addEventListener only for the system theme; pin a theme so
-      // this test isolates the layout's own listener.
-      localStorage.setItem('theme', 'light');
+      // No saved theme: a first visit, so ThemeProvider follows the system theme
+      // and subscribes too (#363). Both listeners must work on the legacy API.
+      localStorage.removeItem('theme');
       const { unmount } = renderWithProviders(<AppLayout />);
-      expect(listeners.size).toBe(1);
+      expect(listeners.size).toBe(1); // the md breakpoint (layout)
+      expect(themeListeners.size).toBe(1); // prefers-color-scheme (ThemeProvider)
       fireEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
       await screen.findByRole('dialog');
       desktop = true;
@@ -242,9 +246,9 @@ describe('AppLayout phone navigation: legacy matchMedia', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       unmount();
       expect(listeners.size).toBe(0);
+      expect(themeListeners.size).toBe(0);
     } finally {
       window.matchMedia = original;
-      localStorage.removeItem('theme');
     }
   });
 });
