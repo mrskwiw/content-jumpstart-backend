@@ -130,9 +130,12 @@ def _ensure_bucket(store: MediaStorage) -> None:
                 headers={**store._auth(), "Content-Type": "application/json"},
                 json={"id": store.bucket, "name": store.bucket, "public": False},
                 timeout=(5, 30),
+                allow_redirects=False,
             )
         except requests.RequestException as exc:
             raise StorageError(f"Supabase bucket check failed: {exc}") from exc
+        if 300 <= resp.status_code < 400:
+            raise StorageError(f"Supabase bucket check redirected ({resp.status_code}); refused")
         # 200: created. 400/409 "already exists": fine.
         if resp.status_code >= 400 and "already exists" not in resp.text.lower():
             raise StorageError(f"Supabase bucket {resp.status_code}: {resp.text[:300]}")
@@ -221,10 +224,11 @@ def delete_durable(keys: List[str]) -> List[str]:
     """
     if not keys:
         return []
-    store = durable_storage()
-    if store is None:
-        return list(keys)
     try:
+        # Built inside the handler: a half-set credential keeps the keys pending.
+        store = durable_storage()
+        if store is None:
+            return list(keys)
         return list(store.delete_objects(list(keys)))
     except StorageError as exc:
         logger.warning("Deliverable storage delete failed (%s); keys kept pending", exc)
@@ -299,7 +303,18 @@ def mark_storage_used(db: Session) -> None:
 
 def storage_used(db: Session) -> bool:
     """True when durable copies may exist, whether or not credentials are set now."""
-    return durable_storage() is not None or _config_value(db, USED_FLAG_KEY) == "true"
+    return _store_configured() or _config_value(db, USED_FLAG_KEY) == "true"
+
+
+def _store_configured() -> bool:
+    """Is a durable store set up? A half-set credential counts as yes (files may
+    exist) and never raises: it must not roll back a workspace erasure or lose a
+    queued delete (Codex review, scoped storage)."""
+    try:
+        return durable_storage() is not None
+    except StorageError as exc:
+        logger.error("Deliverable storage is misconfigured: %s", exc)
+        return True
 
 
 def _locked_queue(db: Session) -> List[str]:
@@ -368,10 +383,10 @@ def sweep_all() -> tuple:
     Returns ``(deleted, complete)``; ``complete`` is False when there is no store
     or listing/deleting failed, so the caller keeps the sweep pending.
     """
-    store = durable_storage()
-    if store is None:
-        return 0, False
     try:
+        store = durable_storage()
+        if store is None:
+            return 0, False
         keys = store.list_keys(KEY_PREFIX.rstrip("/"))
         failed = store.delete_objects(keys) if keys else []
     except StorageError as exc:
@@ -394,7 +409,7 @@ def discard(file_path: Optional[Path], db: Optional[Session] = None) -> None:
     except ValueError:
         return
     file_path.unlink(missing_ok=True)
-    if durable_storage() is None:
+    if not _store_configured():
         return  # local-only instance: the upload never happened, nothing to queue
     failed = delete_durable([storage_key(rel)])
     if not failed:

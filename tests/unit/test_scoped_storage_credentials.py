@@ -291,3 +291,75 @@ def test_url_without_any_credential_refuses(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("SUPABASE_URL", _URL)
     with pytest.raises(StorageError, match="SUPABASE_SERVICE_KEY not configured"):
         SupabaseStorage()
+
+
+# ── Codex review of 7eff5329 ──────────────────────────────────────────────────
+
+
+def test_an_anon_key_beside_a_service_key_keeps_service_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A working service-key deployment that also has SUPABASE_ANON_KEY set must
+    # not be switched into a scoped mode it has no login for.
+    monkeypatch.setenv("SUPABASE_URL", _URL)
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", _SERVICE)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", _ANON)
+    store = SupabaseStorage()
+    assert store.scoped is False
+    assert store._auth()["Authorization"] == f"Bearer {_SERVICE}"
+
+
+def test_an_anon_key_alone_is_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SUPABASE_URL", _URL)
+    monkeypatch.setenv("SUPABASE_ANON_KEY", _ANON)
+    assert storage_configured() is False
+
+
+@pytest.mark.parametrize("mode", ["scoped", "service"])
+def test_credential_calls_never_follow_redirects(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    if mode == "scoped":
+        _scoped(monkeypatch)
+        rec = Recorder([_token(1), _resp(307, text="moved")])
+    else:
+        monkeypatch.setenv("SUPABASE_URL", _URL)
+        monkeypatch.setenv("SUPABASE_SERVICE_KEY", _SERVICE)
+        rec = Recorder([_resp(302, text="moved")])
+    with patch("requests.post", rec), pytest.raises(StorageError, match="redirected"):
+        SupabaseStorage().put_bytes(b"x", "k.txt", "text/plain")
+    assert all(kw.get("allow_redirects") is False for _, kw in rec.calls)
+
+
+def test_a_redirected_sign_in_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _scoped(monkeypatch)
+    rec = Recorder([_resp(308, text="moved")])
+    with patch("requests.post", rec), pytest.raises(StorageError, match="redirected"):
+        SupabaseStorage().put_bytes(b"x", "k.txt", "text/plain")
+    assert rec.calls[0][1]["allow_redirects"] is False
+
+
+def test_a_late_rejection_does_not_drop_a_renewed_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    _scoped(monkeypatch)
+    with patch("requests.post", Recorder([_token(1)])):
+        session = SupabaseStorage()._session
+        assert session is not None and session.token() == "tok1"
+    session._access = "tok2"  # another request already renewed it
+    session.invalidate("tok1")  # the late rejection of the old token
+    assert session._access == "tok2"
+    session.invalidate("tok2")
+    assert session._access is None
+
+
+def test_a_half_rotated_credential_does_not_block_erasure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The password vanished: erasure must still see storage as in use, queue the
+    # deletes and report the sweep incomplete, never raise.
+    _scoped(monkeypatch)
+    monkeypatch.delenv("SUPABASE_ANON_KEY")
+    db = SimpleNamespace()
+    with patch.object(deliverable_files, "_config_value", return_value=None):
+        assert deliverable_files.storage_used(db) is True  # type: ignore[arg-type]
+    assert deliverable_files.sweep_all() == (0, False)
+    assert deliverable_files.delete_durable(["deliverables/a.md"]) == ["deliverables/a.md"]

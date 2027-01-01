@@ -738,7 +738,7 @@ def test_supabase_listing_walks_folders_and_pages(monkeypatch):
         ("deliverables/Acme", 1000): [{"name": "last.txt", "id": "x"}],
     }
 
-    def fake_post(url, headers, json, timeout):
+    def fake_post(url, headers, json, timeout, allow_redirects=True):
         return SimpleNamespace(
             status_code=200, text="", json=lambda: pages[(json["prefix"], json["offset"])]
         )

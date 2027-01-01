@@ -101,6 +101,9 @@ class StubStorage(MediaStorage):
 
 
 _SCOPED_VARS = ("SUPABASE_STORAGE_EMAIL", "SUPABASE_STORAGE_PASSWORD", "SUPABASE_ANON_KEY")
+# Only the login selects scoped mode: an anon key alone (harmless, and set on some
+# service-key instances) must not switch a working deployment off its key.
+_SCOPED_SELECTORS = ("SUPABASE_STORAGE_EMAIL", "SUPABASE_STORAGE_PASSWORD")
 # Renew an access token this long before it expires (they last an hour).
 _TOKEN_MARGIN_S = 300
 
@@ -118,7 +121,14 @@ def storage_configured() -> bool:
     """
     if not _env("SUPABASE_URL"):
         return False
-    return bool(_env("SUPABASE_SERVICE_KEY")) or any(_env(v) for v in _SCOPED_VARS)
+    return bool(_env("SUPABASE_SERVICE_KEY")) or any(_env(v) for v in _SCOPED_SELECTORS)
+
+
+def _no_redirect(resp: Any, what: str) -> None:
+    """Credential-bearing calls never follow redirects: requests keeps the apikey
+    header (and a 307/308 keeps the password body) on a cross-host hop."""
+    if 300 <= resp.status_code < 400:
+        raise StorageError(f"Supabase {what} redirected ({resp.status_code}); refused")
 
 
 class _ScopedSession:
@@ -148,9 +158,11 @@ class _ScopedSession:
                 headers={"apikey": self.anon_key, "Content-Type": "application/json"},
                 json=body,
                 timeout=(5, 30),
+                allow_redirects=False,
             )
         except requests.RequestException as exc:
             raise StorageError(f"Supabase storage sign-in failed: {exc}") from exc
+        _no_redirect(resp, "sign-in")
         if resp.status_code >= 400:
             if grant_type == "refresh_token":
                 return None  # fall back to a fresh sign-in
@@ -175,11 +187,16 @@ class _ScopedSession:
             self._expires_at = time.time() + float(data.get("expires_in") or 3600)
             return access
 
-    def invalidate(self) -> None:
-        """Drop the access token (the server rejected it); the next call renews."""
+    def invalidate(self, rejected: str) -> None:
+        """Drop the access token the server rejected; the next call renews.
+
+        Only if it is still the current one: a late rejection of a token another
+        request already replaced must not force a second, rate-limited sign-in.
+        """
         with self._lock:
-            self._access = None
-            self._expires_at = 0.0
+            if self._access == rejected:
+                self._access = None
+                self._expires_at = 0.0
 
 
 _sessions: Dict[Tuple[str, str, str, str], _ScopedSession] = {}
@@ -225,7 +242,7 @@ class SupabaseStorage(MediaStorage):
         self.bucket = os.getenv("MEDIA_STORAGE_BUCKET", "media").strip()
         self.key = _env("SUPABASE_SERVICE_KEY")
         scoped = [_env(v) for v in _SCOPED_VARS]
-        self.scoped = any(scoped)
+        self.scoped = any(_env(v) for v in _SCOPED_SELECTORS)
         self._session: Optional[_ScopedSession] = None
         if not self.base:
             raise StorageError("SUPABASE_URL not configured")
@@ -247,15 +264,23 @@ class SupabaseStorage(MediaStorage):
             }
         return {"apikey": self.key, "Authorization": f"Bearer {self.key}"}
 
+    @staticmethod
+    def _bearer(headers: dict) -> str:
+        return str(headers.get("Authorization", ""))[len("Bearer ") :]
+
     def _send(self, method: str, url: str, *, headers: Optional[dict] = None, **kwargs: Any):
         """One Storage API call with auth; a rejected scoped token is renewed once."""
         import requests
 
         call = getattr(requests, method)
-        resp = call(url, headers={**self._auth(), **(headers or {})}, **kwargs)
+        sent = {**self._auth(), **(headers or {})}
+        resp = call(url, headers=sent, allow_redirects=False, **kwargs)
         if self._session is not None and _rejected_token(resp):
-            self._session.invalidate()
-            resp = call(url, headers={**self._auth(), **(headers or {})}, **kwargs)
+            self._session.invalidate(self._bearer(sent))
+            resp = call(
+                url, headers={**self._auth(), **(headers or {})}, allow_redirects=False, **kwargs
+            )
+        _no_redirect(resp, "storage call")
         return resp
 
     def put_bytes(self, data: bytes, key: str, mime: str) -> StoredObject:
