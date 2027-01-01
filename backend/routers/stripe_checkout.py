@@ -164,28 +164,32 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     body = await request.body()
     sig_header = request.headers.get("stripe-signature", "")
 
-    if not settings.STRIPE_WEBHOOK_SECRET:
-        logger.warning("STRIPE_WEBHOOK_SECRET not configured — skipping signature verification")
-        try:
-            event = json.loads(body)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid payload")
-    else:
-        try:
-            event = stripe.Webhook.construct_event(body, sig_header, settings.STRIPE_WEBHOOK_SECRET)
-        except stripe.error.SignatureVerificationError:
-            logger.warning("Stripe webhook signature verification failed")
-            raise HTTPException(status_code=400, detail="Invalid signature")
-        except Exception as e:
-            logger.error(f"Webhook payload error: {e}")
-            raise HTTPException(status_code=400, detail="Invalid payload")
+    # BUGS #370: an unsigned event is never trusted. Without a signing secret there
+    # is no way to tell Stripe from anyone else, so refuse rather than guess.
+    if not (settings.STRIPE_WEBHOOK_SECRET or "").strip():
+        logger.error("Stripe webhook refused: STRIPE_WEBHOOK_SECRET is not configured")
+        raise HTTPException(status_code=503, detail="Stripe webhooks are not configured")
+    try:
+        stripe.Webhook.construct_event(body, sig_header, settings.STRIPE_WEBHOOK_SECRET)
+        # Read the event from the exact bytes just verified. construct_event's return
+        # value is a StripeObject, which from stripe-python v15 has no dict .get(), so
+        # every genuine event used to crash here with a 500 (found with BUGS #370).
+        event = json.loads(body)
+    except stripe.error.SignatureVerificationError:
+        logger.warning("Stripe webhook signature verification failed")
+        raise HTTPException(status_code=400, detail="Invalid signature")
+    except Exception as e:
+        logger.error(f"Webhook payload error: {e}")
+        raise HTTPException(status_code=400, detail="Invalid payload")
 
     event_type = event.get("type", "")
     event_data = event.get("data", {}).get("object", {})
 
     logger.info(f"Stripe webhook received: {event_type}")
 
-    if event_type == "checkout.session.completed":
+    # A delayed method (e.g. bank debit) completes the session unpaid and succeeds
+    # later; fulfill_payment checks payment_status with Stripe either way.
+    if event_type in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         session_id = event_data.get("id")
         if session_id:
             try:

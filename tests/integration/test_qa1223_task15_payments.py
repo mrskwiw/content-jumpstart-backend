@@ -63,8 +63,13 @@ def test_stripe_config_reports_enabled_without_secret(client, db_session, monkey
     monkeypatch.setattr(
         settings, "STRIPE_SECRET_KEY", "sk_test_dummy_value"
     )  # pragma: allowlist secret
+    # Payments count as on only with the webhook secret too (BUGS #370).
+    monkeypatch.setattr(
+        settings, "STRIPE_WEBHOOK_SECRET", "whsec_dummy_value"
+    )  # pragma: allowlist secret
     u = _user(db_session, "user-t15-c")
     r = client.get("/api/stripe/config", headers=_hdr(u))
     assert r.status_code == 200
     assert r.json() == {"enabled": True}
     assert "sk_test" not in r.text
+    assert "whsec" not in r.text

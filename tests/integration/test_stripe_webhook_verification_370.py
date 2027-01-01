@@ -1,0 +1,223 @@
+"""BUGS #370: the instance's Stripe webhook must never grant credits on an unverified event.
+
+Before the fix, with ``STRIPE_WEBHOOK_SECRET`` unset the webhook parsed any POST body
+as a trusted event, and ``fulfill_payment`` granted the package's credits for any
+pending session id without asking Stripe whether it was paid. A signed-in user could
+start a checkout, skip paying, and post a fake ``checkout.session.completed``.
+
+Now: no secret means the webhook refuses (503) and payments report as off; a signed
+event is fulfilled only after Stripe confirms the session is paid for the expected
+amount in USD.
+"""
+
+import hashlib
+import hmac
+import json
+import time
+
+import pytest
+
+from backend.config import settings
+from backend.models import User
+from backend.models.credit import CreditPackage
+from backend.models.stripe_payment import StripePayment
+from backend.services import stripe_service
+from backend.utils.auth import create_access_token, get_password_hash
+
+WHSEC = "whsec_test_370_signing_secret"  # pragma: allowlist secret
+SESSION = "cs_test_370"
+PW = "Zx9!qWmp7Kt#"  # pragma: allowlist secret
+
+
+@pytest.fixture
+def buyer(db_session):
+    user = User(
+        id="user-370",
+        email="buyer370@example.com",
+        hashed_password=get_password_hash(PW),
+        full_name="Buyer",
+        is_active=True,
+        is_superuser=False,
+        credit_balance=0,
+        total_credits_purchased=0,
+    )
+    db_session.add(user)
+    db_session.add(
+        CreditPackage(id="pkg-370", name="Top-up 100", credits=100, price_usd=100.0, is_active=True)
+    )
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+@pytest.fixture
+def pending(db_session, buyer):
+    payment = StripePayment(
+        id="spay-370",
+        user_id=buyer.id,
+        stripe_session_id=SESSION,
+        package_id="pkg-370",
+        amount_usd=100.0,
+        credits=100,
+        status="pending",
+    )
+    db_session.add(payment)
+    db_session.commit()
+    return payment
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_370")  # pragma: allowlist secret
+    monkeypatch.setattr(settings, "STRIPE_WEBHOOK_SECRET", WHSEC)
+
+
+def _stripe_session(monkeypatch, **fields):
+    """Replace the call that asks Stripe about a session; record what was asked."""
+    asked: list[str] = []
+    session = {
+        "id": SESSION,
+        "payment_status": "paid",
+        "amount_total": 10_000,
+        "currency": "usd",
+        **fields,
+    }
+
+    def fake(session_id: str) -> dict:
+        asked.append(session_id)
+        return session
+
+    monkeypatch.setattr(stripe_service, "_retrieve_checkout_session", fake)
+    return asked
+
+
+def _event(event_type: str = "checkout.session.completed") -> bytes:
+    return json.dumps(
+        {
+            "id": "evt_370",
+            "object": "event",
+            "type": event_type,
+            "data": {"object": {"id": SESSION, "object": "checkout.session"}},
+        }
+    ).encode()
+
+
+def _signed(payload: bytes, secret: str = WHSEC) -> dict:
+    ts = int(time.time())
+    sig = hmac.new(secret.encode(), f"{ts}.".encode() + payload, hashlib.sha256).hexdigest()
+    return {"stripe-signature": f"t={ts},v1={sig}", "content-type": "application/json"}
+
+
+def _balance(db_session, buyer) -> int:
+    db_session.expire_all()
+    return db_session.get(User, buyer.id).credit_balance
+
+
+def _status(db_session) -> str:
+    db_session.expire_all()
+    return db_session.get(StripePayment, "spay-370").status
+
+
+def test_unsigned_event_is_refused_when_no_secret_is_set(
+    client, db_session, buyer, pending, monkeypatch
+):
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_370")  # pragma: allowlist secret
+    monkeypatch.setattr(settings, "STRIPE_WEBHOOK_SECRET", "")
+    _stripe_session(monkeypatch)
+    r = client.post(
+        "/api/stripe/webhook", content=_event(), headers={"content-type": "application/json"}
+    )
+    assert r.status_code == 503, r.text
+    assert _balance(db_session, buyer) == 0
+    assert _status(db_session) == "pending"
+
+
+def test_a_bad_signature_is_rejected(client, db_session, buyer, pending, configured, monkeypatch):
+    _stripe_session(monkeypatch)
+    r = client.post(
+        "/api/stripe/webhook", content=_event(), headers=_signed(_event(), "whsec_wrong")
+    )
+    assert r.status_code == 400, r.text
+    assert _balance(db_session, buyer) == 0
+
+
+def test_a_signed_event_for_a_paid_session_grants_once(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    asked = _stripe_session(monkeypatch)
+    body = _event()
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert asked and asked[0] == SESSION  # Stripe was asked, not the event trusted
+    assert _balance(db_session, buyer) == 100  # once, not twice
+    assert _status(db_session) == "completed"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"payment_status": "unpaid"},
+        {"payment_status": "no_payment_required"},
+        {"amount_total": 100},  # $1 paid for a $100 package
+        {"currency": "eur"},
+        {"id": "cs_test_someone_else"},
+    ],
+    ids=["unpaid", "no-payment", "wrong-amount", "wrong-currency", "wrong-session"],
+)
+def test_a_signed_event_grants_nothing_unless_stripe_confirms_the_payment(
+    client, db_session, buyer, pending, configured, monkeypatch, fields
+):
+    _stripe_session(monkeypatch, **fields)
+    body = _event()
+    r = client.post("/api/stripe/webhook", content=body, headers=_signed(body))
+    assert r.status_code == 200, r.text  # acknowledged, so Stripe doesn't retry forever
+    assert _balance(db_session, buyer) == 0
+    assert _status(db_session) == "pending"
+
+
+def test_a_delayed_payment_is_fulfilled_when_it_succeeds(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    _stripe_session(monkeypatch)
+    body = _event("checkout.session.async_payment_succeeded")
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert _balance(db_session, buyer) == 100
+
+
+def test_a_stripe_lookup_failure_is_retried_not_granted(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    def boom(session_id: str) -> dict:
+        raise RuntimeError("stripe unavailable")
+
+    monkeypatch.setattr(stripe_service, "_retrieve_checkout_session", boom)
+    body = _event()
+    r = client.post("/api/stripe/webhook", content=body, headers=_signed(body))
+    assert r.status_code == 500  # Stripe retries the delivery later
+    assert _balance(db_session, buyer) == 0
+    assert _status(db_session) == "pending"
+
+
+def test_payments_are_off_without_a_webhook_secret(client, db_session, buyer, monkeypatch):
+    # A checkout that can never be fulfilled must not take money.
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test_370")  # pragma: allowlist secret
+    monkeypatch.setattr(settings, "STRIPE_WEBHOOK_SECRET", "")
+    hdr = {"Authorization": f"Bearer {create_access_token(data={'sub': buyer.id})}"}
+    assert client.get("/api/stripe/config", headers=hdr).json() == {"enabled": False}
+    r = client.post(
+        "/api/stripe/checkout",
+        json={
+            "package_id": "pkg-370",
+            "success_url": "https://x.test/ok",
+            "cancel_url": "https://x.test/no",
+            "accepted_terms": True,
+        },
+        headers=hdr,
+    )
+    assert r.status_code == 503, r.text

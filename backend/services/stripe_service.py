@@ -21,8 +21,15 @@ logger = logging.getLogger(__name__)
 
 
 def is_configured() -> bool:
-    """True when a Stripe secret key is set, i.e. payments can actually be taken."""
-    return bool((settings.STRIPE_SECRET_KEY or "").strip())
+    """True when payments can be both taken and fulfilled on this instance.
+
+    Needs the secret key (to open a Checkout) AND the webhook signing secret (to
+    trust the completion event). With only the key, a customer could pay for credits
+    that no verified webhook can ever grant, so payments report as off (BUGS #370).
+    """
+    return bool((settings.STRIPE_SECRET_KEY or "").strip()) and bool(
+        (settings.STRIPE_WEBHOOK_SECRET or "").strip()
+    )
 
 
 def _get_stripe():
@@ -33,6 +40,17 @@ def _get_stripe():
     elif settings.STRIPE_SECRET_KEY.startswith("sk_live_"):
         logger.info("Stripe mode: LIVE")
     return stripe
+
+
+def _retrieve_checkout_session(session_id: str) -> dict:
+    """Ask Stripe for a Checkout Session (the one network call fulfillment trusts).
+
+    A separate function so tests can replace it without a Stripe account.
+    """
+    session = _get_stripe().checkout.Session.retrieve(session_id)
+    # StripeObject stopped being a dict in stripe-python v15; to_dict() exists on both.
+    to_dict = getattr(session, "to_dict", None)
+    return to_dict() if callable(to_dict) else dict(session)
 
 
 def get_or_create_stripe_customer(db: Session, user) -> str:
@@ -112,10 +130,35 @@ def create_checkout_session(
     return {"checkout_url": session.url, "session_id": session.id}
 
 
+def _confirms_payment(session: dict, payment: StripePayment) -> bool:
+    """Whether Stripe's own record of the session shows this payment made in full.
+
+    The expected amount uses the same conversion as ``create_checkout_session``.
+    """
+    expected_cents = int(float(payment.amount_usd) * 100)
+    problems = []
+    if session.get("id") != payment.stripe_session_id:
+        problems.append("session id differs")
+    if session.get("payment_status") != "paid":
+        problems.append(f"payment_status={session.get('payment_status')!r}")
+    if session.get("amount_total") != expected_cents:
+        problems.append(f"amount_total={session.get('amount_total')!r}, expected {expected_cents}")
+    if str(session.get("currency") or "").lower() != "usd":
+        problems.append(f"currency={session.get('currency')!r}")
+    if problems:
+        logger.warning(
+            f"Webhook: not granting session {payment.stripe_session_id}: {'; '.join(problems)}"
+        )
+        return False
+    return True
+
+
 def fulfill_payment(db: Session, session_id: str) -> bool:
     """
-    Idempotent payment fulfillment. Called by webhook on checkout.session.completed.
-    Returns True if credits were added, False if already fulfilled.
+    Idempotent payment fulfillment. Called by the webhook on
+    checkout.session.completed and checkout.session.async_payment_succeeded.
+    Returns True if credits were added; False if the session is unknown, already
+    fulfilled, or Stripe does not confirm it paid in full (BUGS #370).
 
     Bug #177: Stripe retries webhooks, and two duplicate deliveries can arrive
     concurrently. A plain status check is not atomic — both could read
@@ -138,6 +181,17 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
 
     if payment.status == "completed":
         logger.info(f"Webhook: Payment {session_id} already completed (idempotency guard)")
+        return False
+    # BUGS #370: never grant on the event's word alone. Ask Stripe whether this
+    # session was actually paid, for this payment's amount, in USD. A lookup failure
+    # raises, so the webhook answers 500 and Stripe redelivers later.
+    try:
+        session = _retrieve_checkout_session(session_id)
+    except Exception:
+        db.rollback()  # release the row lock before the error propagates
+        raise
+    if not _confirms_payment(session, payment):
+        db.rollback()
         return False
 
     try:

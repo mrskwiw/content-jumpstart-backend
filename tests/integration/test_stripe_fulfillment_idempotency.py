@@ -64,6 +64,21 @@ def pending_payment(db_session, buyer, package):
     return payment
 
 
+@pytest.fixture(autouse=True)
+def stripe_confirms_paid(monkeypatch):
+    """fulfill_payment asks Stripe about the session first (BUGS #370): say it's paid."""
+    monkeypatch.setattr(
+        stripe_service,
+        "_retrieve_checkout_session",
+        lambda session_id: {
+            "id": session_id,
+            "payment_status": "paid",
+            "amount_total": 20_000,
+            "currency": "usd",
+        },
+    )
+
+
 class TestFulfillPaymentIdempotency:
     def test_first_fulfillment_grants_credits(self, db_session, buyer, pending_payment):
         granted = stripe_service.fulfill_payment(db_session, "cs_test_177")
