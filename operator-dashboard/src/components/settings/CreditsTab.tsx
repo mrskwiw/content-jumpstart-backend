@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { creditsApi } from '@/api/credits';
 import { stripeApi } from '@/api/stripe';
 import { adminApi } from '@/api/admin';
 import type { User as AdminUser } from '@/api/admin';
 import { getApiErrorMessage } from '@/utils/apiError';
-import { createCreditCheckout, createBillingPortalUrl } from '@/utils/checkout';
+import { createCreditCheckout, createCreditTopup, createBillingPortalUrl } from '@/utils/checkout';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { usePaymentsEnabled, PAYMENTS_OFF_MESSAGE } from '@/hooks/usePaymentsEnabled';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
@@ -134,6 +136,28 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   ];
   // Bug #315: every checkout/portal failure is shown, never swallowed.
   const [billingError, setBillingError] = useState<string | null>(null);
+  // BUGS #371: a control-plane workspace sells fixed top-ups through the control plane
+  // (its own Stripe checkout can't be credited there), in place of the packages.
+  const topupQuery = useQuery({ queryKey: ['stripe', 'topup-options'], queryFn: () => stripeApi.getTopupOptions(), retry: false });
+  const topupsEnabled = topupQuery.data?.enabled === true;
+  const topupAmounts = topupQuery.data?.amounts ?? [];
+  const pricePerCredit = topupQuery.data?.price_per_credit_usd ?? 1;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const checkoutResult = searchParams.get('checkout');
+  // Stripe sends the buyer back with ?checkout=success|cancelled: say what happened
+  // once, then drop the flag so a reload doesn't repeat it.
+  useEffect(() => {
+    if (checkoutResult !== 'success' && checkoutResult !== 'cancelled') return;
+    if (checkoutResult === 'success') {
+      toast.success('Payment received. Your credits will appear here within a minute.');
+      void queryClient.invalidateQueries({ queryKey: ['credits'] });
+    } else {
+      toast.info('Checkout cancelled. You were not charged.');
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('checkout');
+    setSearchParams(next, { replace: true });
+  }, [checkoutResult, searchParams, setSearchParams, queryClient]);
   const paymentsQuery = useQuery({ queryKey: ['stripe', 'payments'], queryFn: () => stripeApi.getPayments() });
   const paymentHistory = paymentsQuery.data ?? [];
   const { data: allUsers = [] } = useQuery({ queryKey: ['admin', 'users'], queryFn: () => adminApi.listUsers({ limit: 100 }), enabled: isSuperAdmin && showGrantCreditsModal });
@@ -202,7 +226,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         {/* Credit Packages */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h2>
-          {!paymentsEnabled && (
+          {!paymentsEnabled && !topupsEnabled && (
             <div role="status" className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-3 text-sm text-neutral-700 dark:text-neutral-300">{PAYMENTS_OFF_MESSAGE}</div>
           )}
           {billingError && (
@@ -229,6 +253,37 @@ export function CreditsTab({ isSuperAdmin }: Props) {
             </label>
           </div>
 
+          {topupsEnabled ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {topupAmounts.map(amount => {
+                const price = (amount * pricePerCredit).toLocaleString();
+                return (
+                  <button
+                    key={amount}
+                    type="button"
+                    disabled={!refundAck}
+                    aria-label={`Buy ${amount.toLocaleString()} credits for $${price}`}
+                    title={!refundAck ? 'Please acknowledge the Refund Policy above to continue' : undefined}
+                    onClick={async () => {
+                      if (!refundAck) return;
+                      setBillingError(null);
+                      try {
+                        window.location.href = await createCreditTopup(amount);
+                      } catch (err) {
+                        setBillingError(getApiErrorMessage(err, 'Failed to start checkout. Please try again.'));
+                      }
+                    }}
+                    className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4 text-left hover:border-primary-400 dark:hover:border-primary-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span className="block text-2xl font-bold text-neutral-900 dark:text-neutral-100">{amount.toLocaleString()}</span>
+                    <span className="block text-sm text-neutral-600 dark:text-neutral-400">credits</span>
+                    <span className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary-700 dark:text-primary-400"><CreditCard className="h-4 w-4" aria-hidden="true" />${price}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {creditPackages.map(pkg => (
               <div key={pkg.id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-4 hover:border-primary-400 dark:hover:border-primary-600 transition-colors">
@@ -252,6 +307,8 @@ export function CreditsTab({ isSuperAdmin }: Props) {
           {packagesQuery.isError ? (
             <QueryErrorState title="Couldn't load credit packages" error={packagesQuery.error} onRetry={() => void packagesQuery.refetch()} retrying={packagesQuery.isFetching} />
           ) : packagesQuery.isSuccess && creditPackages.length === 0 && <div className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">No credit packages available. Contact support for custom pricing.</div>}
+          </>
+          )}
         </div>
 
         {/* Payment History */}

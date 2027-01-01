@@ -35,9 +35,38 @@ export interface StripeConfig {
   enabled: boolean;
 }
 
+/** Fixed top-up sizes a control-plane workspace sells (BUGS #371). */
+export interface TopupOptions {
+  enabled: boolean;
+  amounts: number[];
+  price_per_credit_usd: number;
+}
+
+export interface TopupRequest {
+  credits: number;
+  accepted_terms: boolean;
+  consent_version?: string;
+}
+
+export interface TopupResponse {
+  checkout_url: string;
+}
+
 export const stripeApi = {
   async getConfig(): Promise<StripeConfig> {
     const { data } = await apiClient.get('/api/stripe/config');
+    return data;
+  },
+
+  /** Whether this workspace sells top-ups through the control plane, and in what sizes. */
+  async getTopupOptions(): Promise<TopupOptions> {
+    const { data } = await apiClient.get('/api/stripe/topup-options');
+    return data;
+  },
+
+  /** Start a top-up; returns the Stripe Checkout URL the control plane created. */
+  async createTopup(req: TopupRequest): Promise<TopupResponse> {
+    const { data } = await apiClient.post('/api/stripe/topup', req);
     return data;
   },
 

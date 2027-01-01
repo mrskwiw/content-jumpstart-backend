@@ -40,6 +40,23 @@ export async function createCreditCheckout(packageId: string, cancelPath: string
 }
 
 /**
+ * Start a fixed-size credit top-up through the control plane (BUGS #371) and return
+ * the Stripe Checkout URL. The control plane sets the return URLs (this workspace's
+ * Credits tab with `checkout=success|cancelled`). Throws the API error on failure.
+ *
+ * @param credits - One of the sizes from `/api/stripe/topup-options`
+ * @returns The hosted checkout URL to navigate to
+ */
+export async function createCreditTopup(credits: number): Promise<string> {
+  const session = await stripeApi.createTopup({
+    credits,
+    accepted_terms: true,
+    consent_version: LEGAL_CONSENT_VERSION,
+  });
+  return session.checkout_url;
+}
+
+/**
  * Billing-portal URL for the signed-in account. Throws the API error on failure.
  *
  * @param returnPath - In-app path the portal's "return" link points to

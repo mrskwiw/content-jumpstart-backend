@@ -10,13 +10,18 @@ import { CreditsTab } from '../CreditsTab';
 import { creditsApi } from '@/api/credits';
 import { stripeApi } from '@/api/stripe';
 import { adminApi } from '@/api/admin';
+import { toast } from 'sonner';
 
 jest.mock('@/api/credits', () => ({
   creditsApi: { getBalance: jest.fn(), getPackages: jest.fn(), getTransactions: jest.fn() },
 }));
 jest.mock('@/api/stripe', () => ({
-  stripeApi: { getPayments: jest.fn(), createCheckoutSession: jest.fn(), getBillingPortalUrl: jest.fn(), getConfig: jest.fn() },
+  stripeApi: {
+    getPayments: jest.fn(), createCheckoutSession: jest.fn(), getBillingPortalUrl: jest.fn(), getConfig: jest.fn(),
+    getTopupOptions: jest.fn(), createTopup: jest.fn(),
+  },
 }));
+jest.mock('sonner', () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn(), info: jest.fn() }) }));
 jest.mock('@/api/admin', () => ({
   adminApi: { listUsers: jest.fn(), grantCredits: jest.fn() },
 }));
@@ -40,6 +45,8 @@ describe('CreditsTab', () => {
     credits.getTransactions.mockResolvedValue([]);
     stripe.getPayments.mockResolvedValue([]);
     stripe.getConfig.mockResolvedValue({ enabled: true });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    window.history.pushState({}, '', '/dashboard/settings?tab=credits');
     admin.listUsers.mockResolvedValue([]);
   });
 
@@ -172,5 +179,57 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
     await user.click(await screen.findByRole('checkbox'));
     expect(screen.getByRole('button', { name: /purchase/i })).toBeEnabled();
     expect(screen.queryByText('Payments are not configured on this server')).not.toBeInTheDocument();
+  });
+
+  // BUGS #371: a control-plane workspace sells fixed top-ups through the control plane.
+  describe('top-ups through the control plane', () => {
+    beforeEach(() => {
+      stripe.getTopupOptions.mockResolvedValue({ enabled: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    });
+
+    it('offers the four fixed sizes at a dollar each instead of the packages', async () => {
+      render(<CreditsTab isSuperAdmin={false} />);
+      for (const label of ['Buy 100 credits for $100', 'Buy 500 credits for $500', 'Buy 1,000 credits for $1,000', 'Buy 2,500 credits for $2,500']) {
+        expect(await screen.findByRole('button', { name: label })).toBeInTheDocument();
+      }
+      expect(screen.queryByRole('button', { name: /^purchase$/i })).not.toBeInTheDocument();
+    });
+
+    it('needs the refund acknowledgement, then sends the buyer to checkout', async () => {
+      stripe.createTopup.mockResolvedValue({ checkout_url: 'https://checkout.stripe.com/c/pay/cs_1' });
+      const user = userEvent.setup();
+      render(<CreditsTab isSuperAdmin={false} />);
+      const buy = await screen.findByRole('button', { name: 'Buy 500 credits for $500' });
+      expect(buy).toBeDisabled();
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(buy);
+      await waitFor(() => expect(stripe.createTopup).toHaveBeenCalled());
+      expect(stripe.createTopup.mock.calls[0][0]).toEqual({ credits: 500, accepted_terms: true, consent_version: expect.any(String) });
+    });
+
+    it('shows the server message when a top-up cannot start', async () => {
+      stripe.createTopup.mockRejectedValue({ response: { status: 502, data: { detail: 'The billing service could not start checkout' } } });
+      const user = userEvent.setup();
+      render(<CreditsTab isSuperAdmin={false} />);
+      await user.click(await screen.findByRole('checkbox'));
+      await user.click(await screen.findByRole('button', { name: 'Buy 100 credits for $100' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('The billing service could not start checkout');
+    });
+
+    it('confirms a completed checkout on return and clears the flag', async () => {
+      window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=success');
+      render(<CreditsTab isSuperAdmin={false} />);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+      expect((toast.success as jest.Mock).mock.calls[0][0]).toMatch(/credits will appear/i);
+      await waitFor(() => expect(window.location.search).not.toContain('checkout='));
+      expect(window.location.search).toContain('tab=credits');
+    });
+
+    it('says nothing was charged when checkout is cancelled', async () => {
+      window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=cancelled');
+      render(<CreditsTab isSuperAdmin={false} />);
+      await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1));
+      expect((toast.info as jest.Mock).mock.calls[0][0]).toMatch(/not charged/i);
+    });
   });
 });
