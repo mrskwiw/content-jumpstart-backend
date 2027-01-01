@@ -269,6 +269,9 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: str = ""
     STRIPE_PUBLISHABLE_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
+    # Base URL of the control plane that manages this instance (set at provisioning).
+    # When set and the instance is claimed, credit top-ups go through it (BUGS #371).
+    CONTROL_PLANE_URL: str = ""
 
     # U.S. Census Bureau API (optional — enhances Audience Research with real demographic data)
     # Free key at: https://api.census.gov/data/key_signup.html

@@ -50,6 +50,28 @@ class BillingPortalResponse(BaseModel):
     portal_url: str
 
 
+class TopupRequest(BaseModel):
+    """Buy a fixed-size credit top-up through the control plane (BUGS #371)."""
+
+    credits: int
+    accepted_terms: bool = False
+    consent_version: Optional[str] = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class TopupOptionsResponse(BaseModel):
+    """What this instance can sell as a top-up. ``enabled`` False hides the offer."""
+
+    enabled: bool
+    amounts: list[int]
+    price_per_credit_usd: int
+
+
+class TopupResponse(BaseModel):
+    checkout_url: str
+
+
 class StripeConfigResponse(BaseModel):
     """Public payments availability flag; never carries keys."""
 

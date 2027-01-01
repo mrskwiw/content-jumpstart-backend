@@ -5,6 +5,8 @@ Endpoints:
   POST   /api/stripe/checkout              — create checkout session
   GET    /api/stripe/payment-status/{id}   — poll payment status
   POST   /api/stripe/webhook               — Stripe webhook (no auth, sig verified)
+  GET    /api/stripe/topup-options         — fixed top-up sizes (control-plane instances)
+  POST   /api/stripe/topup                 — start a top-up through the control plane
 """
 
 import json
@@ -12,6 +14,7 @@ import logging
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -27,8 +30,11 @@ from backend.schemas.stripe_schemas import (
     PaymentHistoryItem,
     PaymentStatusResponse,
     StripeConfigResponse,
+    TopupOptionsResponse,
+    TopupRequest,
+    TopupResponse,
 )
-from backend.services import stripe_service
+from backend.services import control_plane_billing, stripe_service
 from backend.utils.http_rate_limiter import standard_limiter
 
 router = APIRouter()
@@ -59,6 +65,14 @@ async def create_checkout_session(
         raise HTTPException(
             status_code=400,
             detail="You must accept the Terms of Service and Refund Policy to purchase.",
+        )
+
+    # A control-plane instance buys through /topup: a payment here would be reported
+    # to the control plane's webhook, never to this instance, and never credited.
+    if control_plane_billing.is_managed(db):
+        raise HTTPException(
+            status_code=409,
+            detail="Buy credits with the top-up options on the Credits tab.",
         )
 
     # Payments off (no STRIPE_SECRET_KEY): say so plainly instead of a misleading 502.
@@ -118,6 +132,75 @@ async def create_checkout_session(
     except stripe.error.StripeError as e:
         logger.error(f"Stripe error creating checkout session: {e}")
         raise HTTPException(status_code=502, detail="Payment service unavailable")
+
+
+@router.get("/topup-options", response_model=TopupOptionsResponse)
+async def get_topup_options(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The fixed top-up sizes, and whether this instance can sell them (BUGS #371)."""
+    return TopupOptionsResponse(
+        enabled=control_plane_billing.is_managed(db),
+        amounts=list(control_plane_billing.TOPUP_AMOUNTS),
+        price_per_credit_usd=control_plane_billing.PRICE_PER_CREDIT_USD,
+    )
+
+
+@router.post("/topup", response_model=TopupResponse)
+@standard_limiter.limit("20/hour")
+async def create_topup(
+    request: Request,
+    body: TopupRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Start a credit top-up: the control plane creates the Stripe Checkout and, once
+    Stripe confirms payment, grants the credits into this instance (BUGS #371)."""
+    from backend.services import audit_service
+
+    if not body.accepted_terms:
+        raise HTTPException(
+            status_code=400,
+            detail="You must accept the Terms of Service and Refund Policy to purchase.",
+        )
+    if body.credits not in control_plane_billing.TOPUP_AMOUNTS:
+        sizes = ", ".join(f"{n:,}" for n in control_plane_billing.TOPUP_AMOUNTS)
+        raise HTTPException(status_code=400, detail=f"Top-ups come in {sizes} credits.")
+    if not control_plane_billing.is_managed(db):
+        raise HTTPException(status_code=503, detail="Top-ups are not available on this workspace")
+
+    # Consent is recorded before checkout starts, fail-closed, as for /checkout.
+    try:
+        audit_service.log_action(
+            db,
+            user_id=current_user.id,
+            user_email=getattr(current_user, "email", None),
+            action="Accepted Terms & Refund Policy at checkout",
+            action_type="system",
+            resource_type="payment",
+            resource_id=f"topup-{body.credits}",
+            details=f"Consent version: {body.consent_version or 'unspecified'}",
+            ip_address=audit_service.get_client_ip(request),
+            metadata={
+                "accepted_terms": True,
+                "consent_version": body.consent_version,
+                "credits": body.credits,
+            },
+            raise_on_error=True,
+        )
+    except Exception as e:
+        logger.error(f"Failed to record top-up consent: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="Could not record your consent; purchase not started. Please try again.",
+        )
+
+    try:
+        url = await run_in_threadpool(control_plane_billing.start_topup, db, body.credits)
+    except control_plane_billing.ControlPlaneError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return TopupResponse(checkout_url=url)
 
 
 @router.get("/payment-status/{session_id}", response_model=PaymentStatusResponse)

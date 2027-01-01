@@ -12249,6 +12249,80 @@
         ]
       }
     },
+    "/api/stripe/topup-options": {
+      "get": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Get Topup Options",
+        "description": "The fixed top-up sizes, and whether this instance can sell them (BUGS #371).",
+        "operationId": "get_topup_options_api_stripe_topup_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopupOptionsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
+    "/api/stripe/topup": {
+      "post": {
+        "tags": [
+          "Payments"
+        ],
+        "summary": "Create Topup",
+        "description": "Start a credit top-up: the control plane creates the Stripe Checkout and, once\nStripe confirms payment, grants the credits into this instance (BUGS #371).",
+        "operationId": "create_topup_api_stripe_topup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopupResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearerWith401": []
+          }
+        ]
+      }
+    },
     "/api/stripe/payment-status/{session_id}": {
       "get": {
         "tags": [
@@ -22802,6 +22876,77 @@
         ],
         "title": "ToolPrerequisiteStatus",
         "description": "Prerequisite status for a single tool"
+      },
+      "TopupOptionsResponse": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "amounts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Amounts"
+          },
+          "price_per_credit_usd": {
+            "type": "integer",
+            "title": "Price Per Credit Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "amounts",
+          "price_per_credit_usd"
+        ],
+        "title": "TopupOptionsResponse",
+        "description": "What this instance can sell as a top-up. ``enabled`` False hides the offer."
+      },
+      "TopupRequest": {
+        "properties": {
+          "credits": {
+            "type": "integer",
+            "title": "Credits"
+          },
+          "accepted_terms": {
+            "type": "boolean",
+            "title": "Accepted Terms",
+            "default": false
+          },
+          "consent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "credits"
+        ],
+        "title": "TopupRequest",
+        "description": "Buy a fixed-size credit top-up through the control plane (BUGS #371)."
+      },
+      "TopupResponse": {
+        "properties": {
+          "checkout_url": {
+            "type": "string",
+            "title": "Checkout Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checkout_url"
+        ],
+        "title": "TopupResponse"
       },
       "TransactionSummary": {
         "properties": {

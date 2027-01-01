@@ -5702,6 +5702,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stripe/topup-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Topup Options
+         * @description The fixed top-up sizes, and whether this instance can sell them (BUGS #371).
+         */
+        get: operations["get_topup_options_api_stripe_topup_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stripe/topup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Topup
+         * @description Start a credit top-up: the control plane creates the Stripe Checkout and, once
+         *     Stripe confirms payment, grants the credits into this instance (BUGS #371).
+         */
+        post: operations["create_topup_api_stripe_topup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stripe/payment-status/{session_id}": {
         parameters: {
             query?: never;
@@ -9572,6 +9613,38 @@ export interface components {
             missing_recommended: string[];
             /** Error Message */
             error_message?: string | null;
+        };
+        /**
+         * TopupOptionsResponse
+         * @description What this instance can sell as a top-up. ``enabled`` False hides the offer.
+         */
+        TopupOptionsResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Amounts */
+            amounts: number[];
+            /** Price Per Credit Usd */
+            price_per_credit_usd: number;
+        };
+        /**
+         * TopupRequest
+         * @description Buy a fixed-size credit top-up through the control plane (BUGS #371).
+         */
+        TopupRequest: {
+            /** Credits */
+            credits: number;
+            /**
+             * Accepted Terms
+             * @default false
+             */
+            accepted_terms: boolean;
+            /** Consent Version */
+            consent_version?: string | null;
+        };
+        /** TopupResponse */
+        TopupResponse: {
+            /** Checkout Url */
+            checkout_url: string;
         };
         /**
          * TransactionSummary
@@ -17544,6 +17617,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckoutSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_topup_options_api_stripe_topup_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopupOptionsResponse"];
+                };
+            };
+        };
+    };
+    create_topup_api_stripe_topup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopupResponse"];
                 };
             };
             /** @description Validation Error */
