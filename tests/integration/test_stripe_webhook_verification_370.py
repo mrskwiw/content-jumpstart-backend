@@ -332,3 +332,45 @@ def test_no_transaction_is_held_open_while_asking_stripe(db_session, buyer, pend
     monkeypatch.setattr(stripe_service, "_retrieve_checkout_session", lookup)
     assert stripe_service.fulfill_payment(db_session, SESSION) is True
     assert held == [False]  # the pooled connection was released before the network call
+
+
+# ── Codex round 3 ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("recorded", [None, 0])
+def test_a_payment_with_no_recorded_credits_is_never_settled(
+    db_session, buyer, pending, monkeypatch, recorded
+):
+    # Without the count bought at checkout, settling would fall back to the package's
+    # current size: grant nothing and leave the row for reconciliation instead.
+    pending.credits = recorded
+    db_session.commit()
+    _stripe_session(monkeypatch)
+    assert stripe_service.fulfill_payment(db_session, SESSION) is False
+    assert _balance(db_session, buyer) == 0
+    db_session.refresh(pending)
+    assert pending.status == "pending"
+
+
+def test_a_delayed_failure_is_recorded_off_the_event_loop(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    import asyncio
+
+    where: list[str] = []
+    real = stripe_service.fail_checkout_session
+
+    def spy(db, session_id):
+        try:
+            asyncio.get_running_loop()
+            where.append("event loop")
+        except RuntimeError:
+            where.append("worker thread")
+        return real(db, session_id)
+
+    monkeypatch.setattr(stripe_service, "fail_checkout_session", spy)
+    body = _event("checkout.session.async_payment_failed")
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert where == ["worker thread"]

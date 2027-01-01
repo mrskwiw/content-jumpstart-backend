@@ -180,6 +180,11 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
     credits_bought = payment.credits
     amount_usd = payment.amount_usd
     db.rollback()
+    if not credits_bought or credits_bought <= 0:
+        # Without the count bought at checkout we'd fall back to the package's current
+        # size. Grant nothing; the row stays pending for reconciliation (Codex #370 r3).
+        logger.error(f"Webhook: payment {session_id} has no recorded credits; not settling")
+        return False
 
     # BUGS #370: never grant on the event's word alone. Ask Stripe whether this
     # session was actually paid, for this payment's amount, in USD. This happens with

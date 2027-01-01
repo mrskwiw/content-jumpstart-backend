@@ -204,7 +204,7 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     elif event_type == "checkout.session.async_payment_failed":
         session_id = event_data.get("id")
         if session_id:
-            stripe_service.fail_checkout_session(db, session_id)
+            await run_in_threadpool(stripe_service.fail_checkout_session, db, session_id)
 
     elif event_type == "checkout.session.expired":
         session_id = event_data.get("id")
