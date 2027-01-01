@@ -19064,10 +19064,6 @@
           "monthly_credits": {
             "type": "integer",
             "title": "Monthly Credits"
-          },
-          "annual_price_usd": {
-            "type": "integer",
-            "title": "Annual Price Usd"
           }
         },
         "type": "object",
@@ -19075,8 +19071,7 @@
           "id",
           "name",
           "price_usd_month",
-          "monthly_credits",
-          "annual_price_usd"
+          "monthly_credits"
         ],
         "title": "PlanOption"
       },

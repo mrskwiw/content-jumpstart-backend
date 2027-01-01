@@ -50,4 +50,28 @@ describe('Subscribe', () => {
     expect(req.cancel_url).toContain('/subscribe');
     expect(req.accepted_terms).toBe(true);
   });
+
+  it('offers monthly plans only: no annual toggle or yearly price (annual dropped 2027-01-01)', async () => {
+    api.get.mockImplementation(async (url: string) => {
+      if (url.includes('/credits/packages')) return { data: [] };
+      return {
+        data: {
+          state: 'expired', gated: true, gate_reason: 'trial_ended', spend_blocked: false,
+          credits_remaining: 0, trial_ends_at: null, plan_id: null,
+          plans: [
+            { id: 'starter', name: 'Starter', price_usd_month: 500, monthly_credits: 1000 },
+            { id: 'agency', name: 'Agency', price_usd_month: 3000, monthly_credits: 6000 },
+          ],
+        },
+      };
+    });
+    render(<Subscribe />);
+    expect(await screen.findByText('$500')).toBeInTheDocument();
+    expect(screen.getByText('$3,000')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+    expect(screen.queryByText(/annual|2 months free|\/yr/i)).not.toBeInTheDocument();
+    const choose = screen.getByRole('link', { name: /choose starter/i });
+    expect(decodeURIComponent(choose.getAttribute('href') ?? '')).toContain('Subscribe: Starter');
+    expect(choose.getAttribute('href')).not.toMatch(/annual/i);
+  });
 });

@@ -32,7 +32,6 @@ interface PlanOption {
   name: string;
   price_usd_month: number;
   monthly_credits: number;
-  annual_price_usd: number;
 }
 
 interface AccountStatus {
@@ -53,8 +52,6 @@ const money = (n: number) => `$${n.toLocaleString('en-US')}`;
 export default function Subscribe() {
   const navigate = useNavigate();
   const { logout, user } = useAuth();
-  const [annual, setAnnual] = useState(false);
-
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [buying, setBuying] = useState<string | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
@@ -194,27 +191,6 @@ export default function Subscribe() {
           )}
         </header>
 
-        <div className="mb-8 flex items-center justify-center gap-3">
-          <span className={!annual ? 'font-medium' : 'text-neutral-500'}>Monthly</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={annual}
-            aria-label="Bill annually"
-            onClick={() => setAnnual((v) => !v)}
-            className="relative h-6 w-11 rounded-full bg-neutral-300 dark:bg-neutral-700 transition-colors data-[on=true]:bg-primary-500"
-            data-on={annual}
-          >
-            <span
-              className="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform"
-              style={{ transform: annual ? 'translateX(1.375rem)' : 'translateX(0.125rem)' }}
-            />
-          </button>
-          <span className={annual ? 'font-medium' : 'text-neutral-500'}>
-            Annual <span className="text-success-600">(2 months free)</span>
-          </span>
-        </div>
-
         {isLoading ? (
           <p className="text-center text-neutral-500">Loading plans…</p>
         ) : (
@@ -228,8 +204,8 @@ export default function Subscribe() {
                   {plan.name}
                 </h2>
                 <p className="mt-3 font-mono text-2xl text-neutral-900 dark:text-neutral-50">
-                  {annual ? money(plan.annual_price_usd) : money(plan.price_usd_month)}
-                  <span className="text-sm text-neutral-500">{annual ? '/yr' : '/mo'}</span>
+                  {money(plan.price_usd_month)}
+                  <span className="text-sm text-neutral-500">/mo</span>
                 </p>
                 <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
                   {plan.monthly_credits.toLocaleString('en-US')} credits per month
@@ -238,7 +214,7 @@ export default function Subscribe() {
                 <a
                   className="mt-6 inline-flex justify-center rounded bg-primary-500 px-4 py-2 text-white hover:bg-primary-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                   href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
-                    `Subscribe: ${plan.name}${annual ? ' (annual)' : ''}`
+                    `Subscribe: ${plan.name}`
                   )}`}
                 >
                   Choose {plan.name}

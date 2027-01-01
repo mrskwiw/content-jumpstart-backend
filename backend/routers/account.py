@@ -33,7 +33,6 @@ class PlanOption(BaseModel):
     name: str
     price_usd_month: int
     monthly_credits: int
-    annual_price_usd: int
 
 
 class AccountStatus(BaseModel):
@@ -53,7 +52,8 @@ class AccountStatus(BaseModel):
     plans: list[PlanOption]
 
 
-# Mirrors the locked pricing (2026-07-30): 2 credits per $1, annual = 10x monthly.
+# Mirrors the locked pricing (2026-07-30): 2 credits per $1, billed monthly only (the
+# annual option was dropped 2027-01-01; Terms section 6: the billing cycle is monthly).
 # Kept here so the subscribe page renders without a control-plane round trip; the
 # control plane remains authoritative at checkout.
 _PLANS = [
@@ -62,21 +62,18 @@ _PLANS = [
         name="Starter",
         price_usd_month=500,
         monthly_credits=1_000,
-        annual_price_usd=5_000,
     ),
     PlanOption(
         id="freelancer",
         name="Freelancer",
         price_usd_month=1_500,
         monthly_credits=3_000,
-        annual_price_usd=15_000,
     ),
     PlanOption(
         id="agency",
         name="Agency",
         price_usd_month=3_000,
         monthly_credits=6_000,
-        annual_price_usd=30_000,
     ),
 ]
 
