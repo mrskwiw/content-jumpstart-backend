@@ -118,9 +118,10 @@ def storage_configured() -> bool:
     Either the project's service key (an instance whose own Supabase project holds
     its database), or the scoped trio the control plane gives an instance in the
     shared storage project: an Auth user that can reach only its own bucket.
+
+    A URL with no credential is not storage (local-only, as before). A credential
+    with no URL is: it reaches SupabaseStorage(), which raises for the missing URL.
     """
-    if not _env("SUPABASE_URL"):
-        return False
     # Any storage credential counts, the anon key included: a half-set configuration
     # must reach SupabaseStorage() and fail loudly, never be treated as "no storage"
     # (exports would then be recorded ready with only an ephemeral local copy). Which

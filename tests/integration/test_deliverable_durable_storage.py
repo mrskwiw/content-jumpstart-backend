@@ -124,9 +124,24 @@ def test_media_types_follow_the_extension():
 
 
 def test_no_durable_store_without_supabase_settings(monkeypatch):
+    for var in (
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_KEY",
+        "SUPABASE_STORAGE_EMAIL",
+        "SUPABASE_STORAGE_PASSWORD",
+        "SUPABASE_ANON_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    assert deliverable_files.durable_storage() is None
+
+
+def test_a_key_without_a_url_refuses_rather_than_going_local_only(monkeypatch):
+    # A dropped SUPABASE_URL must fail exports, not record them ready with only an
+    # ephemeral local copy (Codex round 3 on the scoped-storage change).
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "k")  # pragma: allowlist secret
-    assert deliverable_files.durable_storage() is None
+    with pytest.raises(StorageError, match="SUPABASE_URL not configured"):
+        deliverable_files.durable_storage()
 
 
 def test_the_store_ignores_media_dry_run_and_picks_the_bucket(monkeypatch):

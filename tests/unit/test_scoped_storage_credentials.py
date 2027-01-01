@@ -309,6 +309,27 @@ def test_an_anon_key_beside_a_service_key_keeps_service_mode(
     assert store._auth()["Authorization"] == f"Bearer {_SERVICE}"
 
 
+@pytest.mark.parametrize("url", [None, "   "])
+@pytest.mark.parametrize("mode", ["scoped", "service"])
+def test_credentials_without_a_url_fail_the_export(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, url, mode
+) -> None:
+    # A dropped SUPABASE_URL must not turn a storage instance local-only (Codex round 3).
+    if mode == "scoped":
+        _scoped(monkeypatch)
+    else:
+        monkeypatch.setenv("SUPABASE_SERVICE_KEY", _SERVICE)
+    if url is None:
+        monkeypatch.delenv("SUPABASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("SUPABASE_URL", url)
+    assert storage_configured() is True
+    export = tmp_path / "r.md"
+    export.write_text("x", encoding="utf-8")
+    with pytest.raises(StorageError, match="SUPABASE_URL not configured"):
+        deliverable_files.persist(export, "Acme/r.md")
+
+
 def test_an_anon_key_alone_fails_the_export_not_silently_local(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
