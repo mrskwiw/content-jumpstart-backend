@@ -309,10 +309,21 @@ def test_an_anon_key_beside_a_service_key_keeps_service_mode(
     assert store._auth()["Authorization"] == f"Bearer {_SERVICE}"
 
 
-def test_an_anon_key_alone_is_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_anon_key_alone_fails_the_export_not_silently_local(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    # A login (or service key) lost in rotation while the URL and anon key remain:
+    # exports must fail, not be recorded ready with only an ephemeral local copy
+    # (Codex round 2). The anon key alone never selects scoped mode.
     monkeypatch.setenv("SUPABASE_URL", _URL)
     monkeypatch.setenv("SUPABASE_ANON_KEY", _ANON)
-    assert storage_configured() is False
+    assert storage_configured() is True
+    with pytest.raises(StorageError, match="not configured"):
+        SupabaseStorage()
+    export = tmp_path / "r.md"
+    export.write_text("x", encoding="utf-8")
+    with pytest.raises(StorageError):
+        deliverable_files.persist(export, "Acme/r.md")
 
 
 @pytest.mark.parametrize("mode", ["scoped", "service"])

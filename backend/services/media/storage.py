@@ -121,7 +121,11 @@ def storage_configured() -> bool:
     """
     if not _env("SUPABASE_URL"):
         return False
-    return bool(_env("SUPABASE_SERVICE_KEY")) or any(_env(v) for v in _SCOPED_SELECTORS)
+    # Any storage credential counts, the anon key included: a half-set configuration
+    # must reach SupabaseStorage() and fail loudly, never be treated as "no storage"
+    # (exports would then be recorded ready with only an ephemeral local copy). Which
+    # mode it selects is decided there, by _SCOPED_SELECTORS alone.
+    return bool(_env("SUPABASE_SERVICE_KEY")) or any(_env(v) for v in _SCOPED_VARS)
 
 
 def _no_redirect(resp: Any, what: str) -> None:
