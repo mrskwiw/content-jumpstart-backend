@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 from backend.services.distribution.net_guard import safe_stream_get
@@ -98,30 +100,170 @@ class StubStorage(MediaStorage):
         return []  # nothing was ever stored
 
 
+_SCOPED_VARS = ("SUPABASE_STORAGE_EMAIL", "SUPABASE_STORAGE_PASSWORD", "SUPABASE_ANON_KEY")
+# Renew an access token this long before it expires (they last an hour).
+_TOKEN_MARGIN_S = 300
+
+
+def _env(name: str) -> str:
+    return os.getenv(name, "").strip()
+
+
+def storage_configured() -> bool:
+    """True when Supabase Storage credentials of either kind are set.
+
+    Either the project's service key (an instance whose own Supabase project holds
+    its database), or the scoped trio the control plane gives an instance in the
+    shared storage project: an Auth user that can reach only its own bucket.
+    """
+    if not _env("SUPABASE_URL"):
+        return False
+    return bool(_env("SUPABASE_SERVICE_KEY")) or any(_env(v) for v in _SCOPED_VARS)
+
+
+class _ScopedSession:
+    """An access token for one instance's storage Auth user, renewed as it expires.
+
+    Shared by every ``SupabaseStorage`` in the process (they are built per call),
+    so the instance signs in once and then refreshes, instead of per request: the
+    Auth sign-in endpoint is rate-limited. The password never leaves this object.
+    """
+
+    def __init__(self, base: str, anon_key: str, email: str, password: str) -> None:
+        self.base = base
+        self.anon_key = anon_key
+        self.email = email
+        self._password = password
+        self._lock = threading.Lock()
+        self._access: Optional[str] = None
+        self._refresh: Optional[str] = None
+        self._expires_at = 0.0
+
+    def _grant(self, grant_type: str, body: Dict[str, str]) -> Optional[Dict[str, Any]]:
+        import requests
+
+        try:
+            resp = requests.post(
+                f"{self.base}/auth/v1/token?grant_type={grant_type}",
+                headers={"apikey": self.anon_key, "Content-Type": "application/json"},
+                json=body,
+                timeout=(5, 30),
+            )
+        except requests.RequestException as exc:
+            raise StorageError(f"Supabase storage sign-in failed: {exc}") from exc
+        if resp.status_code >= 400:
+            if grant_type == "refresh_token":
+                return None  # fall back to a fresh sign-in
+            raise StorageError(f"Supabase storage sign-in {resp.status_code}: {resp.text[:200]}")
+        return resp.json() or {}
+
+    def token(self) -> str:
+        """A valid access token, signing in or refreshing when needed."""
+        with self._lock:
+            if self._access and time.time() < self._expires_at - _TOKEN_MARGIN_S:
+                return self._access
+            data = None
+            if self._refresh:
+                data = self._grant("refresh_token", {"refresh_token": self._refresh})
+            if data is None:
+                data = self._grant("password", {"email": self.email, "password": self._password})
+            access = data.get("access_token")
+            if not access:
+                raise StorageError("Supabase storage sign-in returned no access token")
+            self._access = access
+            self._refresh = data.get("refresh_token") or None
+            self._expires_at = time.time() + float(data.get("expires_in") or 3600)
+            return access
+
+    def invalidate(self) -> None:
+        """Drop the access token (the server rejected it); the next call renews."""
+        with self._lock:
+            self._access = None
+            self._expires_at = 0.0
+
+
+_sessions: Dict[Tuple[str, str, str, str], _ScopedSession] = {}
+_sessions_lock = threading.Lock()
+
+
+def _scoped_session(base: str, anon_key: str, email: str, password: str) -> _ScopedSession:
+    key = (base, anon_key, email, password)
+    with _sessions_lock:
+        session = _sessions.get(key)
+        if session is None:
+            session = _sessions[key] = _ScopedSession(base, anon_key, email, password)
+        return session
+
+
+def _rejected_token(resp: Any) -> bool:
+    """Storage's answer to an expired or revoked user token."""
+    if resp.status_code not in (400, 401, 403):
+        return False
+    text = (getattr(resp, "text", "") or "").lower()
+    return "jwt" in text or ("exp" in text and "claim" in text)
+
+
 class SupabaseStorage(MediaStorage):
     """Supabase Storage backend via the Storage REST API (no extra SDK dependency).
 
-    Requires `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` (service-role) and a bucket
-    (`MEDIA_STORAGE_BUCKET`, default `media`). Uploads with the service role; reads
-    go through time-limited signed URLs so the bucket stays private.
+    Needs `SUPABASE_URL`, a bucket (`MEDIA_STORAGE_BUCKET`, default `media`) and one
+    of two credentials:
+
+    - **Scoped** (instances in the shared storage project, set by the control
+      plane): `SUPABASE_STORAGE_EMAIL` + `SUPABASE_STORAGE_PASSWORD` +
+      `SUPABASE_ANON_KEY`. The instance signs in as its own Auth user, which the
+      project's storage policies confine to its one bucket. It cannot create
+      buckets, so the control plane makes the bucket first. Preferred when set.
+    - **Service key** (an instance whose own Supabase project holds its database):
+      `SUPABASE_SERVICE_KEY`, with full access to that project's storage.
+
+    Reads go through time-limited signed URLs so the bucket stays private.
     """
 
     def __init__(self):
-        self.base = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
-        self.key = os.getenv("SUPABASE_SERVICE_KEY", "").strip()
+        self.base = _env("SUPABASE_URL").rstrip("/")
         self.bucket = os.getenv("MEDIA_STORAGE_BUCKET", "media").strip()
-        if not self.base or not self.key:
+        self.key = _env("SUPABASE_SERVICE_KEY")
+        scoped = [_env(v) for v in _SCOPED_VARS]
+        self.scoped = any(scoped)
+        self._session: Optional[_ScopedSession] = None
+        if not self.base:
+            raise StorageError("SUPABASE_URL not configured")
+        if self.scoped:
+            if not all(scoped):
+                # Half a credential must not fall back to the service key: that
+                # would silently widen an instance's access to the whole project.
+                raise StorageError(f"{', '.join(_SCOPED_VARS)} must be set together")
+            email, password, anon_key = scoped
+            self._session = _scoped_session(self.base, anon_key, email, password)
+        elif not self.key:
             raise StorageError("SUPABASE_URL / SUPABASE_SERVICE_KEY not configured")
 
     def _auth(self) -> dict:
-        return {"Authorization": f"Bearer {self.key}"}
+        if self._session is not None:
+            return {
+                "apikey": self._session.anon_key,
+                "Authorization": f"Bearer {self._session.token()}",
+            }
+        return {"apikey": self.key, "Authorization": f"Bearer {self.key}"}
 
-    def put_bytes(self, data: bytes, key: str, mime: str) -> StoredObject:
+    def _send(self, method: str, url: str, *, headers: Optional[dict] = None, **kwargs: Any):
+        """One Storage API call with auth; a rejected scoped token is renewed once."""
         import requests
 
-        resp = requests.post(
+        call = getattr(requests, method)
+        resp = call(url, headers={**self._auth(), **(headers or {})}, **kwargs)
+        if self._session is not None and _rejected_token(resp):
+            self._session.invalidate()
+            resp = call(url, headers={**self._auth(), **(headers or {})}, **kwargs)
+        return resp
+
+    def put_bytes(self, data: bytes, key: str, mime: str) -> StoredObject:
+
+        resp = self._send(
+            "post",
             f"{self.base}/storage/v1/object/{self.bucket}/{_url_key(key)}",
-            headers={**self._auth(), "Content-Type": mime, "x-upsert": "true"},
+            headers={"Content-Type": mime, "x-upsert": "true"},
             data=data,
             timeout=_HTTP_TIMEOUT,
         )
@@ -142,11 +284,11 @@ class SupabaseStorage(MediaStorage):
         return self.put_bytes(data, key, content_type)
 
     def signed_url(self, key: str, *, expires_s: int = 3600) -> str:
-        import requests
 
-        resp = requests.post(
+        resp = self._send(
+            "post",
             f"{self.base}/storage/v1/object/sign/{self.bucket}/{_url_key(key)}",
-            headers={**self._auth(), "Content-Type": "application/json"},
+            headers={"Content-Type": "application/json"},
             json={"expiresIn": expires_s},
             timeout=(5, 30),
         )
@@ -167,9 +309,10 @@ class SupabaseStorage(MediaStorage):
         for start in range(0, len(keys), 100):
             batch = keys[start : start + 100]
             try:
-                resp = requests.delete(
+                resp = self._send(
+                    "delete",
                     f"{self.base}/storage/v1/object/{self.bucket}",
-                    headers={**self._auth(), "Content-Type": "application/json"},
+                    headers={"Content-Type": "application/json"},
                     json={"prefixes": batch},
                     timeout=(5, 60),
                 )
@@ -182,13 +325,13 @@ class SupabaseStorage(MediaStorage):
         return failed
 
     def get_bytes(self, key: str) -> Optional[bytes]:
-        """Download an object with the service role; None on 404 (already gone)."""
+        """Download an object; None on 404 (already gone)."""
         import requests
 
         try:
-            resp = requests.get(
+            resp = self._send(
+                "get",
                 f"{self.base}/storage/v1/object/{self.bucket}/{_url_key(key)}",
-                headers=self._auth(),
                 timeout=_HTTP_TIMEOUT,
             )
         except requests.RequestException as exc:
@@ -216,9 +359,10 @@ class SupabaseStorage(MediaStorage):
             offset = 0
             while True:
                 try:
-                    resp = requests.post(
+                    resp = self._send(
+                        "post",
                         f"{self.base}/storage/v1/object/list/{self.bucket}",
-                        headers={**self._auth(), "Content-Type": "application/json"},
+                        headers={"Content-Type": "application/json"},
                         json={"prefix": folder, "limit": 1000, "offset": offset},
                         timeout=(5, 60),
                     )

@@ -11,11 +11,15 @@ The durable store is chosen separately from media storage on purpose: media's
 ``MEDIA_DRY_RUN`` swaps in a stub that stores nothing, and a stub must never
 stand in for a client's delivered file.
 
-Configuration (per instance): ``SUPABASE_URL`` + ``SUPABASE_SERVICE_KEY``, and
-optionally ``DELIVERABLE_STORAGE_BUCKET`` (default: ``MEDIA_STORAGE_BUCKET``,
-else ``media``). The bucket is created (private) on first use if it is missing.
-Without the two Supabase variables, files stay local-only, as before, and every
-export logs a warning that they will not survive a redeploy.
+Configuration (per instance): ``SUPABASE_URL`` plus a credential, and optionally
+``DELIVERABLE_STORAGE_BUCKET`` (default: ``MEDIA_STORAGE_BUCKET``, else ``media``).
+The credential is either ``SUPABASE_SERVICE_KEY`` (the instance's own Supabase
+project; the bucket is created, private, on first use) or the scoped trio the
+control plane sets for an instance in the shared storage project
+(``SUPABASE_STORAGE_EMAIL`` / ``_PASSWORD`` + ``SUPABASE_ANON_KEY``; the control
+plane creates the bucket, and the instance can reach no other). See
+``media/storage.py``. Without credentials, files stay local-only, as before, and
+every export logs a warning that they will not survive a redeploy.
 
 Erasure never depends on the current credentials: the first durable upload sets
 the ``deliverable_storage_used`` instance flag, and from then on the workspace
@@ -38,7 +42,12 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
-from backend.services.media.storage import MediaStorage, StorageError, SupabaseStorage
+from backend.services.media.storage import (
+    MediaStorage,
+    StorageError,
+    SupabaseStorage,
+    storage_configured,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +100,7 @@ def storage_key(rel_path: str) -> str:
 
 def durable_storage() -> Optional[MediaStorage]:
     """The durable store for deliverables, or None when this instance has none."""
-    if not (
-        os.getenv("SUPABASE_URL", "").strip() and os.getenv("SUPABASE_SERVICE_KEY", "").strip()
-    ):
+    if not storage_configured():
         return None
     store = SupabaseStorage()
     store.bucket = (
@@ -105,8 +112,12 @@ def durable_storage() -> Optional[MediaStorage]:
 
 
 def _ensure_bucket(store: MediaStorage) -> None:
-    """Create the private bucket once per process if it does not exist yet."""
-    if not isinstance(store, SupabaseStorage):
+    """Create the private bucket once per process if it does not exist yet.
+
+    A scoped instance skips this: the control plane created its bucket, and its
+    credential may not create buckets (the attempt is refused by storage RLS).
+    """
+    if not isinstance(store, SupabaseStorage) or store.scoped:
         return
     with _bucket_lock:
         if store.bucket in _bucket_ready:
@@ -143,7 +154,7 @@ def persist(full_path: Path, rel_path: str) -> bool:
     if store is None:
         logger.warning(
             "Deliverable %s is stored on local disk only and will be lost at the next "
-            "redeploy: set SUPABASE_URL and SUPABASE_SERVICE_KEY (BUGS #344).",
+            "redeploy: set SUPABASE_URL and storage credentials (BUGS #344).",
             rel_path,
         )
         return False
