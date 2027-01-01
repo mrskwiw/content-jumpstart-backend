@@ -130,14 +130,14 @@ def create_checkout_session(
     return {"checkout_url": session.url, "session_id": session.id}
 
 
-def _confirms_payment(session: dict, payment: StripePayment) -> bool:
+def _confirms_payment(session: dict, session_id: str, amount_usd: float) -> bool:
     """Whether Stripe's own record of the session shows this payment made in full.
 
     The expected amount uses the same conversion as ``create_checkout_session``.
     """
-    expected_cents = int(float(payment.amount_usd) * 100)
+    expected_cents = int(float(amount_usd) * 100)
     problems = []
-    if session.get("id") != payment.stripe_session_id:
+    if session.get("id") != session_id:
         problems.append("session id differs")
     if session.get("payment_status") != "paid":
         problems.append(f"payment_status={session.get('payment_status')!r}")
@@ -146,9 +146,7 @@ def _confirms_payment(session: dict, payment: StripePayment) -> bool:
     if str(session.get("currency") or "").lower() != "usd":
         problems.append(f"currency={session.get('currency')!r}")
     if problems:
-        logger.warning(
-            f"Webhook: not granting session {payment.stripe_session_id}: {'; '.join(problems)}"
-        )
+        logger.warning(f"Webhook: not granting session {session_id}: {'; '.join(problems)}")
         return False
     return True
 
@@ -174,13 +172,21 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
     if payment.status == "completed":
         logger.info(f"Webhook: Payment {session_id} already completed (idempotency guard)")
         return False
+    # Keep what the claim needs, then end the read so no pooled connection waits on
+    # Stripe with us (Codex #370 round 2). expire_on_commit-safe: plain values only.
+    payment_id = payment.id
+    user_id = payment.user_id
+    package_id = payment.package_id
+    credits_bought = payment.credits
+    amount_usd = payment.amount_usd
+    db.rollback()
 
     # BUGS #370: never grant on the event's word alone. Ask Stripe whether this
     # session was actually paid, for this payment's amount, in USD. This happens with
     # no lock held and nothing written, so a slow Stripe call blocks nobody. A lookup
     # failure raises: the webhook answers 500 and Stripe redelivers later.
     session = _retrieve_checkout_session(session_id)
-    if not _confirms_payment(session, payment):
+    if not _confirms_payment(session, session_id, amount_usd):
         return False
 
     # Claim the payment with ONE conditional update: only the delivery that moves it
@@ -190,7 +196,7 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
     try:
         claimed = (
             db.query(StripePayment)
-            .filter(StripePayment.id == payment.id, StripePayment.status == "pending")
+            .filter(StripePayment.id == payment_id, StripePayment.status == "pending")
             .update({"status": "completed"}, synchronize_session=False)
         )
         if claimed != 1:
@@ -199,18 +205,20 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
             return False
         # commit=False: the grant and the claim land in ONE commit, so a failed grant
         # rolls the claim back and a redelivery can try again.
+        # Grant the credits recorded at checkout, not the package's current size.
         tx = credit_service.purchase_credits(
             db=db,
-            user_id=payment.user_id,
-            package_id=payment.package_id,
+            user_id=user_id,
+            package_id=package_id,
             payment_reference=session_id,
             commit=False,
+            credits=credits_bought,
         )
-        db.query(StripePayment).filter(StripePayment.id == payment.id).update(
+        db.query(StripePayment).filter(StripePayment.id == payment_id).update(
             {"credit_transaction_id": str(tx.id) if tx else None}, synchronize_session=False
         )
         db.commit()
-        logger.info(f"Webhook: Fulfilled payment {session_id}, added {payment.credits} credits")
+        logger.info(f"Webhook: Fulfilled payment {session_id}, added {credits_bought} credits")
         return True
     except Exception as e:
         logger.error(f"Webhook: Failed to fulfill payment {session_id}: {e}")

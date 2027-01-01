@@ -300,3 +300,35 @@ def test_a_late_failure_never_undoes_a_completed_grant(
     )
     assert _status(db_session) == "completed"
     assert _balance(db_session, buyer) == 100
+
+
+# ── Codex round 2 ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("change", ["resized", "retired"])
+def test_the_credits_bought_are_granted_even_if_the_package_changed(
+    db_session, buyer, pending, monkeypatch, change
+):
+    pkg = db_session.get(CreditPackage, "pkg-370")
+    if change == "resized":
+        pkg.credits = 999
+    else:
+        pkg.is_active = False
+    db_session.commit()
+    _stripe_session(monkeypatch)
+    assert stripe_service.fulfill_payment(db_session, SESSION) is True
+    assert _balance(db_session, buyer) == 100  # what the buyer paid for, exactly once
+    assert stripe_service.fulfill_payment(db_session, SESSION) is False
+    assert _balance(db_session, buyer) == 100
+
+
+def test_no_transaction_is_held_open_while_asking_stripe(db_session, buyer, pending, monkeypatch):
+    held: list[bool] = []
+
+    def lookup(session_id: str) -> dict:
+        held.append(db_session.in_transaction())
+        return {"id": SESSION, "payment_status": "paid", "amount_total": 10_000, "currency": "usd"}
+
+    monkeypatch.setattr(stripe_service, "_retrieve_checkout_session", lookup)
+    assert stripe_service.fulfill_payment(db_session, SESSION) is True
+    assert held == [False]  # the pooled connection was released before the network call

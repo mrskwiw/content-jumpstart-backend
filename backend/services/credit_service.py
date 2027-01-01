@@ -256,6 +256,7 @@ def purchase_credits(
     package_id: str,
     payment_reference: Optional[str] = None,
     commit: bool = True,
+    credits: Optional[int] = None,
 ) -> CreditTransaction:
     """
     Purchase credits from a package.
@@ -273,6 +274,9 @@ def purchase_credits(
             cannot commit early, release the lock, and double-grant (Bug #177).
             With ``commit=False`` the rows are flushed but not committed, so the
             caller is responsible for committing (or rolling back).
+        credits: Settle a payment already taken: grant exactly this many credits (what
+            was bought at checkout), even if the package has since been resized or
+            retired. None (default) sells from the package as it stands now.
 
     Returns:
         Created transaction record
@@ -287,27 +291,34 @@ def purchase_credits(
 
     # Get package
     package = db.query(CreditPackage).filter(CreditPackage.id == package_id).first()
-    if not package:
-        raise ValueError(f"Package not found: {package_id}")
-
-    if not package.is_active:
-        raise ValueError(f"Package is inactive: {package.name}")
+    if credits is None:
+        if not package:
+            raise ValueError(f"Package not found: {package_id}")
+        if not package.is_active:
+            raise ValueError(f"Package is inactive: {package.name}")
+        amount = package.credits
+    else:
+        # Money already taken: honour what was bought (Codex #370 round 2).
+        if credits <= 0:
+            raise ValueError(f"credits must be positive, got {credits}")
+        amount = credits
+    package_name = package.name if package else package_id
 
     # Add credits as a non-expiring top-up lot; balance = live lot sum.
     _ensure_lots_backfilled(db, user)
-    credit_lots.grant(db, user_id, package.credits, source="topup", expires_at=None)
+    credit_lots.grant(db, user_id, amount, source="topup", expires_at=None)
     _sync_cached_balance(db, user)
-    user.total_credits_purchased += package.credits
+    user.total_credits_purchased += amount
 
     # Create transaction record (positive amount for purchase)
-    description = f"Purchased {package.name} ({package.credits} credits)"
+    description = f"Purchased {package_name} ({amount} credits)"
     if payment_reference:
         description += f" - Payment: {payment_reference}"
 
     transaction = CreditTransaction(
         id=str(uuid.uuid4()),
         user_id=user_id,
-        amount=package.credits,  # Positive for purchase
+        amount=amount,  # Positive for purchase
         transaction_type="purchase",
         description=description,
         reference_id=package_id,
