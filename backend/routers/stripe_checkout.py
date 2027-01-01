@@ -12,6 +12,7 @@ import logging
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -193,10 +194,17 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
         session_id = event_data.get("id")
         if session_id:
             try:
-                stripe_service.fulfill_payment(db, session_id)
+                # fulfill_payment makes a blocking Stripe call; keep it off the event
+                # loop so a slow Stripe doesn't stall other requests (Codex #370).
+                await run_in_threadpool(stripe_service.fulfill_payment, db, session_id)
             except Exception as e:
                 logger.error(f"Failed to fulfill payment for session {session_id}: {e}")
                 raise HTTPException(status_code=500, detail="Fulfillment failed")
+
+    elif event_type == "checkout.session.async_payment_failed":
+        session_id = event_data.get("id")
+        if session_id:
+            stripe_service.fail_checkout_session(db, session_id)
 
     elif event_type == "checkout.session.expired":
         session_id = event_data.get("id")

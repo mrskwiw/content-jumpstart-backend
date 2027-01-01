@@ -221,3 +221,82 @@ def test_payments_are_off_without_a_webhook_secret(client, db_session, buyer, mo
         headers=hdr,
     )
     assert r.status_code == 503, r.text
+
+
+# ── Codex round 1 ────────────────────────────────────────────────────────────────
+
+
+def test_a_delivery_that_overlaps_another_grants_once(db_session, buyer, pending, monkeypatch):
+    """A second worker finishes the grant while this one waits on Stripe."""
+    from sqlalchemy.orm import Session as OrmSession
+
+    other_worker_ran = []
+
+    def slow_lookup(session_id: str) -> dict:
+        if not other_worker_ran:
+            other_worker_ran.append(True)
+            with OrmSession(bind=db_session.get_bind()) as other:
+                assert stripe_service.fulfill_payment(other, session_id) is True
+        return {"id": SESSION, "payment_status": "paid", "amount_total": 10_000, "currency": "usd"}
+
+    monkeypatch.setattr(stripe_service, "_retrieve_checkout_session", slow_lookup)
+    assert stripe_service.fulfill_payment(db_session, SESSION) is False
+    assert _balance(db_session, buyer) == 100  # granted once, by the other worker
+
+
+def test_the_stripe_lookup_runs_off_the_event_loop(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    """A blocking Stripe call on the event-loop thread would stall every request on it."""
+    import asyncio
+
+    where: list[str] = []
+
+    def lookup(session_id: str) -> dict:
+        try:
+            asyncio.get_running_loop()
+            where.append("event loop")
+        except RuntimeError:
+            where.append("worker thread")
+        return {"id": SESSION, "payment_status": "paid", "amount_total": 10_000, "currency": "usd"}
+
+    monkeypatch.setattr(stripe_service, "_retrieve_checkout_session", lookup)
+    body = _event()
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert where == ["worker thread"]
+    assert _balance(db_session, buyer) == 100
+
+
+def test_a_delayed_payment_that_fails_is_marked_failed(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    _stripe_session(monkeypatch, payment_status="unpaid")
+    body = _event()
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert _status(db_session) == "pending"
+    body = _event("checkout.session.async_payment_failed")
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert _status(db_session) == "failed"
+    assert _balance(db_session, buyer) == 0
+
+
+def test_a_late_failure_never_undoes_a_completed_grant(
+    client, db_session, buyer, pending, configured, monkeypatch
+):
+    _stripe_session(monkeypatch)
+    body = _event()
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    body = _event("checkout.session.async_payment_failed")
+    assert (
+        client.post("/api/stripe/webhook", content=body, headers=_signed(body)).status_code == 200
+    )
+    assert _status(db_session) == "completed"
+    assert _balance(db_session, buyer) == 100

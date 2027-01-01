@@ -161,45 +161,44 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
     fulfilled, or Stripe does not confirm it paid in full (BUGS #370).
 
     Bug #177: Stripe retries webhooks, and two duplicate deliveries can arrive
-    concurrently. A plain status check is not atomic — both could read
-    ``status == "pending"`` before either commits and double-grant credits. We
-    take a row-level lock (``SELECT ... FOR UPDATE``) on the payment so duplicate
-    deliveries serialize: the second one blocks until the first commits, then
-    reads ``status == "completed"`` and short-circuits. On PostgreSQL (prod) this
-    is real row locking; SQLite serializes writers regardless.
+    concurrently. A plain status check is not atomic: both could read
+    ``status == "pending"`` and double-grant. Only the delivery whose conditional
+    ``UPDATE ... SET status='completed' WHERE status='pending'`` affects the row may
+    grant; the grant commits with that claim. No lock is held during the Stripe
+    lookup (Codex #370 round 1).
     """
-    payment = (
-        db.query(StripePayment)
-        .filter(StripePayment.stripe_session_id == session_id)
-        .with_for_update()
-        .first()
-    )
-
+    payment = db.query(StripePayment).filter(StripePayment.stripe_session_id == session_id).first()
     if not payment:
         logger.warning(f"Webhook: StripePayment not found for session {session_id}")
         return False
-
     if payment.status == "completed":
         logger.info(f"Webhook: Payment {session_id} already completed (idempotency guard)")
         return False
+
     # BUGS #370: never grant on the event's word alone. Ask Stripe whether this
-    # session was actually paid, for this payment's amount, in USD. A lookup failure
-    # raises, so the webhook answers 500 and Stripe redelivers later.
-    try:
-        session = _retrieve_checkout_session(session_id)
-    except Exception:
-        db.rollback()  # release the row lock before the error propagates
-        raise
+    # session was actually paid, for this payment's amount, in USD. This happens with
+    # no lock held and nothing written, so a slow Stripe call blocks nobody. A lookup
+    # failure raises: the webhook answers 500 and Stripe redelivers later.
+    session = _retrieve_checkout_session(session_id)
     if not _confirms_payment(session, payment):
-        db.rollback()
         return False
 
+    # Claim the payment with ONE conditional update: only the delivery that moves it
+    # from pending to completed may grant. A duplicate delivery, overlapping or not,
+    # updates zero rows (the database serializes the two updates on the row) and
+    # grants nothing, on PostgreSQL and SQLite alike (Bug #177, Codex #370 round 1).
     try:
-        # commit=False so the credit grant and the status flip land in ONE commit
-        # while the FOR UPDATE lock above is still held. If purchase_credits
-        # committed on its own (its default), it would release the lock with
-        # status still "pending", and a concurrent duplicate delivery could slip
-        # in and double-grant before this function sets status="completed".
+        claimed = (
+            db.query(StripePayment)
+            .filter(StripePayment.id == payment.id, StripePayment.status == "pending")
+            .update({"status": "completed"}, synchronize_session=False)
+        )
+        if claimed != 1:
+            db.rollback()
+            logger.info(f"Webhook: Payment {session_id} already claimed by another delivery")
+            return False
+        # commit=False: the grant and the claim land in ONE commit, so a failed grant
+        # rolls the claim back and a redelivery can try again.
         tx = credit_service.purchase_credits(
             db=db,
             user_id=payment.user_id,
@@ -207,8 +206,9 @@ def fulfill_payment(db: Session, session_id: str) -> bool:
             payment_reference=session_id,
             commit=False,
         )
-        payment.status = "completed"
-        payment.credit_transaction_id = str(tx.id) if tx else None
+        db.query(StripePayment).filter(StripePayment.id == payment.id).update(
+            {"credit_transaction_id": str(tx.id) if tx else None}, synchronize_session=False
+        )
         db.commit()
         logger.info(f"Webhook: Fulfilled payment {session_id}, added {payment.credits} credits")
         return True
@@ -224,6 +224,18 @@ def expire_payment(db: Session, session_id: str) -> None:
     if payment and payment.status == "pending":
         payment.status = "expired"
         db.commit()
+
+
+def fail_checkout_session(db: Session, session_id: str) -> None:
+    """Mark a pending payment failed (checkout.session.async_payment_failed).
+
+    Conditional on ``pending``, so a late failure event can never undo a completed
+    grant or an expiry.
+    """
+    db.query(StripePayment).filter(
+        StripePayment.stripe_session_id == session_id, StripePayment.status == "pending"
+    ).update({"status": "failed"}, synchronize_session=False)
+    db.commit()
 
 
 def create_billing_portal_session(db: Session, user, return_url: str) -> str:
