@@ -8145,8 +8145,6 @@ export interface components {
             price_usd_month: number;
             /** Monthly Credits */
             monthly_credits: number;
-            /** Annual Price Usd */
-            annual_price_usd: number;
         };
         /**
          * Platform
