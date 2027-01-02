@@ -65,6 +65,7 @@ export default function Subscribe() {
   // Back from paying for a top-up (BUGS #371): a zero-credit workspace stays gated, and so
   // lands here, until the control plane adds the credits. Confirm; don't sell again.
   const { topupReturn, waitOver } = useTopupReturn();
+  const [buyAgain, setBuyAgain] = useState(false);
   const creditsLanded = (s: AccountStatus | undefined): boolean =>
     topupReturn !== null && s !== undefined &&
     (!s.gated || (topupReturn.baseline !== null && s.credits_remaining > topupReturn.baseline));
@@ -238,8 +239,25 @@ export default function Subscribe() {
             className="mb-10 rounded-lg border border-primary-200 dark:border-primary-900/40 bg-primary-50 dark:bg-primary-900/10 p-4 text-center text-sm text-primary-800 dark:text-primary-300"
           >
             {awaitingCredits && 'Confirming your payment. This page will update as soon as your credits are added.'}
-            {!landed && waitOver &&
-              "Your payment is still processing. The credits will be added once Stripe confirms it. Refresh this page in a few minutes, and contact support if they haven't arrived within an hour."}
+            {!landed && waitOver && (
+              <>
+                Your payment is still processing. The credits will be added once Stripe confirms
+                it. Refresh this page in a few minutes, and contact support if they haven&apos;t
+                arrived within an hour.{' '}
+                {!buyAgain && (
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => {
+                      clearTopupReturn();
+                      setBuyAgain(true);
+                    }}
+                  >
+                    Make a separate purchase
+                  </button>
+                )}
+              </>
+            )}
             {landed && gated && 'Your credits have been added. Choose a plan to start using them again.'}
             {landed && !gated && (
               <>
@@ -326,7 +344,7 @@ export default function Subscribe() {
             </p>
           )}
 
-          {packages.length > 0 && !awaitingCredits && (
+          {packages.length > 0 && (!topupReturn || landed || buyAgain) && (
             <>
               <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {packages.map((pkg) => (

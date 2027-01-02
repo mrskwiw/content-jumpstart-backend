@@ -2,7 +2,7 @@
  * /subscribe: Buy sends the full checkout request (Bug #315) and a failure is visible.
  */
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
-import { act, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import Subscribe from '../Subscribe';
@@ -139,6 +139,11 @@ describe('Subscribe', () => {
       await screen.findByText(/confirming your payment/i);
       await act(async () => { jest.advanceTimersByTime(125_000); });
       expect(await screen.findByText(/still processing/i)).toBeInTheDocument();
+      // No second purchase by accident: the buyer has to ask for one.
+      expect(screen.queryByRole('button', { name: /buy 100 credits/i })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /make a separate purchase/i }));
+      expect(await screen.findByRole('button', { name: /buy 100 credits/i })).toBeInTheDocument();
+      expect(window.sessionStorage.getItem('cj.topup.return')).toBeNull();
     });
   });
 });

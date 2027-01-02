@@ -10,11 +10,14 @@ const KEY = 'cj.topup.return';
 /** How long after returning from a paid checkout the credits are waited for. */
 export const TOPUP_CONFIRM_FOR_MS = 120_000;
 
+/** How long after that an unconfirmed payment is still remembered (e.g. across a refresh). */
+export const TOPUP_KEEP_FOR_MS = 60 * 60_000;
+
 /** A paid checkout whose credits may still be on their way. */
 export interface TopupReturn {
   /** The workspace balance before paying, or null if it wasn't known. */
   baseline: number | null;
-  /** When (epoch ms) to stop waiting. */
+  /** When (epoch ms) to stop waiting and say the payment is still processing. */
   until: number;
 }
 
@@ -41,7 +44,7 @@ export function clearTopupReturn(): void {
 }
 
 /**
- * The paid top-up the buyer has just come back from, if its credits are still awaited.
+ * The paid top-up the buyer has just come back from, if its credits are not confirmed yet.
  * The first read on the success URL starts the clock; later reads work on any page.
  *
  * @param now - Current time (epoch ms)
@@ -64,7 +67,7 @@ export function readTopupReturn(now: number = Date.now()): TopupReturn | null {
       window.sessionStorage.setItem(KEY, JSON.stringify(started));
       return started;
     }
-    if (now >= record.until) {
+    if (now >= record.until + TOPUP_KEEP_FOR_MS) {
       clearTopupReturn();
       return null;
     }

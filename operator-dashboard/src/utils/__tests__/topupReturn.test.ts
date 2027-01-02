@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from '@jest/globals';
-import { clearTopupReturn, readTopupReturn, rememberTopupCheckout, TOPUP_CONFIRM_FOR_MS } from '../topupReturn';
+import { clearTopupReturn, readTopupReturn, rememberTopupCheckout, TOPUP_CONFIRM_FOR_MS, TOPUP_KEEP_FOR_MS } from '../topupReturn';
 
 /** BUGS #371: what the browser remembers between paying and the credits arriving. */
 describe('topupReturn', () => {
@@ -13,14 +13,15 @@ describe('topupReturn', () => {
     expect(readTopupReturn()).toBeNull();
   });
 
-  it('survives a redirect away from the success URL, until the time is up', () => {
+  it('survives a redirect away from the success URL, and a refresh while still processing', () => {
     rememberTopupCheckout(0);
     window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=success');
     const expected = { baseline: 0, until: 1_000 + TOPUP_CONFIRM_FOR_MS };
     expect(readTopupReturn(1_000)).toEqual(expected);
     window.history.pushState({}, '', '/subscribe');
     expect(readTopupReturn(2_000)).toEqual(expected);
-    expect(readTopupReturn(expected.until)).toBeNull();
+    expect(readTopupReturn(expected.until + 1)).toEqual(expected); // late, not forgotten
+    expect(readTopupReturn(expected.until + TOPUP_KEEP_FOR_MS)).toBeNull();
     expect(window.sessionStorage.length).toBe(0);
   });
 
