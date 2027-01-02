@@ -313,7 +313,9 @@ export default function Subscribe() {
         {/* ── Top-up ────────────────────────────────────────────────────────────
             The other way out. Someone gated for an exhausted balance may want
             credits now rather than a subscription, and this path IS automated
-            (Stripe Checkout for a credit package), so it gets real buttons. */}
+            (Stripe Checkout for a credit package), so it gets real buttons.
+            Not offered after a trial ends: only a plan reopens it (BUGS #373). */}
+        {data?.gate_reason !== 'trial_ended' && (
         <section className="mt-14 border-t border-neutral-200 dark:border-neutral-800 pt-10">
           <h2 className="text-center text-xl font-semibold text-neutral-900 dark:text-neutral-50">
             Or just buy credits
@@ -397,6 +399,7 @@ export default function Subscribe() {
             </>
           )}
         </section>
+        )}
 
         {/* ── Data rights ───────────────────────────────────────────────────────
             Reachable whatever the billing state: withholding someone's data

@@ -101,6 +101,28 @@ describe('Subscribe', () => {
     expect(screen.queryByRole('button', { name: /buy starter/i })).not.toBeInTheDocument();
   });
 
+  // BUGS #373: credits don't reopen an ended trial, so they aren't sold there.
+  it.each([['trial_ended', false], ['credits_exhausted', true]])(
+    'gated for %s: sells credits = %s',
+    async (gateReason, sells) => {
+      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, amounts: [100], price_per_credit_usd: 1 });
+      const status = {
+        state: sells ? 'expired' : 'trial', gated: true, gate_reason: gateReason, spend_blocked: false, credits_remaining: 0,
+        trial_ends_at: null, plan_id: null, plans: [{ id: 'starter', name: 'Starter', price_usd_month: 500, monthly_credits: 1000 }],
+      };
+      api.get.mockImplementation(async (url: string) => ({ data: url.includes('/credits/packages') ? [] : status }));
+      render(<Subscribe />);
+      expect(await screen.findByRole('link', { name: /choose starter/i })).toBeInTheDocument();
+      if (sells) {
+        expect(await screen.findByRole('button', { name: /buy 100 credits/i })).toBeInTheDocument();
+      } else {
+        await act(async () => { await Promise.resolve(); });
+        expect(screen.queryByRole('button', { name: /buy 100 credits/i })).not.toBeInTheDocument();
+        expect(screen.queryByText(/or just buy credits/i)).not.toBeInTheDocument();
+      }
+    },
+  );
+
   // A zero-credit buyer is sent here by the 402 redirect until the credits arrive.
   describe('just after paying for a top-up', () => {
     let status: Record<string, unknown>;
