@@ -65,7 +65,6 @@ export default function Subscribe() {
   // Back from paying for a top-up (BUGS #371): a zero-credit workspace stays gated, and so
   // lands here, until the control plane adds the credits. Confirm; don't sell again.
   const { topupReturn, waitOver } = useTopupReturn();
-  const [buyAgain, setBuyAgain] = useState(false);
   const creditsLanded = (s: AccountStatus | undefined): boolean =>
     topupReturn !== null && s !== undefined &&
     (!s.gated || (topupReturn.baseline !== null && s.credits_remaining > topupReturn.baseline));
@@ -204,7 +203,7 @@ export default function Subscribe() {
     data?.gate_reason === 'trial_ended'
       ? 'Your 30 days are up. Nothing has been charged and nothing has been deleted — choose a plan to pick up exactly where you left off.'
       : data?.gate_reason === 'credits_exhausted'
-        ? 'This account has no credits left and no active subscription. Your work is safe and nothing has been deleted — choose a plan or top up to start generating again.'
+        ? 'This account has no credits left and no active subscription. Your work is safe and nothing has been deleted — choose a plan to start generating again.'
         : gated
           ? 'This account has no credits left and no active subscription. Your work is safe and nothing has been deleted.'
           : 'Your account is active. You can change your plan here at any time.';
@@ -239,25 +238,8 @@ export default function Subscribe() {
             className="mb-10 rounded-lg border border-primary-200 dark:border-primary-900/40 bg-primary-50 dark:bg-primary-900/10 p-4 text-center text-sm text-primary-800 dark:text-primary-300"
           >
             {awaitingCredits && 'Confirming your payment. This page will update as soon as your credits are added.'}
-            {!landed && waitOver && (
-              <>
-                Your payment is still processing. The credits will be added once Stripe confirms
-                it. Refresh this page in a few minutes, and contact support if they haven&apos;t
-                arrived within an hour.{' '}
-                {!buyAgain && (
-                  <button
-                    type="button"
-                    className="underline"
-                    onClick={() => {
-                      clearTopupReturn();
-                      setBuyAgain(true);
-                    }}
-                  >
-                    Make a separate purchase
-                  </button>
-                )}
-              </>
-            )}
+            {!landed && waitOver &&
+              "Your payment is still processing. The credits will be added once Stripe confirms it. Refresh this page in a few minutes, and contact support if they haven't arrived within an hour."}
             {landed && gated && 'Your credits have been added. Choose a plan to start using them again.'}
             {landed && !gated && (
               <>
@@ -311,25 +293,23 @@ export default function Subscribe() {
         </p>
 
         {/* ── Top-up ────────────────────────────────────────────────────────────
-            The other way out. Someone gated for an exhausted balance may want
-            credits now rather than a subscription, and this path IS automated
-            (Stripe Checkout for a credit package), so it gets real buttons.
-            Not offered after a trial ends: only a plan reopens it (BUGS #373). */}
-        {data?.gate_reason !== 'trial_ended' && (
+            Extra credits on top of a plan, bought through Stripe Checkout. Sold only
+            with an active subscription (owner rule, BUGS #373). */}
+        {data?.state === 'active' && (
         <section className="mt-14 border-t border-neutral-200 dark:border-neutral-800 pt-10">
           <h2 className="text-center text-xl font-semibold text-neutral-900 dark:text-neutral-50">
-            Or just buy credits
+            Need more credits?
           </h2>
           <p className="mt-2 text-center text-sm text-neutral-600 dark:text-neutral-400">
-            A one-off top-up, no subscription. Credits you buy do not expire.
+            A one-off top-up on top of your plan. Credits you buy do not expire.
           </p>
           {/* State the rate difference plainly. It is the honest reason to prefer a
               plan, and a customer who finds out later that they overpaid 2x for the
               same credits has a fair complaint. */}
           <p className="mt-2 text-center text-sm text-neutral-500">
             Top-up credits cost <strong>$1 each</strong>. On a plan they are{' '}
-            <strong>$0.50</strong> — half the price — so if you expect to keep
-            generating, a subscription is the cheaper route.
+            <strong>$0.50</strong> — half the price — so if you often need more, a
+            bigger plan is the cheaper route.
           </p>
 
           {(packagesQuery.isLoading || topupQuery.isLoading) && (
@@ -346,7 +326,7 @@ export default function Subscribe() {
             </p>
           )}
 
-          {packages.length > 0 && (!topupReturn || landed || buyAgain) && (
+          {packages.length > 0 && (
             <>
               <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {packages.map((pkg) => (

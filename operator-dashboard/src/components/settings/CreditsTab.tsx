@@ -160,6 +160,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   // (its own Stripe checkout can't be credited there), in place of the packages.
   const topupQuery = useQuery({ queryKey: ['stripe', 'topup-options'], queryFn: () => stripeApi.getTopupOptions(), retry: false });
   const topupsEnabled = topupQuery.data?.enabled === true;
+  const notSubscribed = topupQuery.data?.subscribed === false; // BUGS #373
   const topupsDown = topupQuery.data?.managed === true && !topupsEnabled;
   const topupAmounts = topupQuery.data?.amounts ?? [];
   const pricePerCredit = topupQuery.data?.price_per_credit_usd ?? 1;
@@ -247,7 +248,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         {/* Credit Packages */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h2>
-          {!paymentsEnabled && !topupsDown && (
+          {!paymentsEnabled && !topupsDown && !notSubscribed && (
             <div role="status" className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-3 text-sm text-neutral-700 dark:text-neutral-300">{PAYMENTS_OFF_MESSAGE}</div>
           )}
           {awaitingCredits && (
@@ -261,7 +262,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
           )}
 
           {/* Refund notice + required acknowledgement (gates checkout) */}
-          <div className="mb-4 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-900/10 p-3">
+          {!notSubscribed && <div className="mb-4 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-900/10 p-3">
             <p className="text-xs text-amber-800 dark:text-amber-300">
               Credits are non-refundable once content generation or research begins. Please
               review our{' '}
@@ -278,9 +279,11 @@ export function CreditsTab({ isSuperAdmin }: Props) {
               />
               <span>I understand credits are non-refundable once generation begins, and I agree to the Refund Policy and Terms of Service.</span>
             </label>
-          </div>
+          </div>}
 
-          {topupsEnabled ? (
+          {notSubscribed ? (
+            <p role="status" className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">You can buy extra credits with an active subscription. <a className="font-medium underline hover:no-underline" href="/subscribe">Choose a plan</a></p>
+          ) : topupsEnabled ? (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {topupAmounts.map(amount => {
                 const price = (amount * pricePerCredit).toLocaleString();

@@ -41,12 +41,12 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _refuse_after_trial(db: Session) -> None:
-    """Don't sell credits to an ended trial: they wouldn't reopen it (BUGS #373)."""
-    if account_state.trial_over(db):
+def _require_subscription(db: Session) -> None:
+    """Credits are sold only with an active subscription (owner rule, BUGS #373)."""
+    if not account_state.has_active_subscription(db):
         raise HTTPException(
             status_code=409,
-            detail="Your free trial has ended. Choose a plan first; you can buy extra credits after that.",
+            detail="Credits can only be bought with an active subscription. Choose a plan first.",
         )
 
 
@@ -76,7 +76,7 @@ async def create_checkout_session(
             detail="You must accept the Terms of Service and Refund Policy to purchase.",
         )
 
-    _refuse_after_trial(db)
+    _require_subscription(db)
     # A control-plane instance buys through /topup: a payment here would be reported
     # to the control plane's webhook, never to this instance, and never credited.
     if control_plane_billing.is_managed(db):
@@ -153,6 +153,7 @@ async def get_topup_options(
     return TopupOptionsResponse(
         enabled=control_plane_billing.topups_ready(db),
         managed=control_plane_billing.is_managed(db),
+        subscribed=account_state.has_active_subscription(db),
         amounts=list(control_plane_billing.TOPUP_AMOUNTS),
         price_per_credit_usd=control_plane_billing.PRICE_PER_CREDIT_USD,
     )
@@ -175,7 +176,7 @@ async def create_topup(
             status_code=400,
             detail="You must accept the Terms of Service and Refund Policy to purchase.",
         )
-    _refuse_after_trial(db)
+    _require_subscription(db)
     if body.credits not in control_plane_billing.TOPUP_AMOUNTS:
         sizes = ", ".join(f"{n:,}" for n in control_plane_billing.TOPUP_AMOUNTS)
         raise HTTPException(status_code=400, detail=f"Top-ups come in {sizes} credits.")

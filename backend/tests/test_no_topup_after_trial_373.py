@@ -1,4 +1,4 @@
-"""BUGS #373: an ended trial can't buy credits, which would not reopen the workspace."""
+"""BUGS #373: credits are sold only with an active subscription (owner, 2027-01-02)."""
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
@@ -48,9 +48,19 @@ def _buy_topup():
     return _topup(MagicMock(), body, MagicMock(), MagicMock(id="u1", email="u@x.com"))
 
 
+NOT_SUBSCRIBED = [
+    ("trial", 5),
+    ("trial", -1),
+    ("expired", -40),
+    ("past_due", -40),
+    ("suspended", -40),
+]
+
+
+@pytest.mark.parametrize("state,days", NOT_SUBSCRIBED)
 @pytest.mark.asyncio
-async def test_an_ended_trial_cannot_start_either_checkout(account):
-    started = account("trial", -1)
+async def test_no_checkout_starts_without_an_active_subscription(account, state, days):
+    started = account(state, days)
     package = CheckoutSessionRequest(
         package_id="p", success_url="https://a/s", cancel_url="https://a/c", accepted_terms=True
     )
@@ -61,17 +71,26 @@ async def test_an_ended_trial_cannot_start_either_checkout(account):
         with pytest.raises(HTTPException) as ei:
             await attempt
         assert ei.value.status_code == 409
-        assert "plan" in str(ei.value.detail)
+        assert "active subscription" in str(ei.value.detail)
     assert started == []
+    options = await stripe_checkout.get_topup_options(MagicMock(), MagicMock(id="u1"))
+    assert options.subscribed is False
 
 
-@pytest.mark.parametrize(
-    "state,days",
-    [("trial", 5), ("expired", -40), ("active", -40)],
-    ids=["on-trial", "lapsed", "paid"],
-)
 @pytest.mark.asyncio
-async def test_everyone_else_can_still_buy(account, state, days):
-    started = account(state, days)
+async def test_a_subscriber_can_buy(account):
+    started = account("active", -40)
     assert (await _buy_topup()).checkout_url == "https://pay"
     assert started == [100]
+    options = await stripe_checkout.get_topup_options(MagicMock(), MagicMock(id="u1"))
+    assert options.subscribed is True
+
+
+def test_a_lapsed_customer_keeps_access_until_the_credits_run_out(account, monkeypatch):
+    # Owner, 2027-01-02: no sale, but credits already paid for stay usable.
+    account("expired", -40)
+    monkeypatch.setattr(account_state, "account_credits", lambda db: 1)
+    assert account_state.is_gated(MagicMock()) is False
+    assert account_state.is_spendable(MagicMock()) is True
+    monkeypatch.setattr(account_state, "account_credits", lambda db: 0)
+    assert account_state.is_gated(MagicMock()) is True

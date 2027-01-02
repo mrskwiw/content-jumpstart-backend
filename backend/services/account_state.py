@@ -144,9 +144,28 @@ def trial_elapsed(db: Session) -> bool:
     return datetime.now(UTC) >= ends
 
 
-def trial_over(db: Session) -> bool:
-    """Whether this is a trial whose time is up. Only a plan reopens it, not credits."""
-    return account_state(db) == _TRIAL_STATE and trial_elapsed(db)
+def has_active_subscription(db: Session) -> bool:
+    """Whether credits may be sold here: only on a live subscription (BUGS #373).
+
+    Not during or after a trial, nor once the subscription lapses or is past due.
+    Spending credits already bought is a separate question: see :func:`is_gated`. An
+    instance with no recorded state (one nobody provisioned) counts as active.
+    """
+    return account_state(db) == _DEFAULT_STATE
+
+
+def has_paid(db: Session) -> bool:
+    """Whether this customer has ever paid us: a top-up or a plan's monthly credits.
+
+    Every payment leaves a credit lot with one of these sources; a free trial only ever
+    gets a ``trial`` lot. Spent and expired lots count too.
+    """
+    from backend.models.credit_lot import CreditLot
+
+    return (
+        db.query(CreditLot.id).filter(CreditLot.source.in_(("topup", "allowance"))).first()
+        is not None
+    )
 
 
 def account_credits(db: Session) -> int:
@@ -167,6 +186,8 @@ def is_gated(db: Session) -> bool:
 
     * **Trial** — bounded by TIME. At day 30 it is over, whatever credits remain;
       the grant was to evaluate the product, not a balance to draw down forever.
+      Unless they have paid us for something: then they keep every credit, trial ones
+      included, and are bounded by CREDITS as below (owner, 2027-01-02, BUGS #373).
     * **Subscription** — bounded by CREDITS. When a subscription lapses the customer
       keeps whatever they already paid for and may spend it down; only when the
       balance reaches zero with no live subscription is there nothing left to use.
@@ -178,7 +199,7 @@ def is_gated(db: Session) -> bool:
     """
     state = account_state(db)
     if state == _TRIAL_STATE:
-        return trial_elapsed(db)
+        return trial_elapsed(db) and not (has_paid(db) and account_credits(db) > 0)
     if state in EXPIRED_STATES:
         return account_credits(db) <= 0
     return False

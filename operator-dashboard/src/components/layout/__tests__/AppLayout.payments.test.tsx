@@ -18,7 +18,7 @@ const stripe = stripeApi as jest.Mocked<typeof stripeApi>;
 /** QA-1223 issue-021: Buy Credits must not invite a purchase the server cannot take. */
 describe('AppLayout Buy Credits when payments are off', () => {
   beforeEach(() => {
-    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, amounts: [], price_per_credit_usd: 1 });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, subscribed: true, amounts: [], price_per_credit_usd: 1 });
   });
 
   // BUGS #371: top-ups go through the control plane, so this workspace's own key is moot.
@@ -26,7 +26,7 @@ describe('AppLayout Buy Credits when payments are off', () => {
     'follows the top-ups on a managed workspace (ready: %s)',
     async (ready, localStripe) => {
       stripe.getConfig.mockResolvedValue({ enabled: localStripe });
-      stripe.getTopupOptions.mockResolvedValue({ enabled: ready, managed: true, amounts: [100], price_per_credit_usd: 1 });
+      stripe.getTopupOptions.mockResolvedValue({ enabled: ready, managed: true, subscribed: true, amounts: [100], price_per_credit_usd: 1 });
       renderWithProviders(<AppLayout />);
       const btn = screen.getByRole('button', { name: /buy credits/i });
       await waitFor(() => expect(stripe.getConfig).toHaveBeenCalled());

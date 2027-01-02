@@ -41,6 +41,8 @@ export interface TopupOptions {
   enabled: boolean;
   /** Whether the control plane owns this workspace's billing, so its own packages can't be sold. */
   managed: boolean;
+  /** Whether there is an active subscription; without one no credits are sold (BUGS #373). */
+  subscribed: boolean;
   amounts: number[];
   price_per_credit_usd: number;
 }
