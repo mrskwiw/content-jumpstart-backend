@@ -34,11 +34,20 @@ from backend.schemas.stripe_schemas import (
     TopupRequest,
     TopupResponse,
 )
-from backend.services import control_plane_billing, stripe_service
+from backend.services import account_state, control_plane_billing, stripe_service
 from backend.utils.http_rate_limiter import standard_limiter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _refuse_after_trial(db: Session) -> None:
+    """Don't sell credits to an ended trial: they wouldn't reopen it (BUGS #373)."""
+    if account_state.trial_over(db):
+        raise HTTPException(
+            status_code=409,
+            detail="Your free trial has ended. Choose a plan first; you can buy extra credits after that.",
+        )
 
 
 @router.get("/config", response_model=StripeConfigResponse)
@@ -67,6 +76,7 @@ async def create_checkout_session(
             detail="You must accept the Terms of Service and Refund Policy to purchase.",
         )
 
+    _refuse_after_trial(db)
     # A control-plane instance buys through /topup: a payment here would be reported
     # to the control plane's webhook, never to this instance, and never credited.
     if control_plane_billing.is_managed(db):
@@ -165,6 +175,7 @@ async def create_topup(
             status_code=400,
             detail="You must accept the Terms of Service and Refund Policy to purchase.",
         )
+    _refuse_after_trial(db)
     if body.credits not in control_plane_billing.TOPUP_AMOUNTS:
         sizes = ", ".join(f"{n:,}" for n in control_plane_billing.TOPUP_AMOUNTS)
         raise HTTPException(status_code=400, detail=f"Top-ups come in {sizes} credits.")

@@ -144,6 +144,11 @@ def trial_elapsed(db: Session) -> bool:
     return datetime.now(UTC) >= ends
 
 
+def trial_over(db: Session) -> bool:
+    """Whether this is a trial whose time is up. Only a plan reopens it, not credits."""
+    return account_state(db) == _TRIAL_STATE and trial_elapsed(db)
+
+
 def account_credits(db: Session) -> int:
     """Spendable credits across the whole instance (expired lots excluded).
 
