@@ -1,7 +1,8 @@
 """Entitlement gate — when the subscribe notice appears, and what stays reachable.
 
 Two independent triggers, because the two products end differently:
-  * trial        → bounded by TIME (30 days), whatever credits remain
+  * trial        → bounded by TIME (30 days), unless they have paid us for something;
+                   then bounded by CREDITS, like a lapsed subscription (BUGS #373)
   * subscription → bounded by CREDITS (already-purchased credit is the customer's
                    property and stays spendable after the subscription lapses)
 
@@ -55,14 +56,51 @@ def test_trial_inside_the_window_is_not_gated(monkeypatch, db):
     require_access(db, "/api/clients")
 
 
-def test_trial_past_the_window_is_gated_even_with_credits_left(monkeypatch, db):
+def test_unpaid_trial_past_the_window_is_gated_even_with_credits_left(monkeypatch, db):
     # The grant was to evaluate the product for 30 days, not a balance to draw
     # down forever. Time wins over balance here.
     _state(monkeypatch, "trial")
     _trial_ends(monkeypatch, -1)
     _credits(monkeypatch, 2_500)
+    monkeypatch.setattr(acct, "has_paid", lambda db: False)
     with pytest.raises(AccountExpiredError):
         require_access(db, "/api/clients")
+
+
+def test_paid_trial_past_the_window_stays_open_until_the_credits_run_out(monkeypatch, db):
+    # Owner, 2027-01-02: having paid for anything keeps access, trial credits included.
+    _state(monkeypatch, "trial")
+    _trial_ends(monkeypatch, -1)
+    monkeypatch.setattr(acct, "has_paid", lambda db: True)
+    _credits(monkeypatch, 1)
+    require_access(db, "/api/clients")
+    _credits(monkeypatch, 0)
+    with pytest.raises(AccountExpiredError):
+        require_access(db, "/api/clients")
+
+
+@pytest.mark.parametrize(
+    "sources,paid",
+    [
+        ([], False),
+        (["trial", "admin", "refund", "migration"], False),  # nothing here was bought
+        (["trial", "topup"], True),
+        (["trial", "allowance"], True),  # a plan's first paid month
+    ],
+)
+def test_has_paid_reads_the_credit_lots(sources, paid):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from backend.models.credit_lot import CreditLot
+
+    engine = create_engine("sqlite://")
+    CreditLot.__table__.create(engine)
+    with Session(engine) as session:
+        for source in sources:  # spent lots still count: they were paid for
+            session.add(CreditLot(user_id="u1", source=source, amount=100, remaining=0))
+        session.commit()
+        assert acct.has_paid(session) is paid
 
 
 def test_trial_with_no_recorded_end_date_fails_OPEN_and_warns(monkeypatch, db, caplog):

@@ -2,7 +2,7 @@
  * /subscribe: Buy sends the full checkout request (Bug #315) and a failure is visible.
  */
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import Subscribe from '../Subscribe';
@@ -24,7 +24,7 @@ const stripe = stripeApi as jest.Mocked<typeof stripeApi>;
 describe('Subscribe', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, subscribed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     api.get.mockImplementation(async (url: string) => {
       if (url.includes('/credits/packages')) {
         return { data: [{ id: 'p1', name: 'Starter', credits: 100, price_usd: 10 }] };
@@ -81,7 +81,7 @@ describe('Subscribe', () => {
   // BUGS #371: on a control-plane workspace the recovery page sells the fixed top-ups,
   // since the instance's own package checkout answers 409 there.
   it('sells the fixed top-ups through the control plane on a managed workspace', async () => {
-    stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, subscribed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     stripe.createTopup.mockResolvedValue({ checkout_url: 'https://checkout.stripe.com/c/pay/cs_1' });
     const user = userEvent.setup();
     render(<Subscribe />);
@@ -95,33 +95,31 @@ describe('Subscribe', () => {
   });
 
   it('sells nothing that would be refused on a managed workspace that is not ready', async () => {
-    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: true, amounts: [100], price_per_credit_usd: 1 });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: true, subscribed: true, amounts: [100], price_per_credit_usd: 1 });
     render(<Subscribe />);
     expect(await screen.findByRole('link', { name: /email us to buy credits/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /buy starter/i })).not.toBeInTheDocument();
   });
 
-  // BUGS #373: credits don't reopen an ended trial, so they aren't sold there.
-  it.each([['trial_ended', false], ['credits_exhausted', true]])(
-    'gated for %s: sells credits = %s',
-    async (gateReason, sells) => {
-      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, amounts: [100], price_per_credit_usd: 1 });
-      const status = {
-        state: sells ? 'expired' : 'trial', gated: true, gate_reason: gateReason, spend_blocked: false, credits_remaining: 0,
-        trial_ends_at: null, plan_id: null, plans: [{ id: 'starter', name: 'Starter', price_usd_month: 500, monthly_credits: 1000 }],
-      };
-      api.get.mockImplementation(async (url: string) => ({ data: url.includes('/credits/packages') ? [] : status }));
-      render(<Subscribe />);
-      expect(await screen.findByRole('link', { name: /choose starter/i })).toBeInTheDocument();
-      if (sells) {
-        expect(await screen.findByRole('button', { name: /buy 100 credits/i })).toBeInTheDocument();
-      } else {
-        await act(async () => { await Promise.resolve(); });
-        expect(screen.queryByRole('button', { name: /buy 100 credits/i })).not.toBeInTheDocument();
-        expect(screen.queryByText(/or just buy credits/i)).not.toBeInTheDocument();
-      }
-    },
-  );
+  // BUGS #373: credits are sold only with an active subscription.
+  it.each([
+    ['trial', false, null],
+    ['trial', true, 'trial_ended'],
+    ['expired', true, 'credits_exhausted'],
+    ['past_due', false, null],
+  ])('sells plans but no credits to a %s account (gated: %s)', async (state, gated, gateReason) => {
+    stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, subscribed: false, amounts: [100], price_per_credit_usd: 1 });
+    const status = {
+      state, gated, gate_reason: gateReason, spend_blocked: false, credits_remaining: 0, trial_ends_at: null, plan_id: null,
+      plans: [{ id: 'starter', name: 'Starter', price_usd_month: 500, monthly_credits: 1000 }],
+    };
+    api.get.mockImplementation(async (url: string) => ({ data: url.includes('/credits/packages') ? [] : status }));
+    render(<Subscribe />);
+    expect(await screen.findByRole('link', { name: /choose starter/i })).toBeInTheDocument();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole('button', { name: /^buy /i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/top.?up|buy credits/i)).not.toBeInTheDocument();
+  });
 
   // A zero-credit buyer is sent here by the 402 redirect until the credits arrive.
   describe('just after paying for a top-up', () => {
@@ -129,7 +127,7 @@ describe('Subscribe', () => {
     beforeEach(() => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
       window.sessionStorage.setItem('cj.topup.return', JSON.stringify({ baseline: 0, until: Date.now() + 120_000 }));
-      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, amounts: [100], price_per_credit_usd: 1 });
+      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, subscribed: true, amounts: [100], price_per_credit_usd: 1 });
       status = { state: 'expired', gated: true, gate_reason: 'credits_exhausted', spend_blocked: false, credits_remaining: 0, trial_ends_at: null, plan_id: null, plans: [] };
       api.get.mockImplementation(async (url: string) => ({ data: url.includes('/credits/packages') ? [] : status }));
     });
@@ -161,11 +159,7 @@ describe('Subscribe', () => {
       await screen.findByText(/confirming your payment/i);
       await act(async () => { jest.advanceTimersByTime(125_000); });
       expect(await screen.findByText(/still processing/i)).toBeInTheDocument();
-      // No second purchase by accident: the buyer has to ask for one.
-      expect(screen.queryByRole('button', { name: /buy 100 credits/i })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /make a separate purchase/i }));
-      expect(await screen.findByRole('button', { name: /buy 100 credits/i })).toBeInTheDocument();
-      expect(window.sessionStorage.getItem('cj.topup.return')).toBeNull();
+      expect(screen.queryByRole('button', { name: /^buy /i })).not.toBeInTheDocument();
     });
   });
 });

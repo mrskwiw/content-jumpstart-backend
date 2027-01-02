@@ -22887,6 +22887,10 @@
             "type": "boolean",
             "title": "Managed"
           },
+          "subscribed": {
+            "type": "boolean",
+            "title": "Subscribed"
+          },
           "amounts": {
             "items": {
               "type": "integer"
@@ -22903,11 +22907,12 @@
         "required": [
           "enabled",
           "managed",
+          "subscribed",
           "amounts",
           "price_per_credit_usd"
         ],
         "title": "TopupOptionsResponse",
-        "description": "What this instance can sell as a top-up. ``enabled`` False hides the offer.\n\n``managed``: the control plane owns billing here, so the instance's own packages\ncan't be sold even when top-ups are not ready."
+        "description": "What this instance can sell as a top-up. ``enabled`` False hides the offer.\n\n``managed``: the control plane owns billing here, so the instance's own packages\ncan't be sold even when top-ups are not ready. ``subscribed``: False means no\ncredits are sold at all until there is an active subscription (BUGS #373)."
       },
       "TopupRequest": {
         "properties": {

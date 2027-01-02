@@ -64,11 +64,13 @@ class TopupOptionsResponse(BaseModel):
     """What this instance can sell as a top-up. ``enabled`` False hides the offer.
 
     ``managed``: the control plane owns billing here, so the instance's own packages
-    can't be sold even when top-ups are not ready.
+    can't be sold even when top-ups are not ready. ``subscribed``: False means no
+    credits are sold at all until there is an active subscription (BUGS #373).
     """
 
     enabled: bool
     managed: bool
+    subscribed: bool
     amounts: list[int]
     price_per_credit_usd: int
 

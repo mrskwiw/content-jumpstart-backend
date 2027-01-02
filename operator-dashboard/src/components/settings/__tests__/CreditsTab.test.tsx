@@ -45,7 +45,7 @@ describe('CreditsTab', () => {
     credits.getTransactions.mockResolvedValue([]);
     stripe.getPayments.mockResolvedValue([]);
     stripe.getConfig.mockResolvedValue({ enabled: true });
-    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, subscribed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     window.history.pushState({}, '', '/dashboard/settings?tab=credits');
     window.sessionStorage.clear();
     admin.listUsers.mockResolvedValue([]);
@@ -185,7 +185,7 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
   // BUGS #371: a control-plane workspace sells fixed top-ups through the control plane.
   describe('top-ups through the control plane', () => {
     beforeEach(() => {
-      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, subscribed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     });
 
     it('offers the four fixed sizes at a dollar each instead of the packages', async () => {
@@ -219,8 +219,18 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('The billing service could not start checkout');
     });
 
+    // BUGS #373: credits are sold only with an active subscription.
+    it.each([true, false])('sells nothing without a subscription (managed: %s)', async (managed) => {
+      stripe.getTopupOptions.mockResolvedValue({ enabled: managed, managed, subscribed: false, amounts: [100], price_per_credit_usd: 1 });
+      render(<CreditsTab isSuperAdmin={false} />);
+      expect(await screen.findByText(/with an active subscription/i)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /choose a plan/i })).toHaveAttribute('href', '/subscribe');
+      expect(screen.queryByRole('button', { name: /^purchase$|^buy /i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    });
+
     it('offers no packages on a managed workspace that cannot start a checkout', async () => {
-      stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: true, amounts: [100], price_per_credit_usd: 1 });
+      stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: true, subscribed: true, amounts: [100], price_per_credit_usd: 1 });
       render(<CreditsTab isSuperAdmin={false} />);
       expect(await screen.findByText(/can't be bought here right now/i)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /^purchase$/i })).not.toBeInTheDocument();

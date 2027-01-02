@@ -20,6 +20,7 @@ from backend.services.account_state import (
     BLOCKED_STATES,
     account_credits,
     account_state,
+    has_paid,
     is_gated,
     trial_ends_at,
 )
@@ -92,7 +93,8 @@ def get_account_status(
     # different next steps.
     reason: str | None = None
     if gated:
-        reason = "trial_ended" if state == "trial" else "credits_exhausted"
+        # A trial that paid and then ran dry is out of credits, not out of time.
+        reason = "trial_ended" if state == "trial" and not has_paid(db) else "credits_exhausted"
     ends = trial_ends_at(db)
     return AccountStatus(
         state=state,
