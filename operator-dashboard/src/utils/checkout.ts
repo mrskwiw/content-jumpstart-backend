@@ -1,4 +1,5 @@
 import { stripeApi } from '@/api/stripe';
+import { rememberTopupCheckout } from '@/utils/topupReturn';
 
 /**
  * Version of the Terms/Refund copy the buyer is accepting at checkout. Bump when
@@ -36,6 +37,29 @@ export async function createCreditCheckout(packageId: string, cancelPath: string
     accepted_terms: true,
     consent_version: LEGAL_CONSENT_VERSION,
   });
+  return session.checkout_url;
+}
+
+/**
+ * Start a fixed-size credit top-up through the control plane (BUGS #371) and return
+ * the Stripe Checkout URL. The control plane sets the return URLs (this workspace's
+ * Credits tab with `checkout=success|cancelled`). Throws the API error on failure.
+ *
+ * The balance before paying is remembered for the return trip: the credits are added
+ * a little after Stripe redirects back, and the Credits tab compares against it to
+ * tell when they have landed (see {@link rememberTopupCheckout}).
+ *
+ * @param credits - One of the sizes from `/api/stripe/topup-options`
+ * @param balanceBefore - The workspace's credit balance now, if known
+ * @returns The hosted checkout URL to navigate to
+ */
+export async function createCreditTopup(credits: number, balanceBefore?: number): Promise<string> {
+  const session = await stripeApi.createTopup({
+    credits,
+    accepted_terms: true,
+    consent_version: LEGAL_CONSENT_VERSION,
+  });
+  rememberTopupCheckout(balanceBefore);
   return session.checkout_url;
 }
 

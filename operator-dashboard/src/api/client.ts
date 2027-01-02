@@ -12,6 +12,7 @@ import { CSRF_HEADER_NAME, readCsrfToken } from './csrf';
 // calls authApi.logout(). Both sides only touch the other inside functions, never at
 // module evaluation, so the cycle is safe under ESM live bindings and CJS (jest).
 import { authApi } from './auth';
+import { readTopupReturn } from '@/utils/topupReturn';
 import { clearLegacyTokens } from './sessionUpgrade';
 
 const API_URL = getApiBaseUrl();
@@ -276,6 +277,9 @@ class ApiClient {
           const target = typeof subscribePath === 'string' && subscribePath !== '' ? subscribePath : '/subscribe';
           // Guard against a redirect loop if /subscribe itself ever 402s.
           if (window.location.pathname !== target) {
+            // Just back from paying, with the credits still on their way: note it while
+            // the URL says so, and /subscribe confirms the payment instead of selling.
+            readTopupReturn();
             window.location.href = target;
           }
           throw error;
