@@ -23,6 +23,12 @@ def stripe_configured(monkeypatch):
         "STRIPE_SECRET_KEY",
         "sk_test_consent_suite",  # pragma: allowlist secret
     )
+    # Payments count as on only with the webhook secret too (BUGS #370).
+    monkeypatch.setattr(
+        stripe_service.settings,
+        "STRIPE_WEBHOOK_SECRET",
+        "whsec_consent_suite",  # pragma: allowlist secret
+    )
 
 
 @pytest.fixture
