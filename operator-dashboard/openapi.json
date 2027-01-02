@@ -22883,6 +22883,10 @@
             "type": "boolean",
             "title": "Enabled"
           },
+          "managed": {
+            "type": "boolean",
+            "title": "Managed"
+          },
           "amounts": {
             "items": {
               "type": "integer"
@@ -22898,11 +22902,12 @@
         "type": "object",
         "required": [
           "enabled",
+          "managed",
           "amounts",
           "price_per_credit_usd"
         ],
         "title": "TopupOptionsResponse",
-        "description": "What this instance can sell as a top-up. ``enabled`` False hides the offer."
+        "description": "What this instance can sell as a top-up. ``enabled`` False hides the offer.\n\n``managed``: the control plane owns billing here, so the instance's own packages\ncan't be sold even when top-ups are not ready."
       },
       "TopupRequest": {
         "properties": {

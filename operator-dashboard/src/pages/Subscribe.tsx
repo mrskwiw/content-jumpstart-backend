@@ -11,11 +11,13 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import apiClient from '@/api/client';
 import { retryUpTo } from '@/providers/queryClient';
 import { createCreditCheckout, createCreditTopup } from '@/utils/checkout';
 import { stripeApi } from '@/api/stripe';
+import { clearTopupReturn } from '@/utils/topupReturn';
+import { TOPUP_POLL_MS, useTopupReturn } from '@/hooks/useTopupReturn';
 import { getApiErrorMessage } from '@/utils/apiError';
 // AppProviders wraps the whole router, so useAuth works here even though this page
 // sits outside ProtectedRoute.
@@ -60,13 +62,27 @@ export default function Subscribe() {
   const [buying, setBuying] = useState<string | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
 
+  // Back from paying for a top-up (BUGS #371): a zero-credit workspace stays gated, and so
+  // lands here, until the control plane adds the credits. Confirm; don't sell again.
+  const { topupReturn, waitOver } = useTopupReturn();
+  const creditsLanded = (s: AccountStatus | undefined): boolean =>
+    topupReturn !== null && s !== undefined &&
+    (!s.gated || (topupReturn.baseline !== null && s.credits_remaining > topupReturn.baseline));
+
   const { data, isLoading, isError } = useQuery<AccountStatus>({
     queryKey: ['account', 'status'],
     queryFn: async () => (await apiClient.get('/api/account/status')).data,
     // This page is the fallback for a broken-entitlement state; retrying a failing
     // status call forever just spins a spinner at someone trying to give us money.
     retry: retryUpTo(1), // Bug #301: never retries a 4xx/429
+    refetchInterval: (query) =>
+      topupReturn && !waitOver && !creditsLanded(query.state.data) ? TOPUP_POLL_MS : false,
   });
+  const landed = creditsLanded(data);
+  const awaitingCredits = topupReturn !== null && !landed && !waitOver;
+  useEffect(() => {
+    if (landed) clearTopupReturn();
+  }, [landed]);
 
   // Both /api/credits and /api/stripe are on the gate's allowlist — deliberately,
   // since gating the endpoints that SELL access would make the lockout permanent.
@@ -90,7 +106,9 @@ export default function Subscribe() {
         credits: n,
         price_usd: n * topups.price_per_credit_usd,
       }))
-    : packagesQuery.data ?? [];
+    : topupQuery.data?.managed
+      ? [] // managed but not ready: every package would be refused
+      : packagesQuery.data ?? [];
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
@@ -214,6 +232,26 @@ export default function Subscribe() {
           )}
         </header>
 
+        {topupReturn && !isLoading && (
+          <div
+            role="status"
+            className="mb-10 rounded-lg border border-primary-200 dark:border-primary-900/40 bg-primary-50 dark:bg-primary-900/10 p-4 text-center text-sm text-primary-800 dark:text-primary-300"
+          >
+            {awaitingCredits && 'Confirming your payment. This page will update as soon as your credits are added.'}
+            {!landed && waitOver &&
+              "Your payment is still processing. The credits will be added once Stripe confirms it. Refresh this page in a few minutes, and contact support if they haven't arrived within an hour."}
+            {landed && gated && 'Your credits have been added. Choose a plan to start using them again.'}
+            {landed && !gated && (
+              <>
+                Your credits have been added.{' '}
+                <button type="button" className="underline" onClick={() => navigate('/dashboard')}>
+                  Go to your dashboard
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
         {isLoading ? (
           <p className="text-center text-neutral-500">Loading plans…</p>
         ) : (
@@ -288,7 +326,7 @@ export default function Subscribe() {
             </p>
           )}
 
-          {packages.length > 0 && (
+          {packages.length > 0 && !awaitingCredits && (
             <>
               <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {packages.map((pkg) => (

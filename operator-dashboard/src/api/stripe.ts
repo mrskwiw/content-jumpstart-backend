@@ -37,7 +37,10 @@ export interface StripeConfig {
 
 /** Fixed top-up sizes a control-plane workspace sells (BUGS #371). */
 export interface TopupOptions {
+  /** Whether a top-up can be started now. */
   enabled: boolean;
+  /** Whether the control plane owns this workspace's billing, so its own packages can't be sold. */
+  managed: boolean;
   amounts: number[];
   price_per_credit_usd: number;
 }

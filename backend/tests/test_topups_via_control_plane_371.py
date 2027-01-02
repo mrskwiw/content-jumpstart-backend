@@ -84,7 +84,8 @@ async def test_a_control_plane_workspace_never_falls_back_to_its_own_checkout(
         await _legacy(MagicMock(), _legacy_body(), MagicMock(), MagicMock(id="u1"))
     assert ei.value.status_code == 409
     # ...and top-ups say they're unavailable rather than half-working, sending nothing.
-    assert (await _options(MagicMock(), MagicMock(id="u1"))).enabled is False
+    opts = await _options(MagicMock(), MagicMock(id="u1"))
+    assert opts.enabled is False and opts.managed is True
     with pytest.raises(HTTPException) as ei:
         await _topup(MagicMock(), _body(500), MagicMock(), MagicMock(id="u1"))
     assert ei.value.status_code == 503
@@ -149,7 +150,8 @@ async def test_options_offer_fixed_sizes_at_a_dollar_each(managed):
 
 @pytest.mark.asyncio
 async def test_options_are_off_on_an_instance_nobody_manages(unmanaged):
-    assert (await _options(MagicMock(), MagicMock(id="u1"))).enabled is False
+    opts = await _options(MagicMock(), MagicMock(id="u1"))
+    assert opts.enabled is False and opts.managed is False
 
 
 @pytest.mark.asyncio

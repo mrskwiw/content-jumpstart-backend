@@ -586,6 +586,18 @@ describe('apiClient cookie sessions', () => {
       expect(navigations).toEqual(['/subscribe']);
     });
 
+    it('a 402 on return from a paid top-up remembers the payment for /subscribe', async () => {
+      window.sessionStorage.setItem('cj.topup.return', JSON.stringify({ baseline: 0 }));
+      (window.location as { search: string }).search = '?tab=credits&checkout=success';
+      handlers['GET /api/a'] = () => ({ status: 402, data: { detail: { code: 'account_expired' } } });
+
+      await apiClient.get('/api/a').catch(() => undefined);
+
+      expect(navigations).toEqual(['/subscribe']);
+      expect(JSON.parse(window.sessionStorage.getItem('cj.topup.return') ?? '{}')).toEqual({ baseline: 0, until: expect.any(Number) });
+      window.sessionStorage.clear();
+    });
+
     it('a 402 already on the subscribe page does not navigate (no loop)', async () => {
       (window.location as { pathname: string }).pathname = '/subscribe';
       handlers['GET /api/a'] = () => ({ status: 402, data: { detail: { code: 'account_expired' } } });

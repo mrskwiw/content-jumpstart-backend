@@ -61,9 +61,14 @@ class TopupRequest(BaseModel):
 
 
 class TopupOptionsResponse(BaseModel):
-    """What this instance can sell as a top-up. ``enabled`` False hides the offer."""
+    """What this instance can sell as a top-up. ``enabled`` False hides the offer.
+
+    ``managed``: the control plane owns billing here, so the instance's own packages
+    can't be sold even when top-ups are not ready.
+    """
 
     enabled: bool
+    managed: bool
     amounts: list[int]
     price_per_credit_usd: int
 

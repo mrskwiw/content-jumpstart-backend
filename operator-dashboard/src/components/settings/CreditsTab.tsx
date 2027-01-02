@@ -7,8 +7,10 @@ import { stripeApi } from '@/api/stripe';
 import { adminApi } from '@/api/admin';
 import type { User as AdminUser } from '@/api/admin';
 import { getApiErrorMessage } from '@/utils/apiError';
-import { createCreditCheckout, createCreditTopup, createBillingPortalUrl, takeTopupBaseline } from '@/utils/checkout';
+import { createCreditCheckout, createCreditTopup, createBillingPortalUrl } from '@/utils/checkout';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
+import { clearTopupReturn } from '@/utils/topupReturn';
+import { TOPUP_POLL_MS, useTopupReturn } from '@/hooks/useTopupReturn';
 import { usePaymentsEnabled, PAYMENTS_OFF_MESSAGE } from '@/hooks/usePaymentsEnabled';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
@@ -105,10 +107,6 @@ interface Props {
   isSuperAdmin: boolean;
 }
 
-/** How often, and for how long, the balance is re-checked after a paid checkout. */
-const BALANCE_POLL_MS = 5_000;
-const BALANCE_POLL_FOR_MS = 120_000;
-
 export function CreditsTab({ isSuperAdmin }: Props) {
   const queryClient = useQueryClient();
   const [showGrantCreditsModal, setShowGrantCreditsModal] = useState(false);
@@ -124,29 +122,23 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   // After a paid top-up the control plane adds the credits a little after Stripe
   // redirects back, so the balance is re-checked for a bounded time (Codex on #371)
   // until it rises above what it was before paying (remembered by createCreditTopup).
-  const [topupReturn] = useState<{ baseline: number; until: number } | null>(() => {
-    if (new URLSearchParams(window.location.search).get('checkout') !== 'success') return null;
-    const baseline = takeTopupBaseline();
-    return baseline === null ? null : { baseline, until: Date.now() + BALANCE_POLL_FOR_MS };
-  });
-  const [pollExpired, setPollExpired] = useState(false);
+  const { topupReturn: paidReturn, waitOver } = useTopupReturn();
+  const baseline = paidReturn?.baseline ?? null;
   const creditsLanded = (balance: number | undefined): boolean =>
-    topupReturn !== null && balance !== undefined && balance > topupReturn.baseline;
+    baseline !== null && balance !== undefined && balance > baseline;
   const balanceQuery = useQuery({
     queryKey: ['credits', 'balance'],
     queryFn: () => creditsApi.getBalance(),
     refetchInterval: query =>
-      topupReturn && !pollExpired && !creditsLanded(query.state.data?.balance) ? BALANCE_POLL_MS : false,
+      baseline !== null && !waitOver && !creditsLanded(query.state.data?.balance) ? TOPUP_POLL_MS : false,
   });
   const creditBalance = balanceQuery.data;
   const landed = creditsLanded(creditBalance?.balance);
-  const awaitingCredits = topupReturn !== null && !landed && !pollExpired;
-  const stillProcessing = topupReturn !== null && !landed && pollExpired;
+  const awaitingCredits = baseline !== null && !landed && !waitOver;
+  const stillProcessing = baseline !== null && !landed && waitOver;
   useEffect(() => {
-    if (!topupReturn) return;
-    const id = window.setTimeout(() => setPollExpired(true), Math.max(0, topupReturn.until - Date.now()));
-    return () => window.clearTimeout(id);
-  }, [topupReturn]);
+    if (landed) clearTopupReturn();
+  }, [landed]);
   const packagesQuery = useQuery({ queryKey: ['credits', 'packages'], queryFn: () => creditsApi.getPackages() });
   const creditPackages = packagesQuery.data ?? [];
   // Bug #316: history pages (Load more) instead of silently stopping at 50 rows.
@@ -168,6 +160,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
   // (its own Stripe checkout can't be credited there), in place of the packages.
   const topupQuery = useQuery({ queryKey: ['stripe', 'topup-options'], queryFn: () => stripeApi.getTopupOptions(), retry: false });
   const topupsEnabled = topupQuery.data?.enabled === true;
+  const topupsDown = topupQuery.data?.managed === true && !topupsEnabled;
   const topupAmounts = topupQuery.data?.amounts ?? [];
   const pricePerCredit = topupQuery.data?.price_per_credit_usd ?? 1;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -254,7 +247,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
         {/* Credit Packages */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6">
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-4">Purchase Credits</h2>
-          {!paymentsEnabled && !topupsEnabled && (
+          {!paymentsEnabled && !topupsDown && (
             <div role="status" className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-3 text-sm text-neutral-700 dark:text-neutral-300">{PAYMENTS_OFF_MESSAGE}</div>
           )}
           {awaitingCredits && (
@@ -316,6 +309,8 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                 );
               })}
             </div>
+          ) : topupsDown ? (
+            <p role="status" className="text-sm text-neutral-600 dark:text-neutral-400 text-center py-8">Credits can&apos;t be bought here right now. Email <a className="underline" href="mailto:hello@content-jumpstart.com?subject=Buy%20credits">hello@content-jumpstart.com</a> and we&apos;ll sort it out.</p>
           ) : (
           <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

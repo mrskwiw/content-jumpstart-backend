@@ -142,6 +142,7 @@ async def get_topup_options(
     """The fixed top-up sizes, and whether this instance can sell them (BUGS #371)."""
     return TopupOptionsResponse(
         enabled=control_plane_billing.topups_ready(db),
+        managed=control_plane_billing.is_managed(db),
         amounts=list(control_plane_billing.TOPUP_AMOUNTS),
         price_per_credit_usd=control_plane_billing.PRICE_PER_CREDIT_USD,
     )

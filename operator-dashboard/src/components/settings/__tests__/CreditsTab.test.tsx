@@ -45,8 +45,9 @@ describe('CreditsTab', () => {
     credits.getTransactions.mockResolvedValue([]);
     stripe.getPayments.mockResolvedValue([]);
     stripe.getConfig.mockResolvedValue({ enabled: true });
-    stripe.getTopupOptions.mockResolvedValue({ enabled: false, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: false, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     window.history.pushState({}, '', '/dashboard/settings?tab=credits');
+    window.sessionStorage.clear();
     admin.listUsers.mockResolvedValue([]);
   });
 
@@ -184,7 +185,7 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
   // BUGS #371: a control-plane workspace sells fixed top-ups through the control plane.
   describe('top-ups through the control plane', () => {
     beforeEach(() => {
-      stripe.getTopupOptions.mockResolvedValue({ enabled: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+      stripe.getTopupOptions.mockResolvedValue({ enabled: true, managed: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     });
 
     it('offers the four fixed sizes at a dollar each instead of the packages', async () => {
@@ -206,7 +207,7 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
       await waitFor(() => expect(stripe.createTopup).toHaveBeenCalled());
       expect(stripe.createTopup.mock.calls[0][0]).toEqual({ credits: 500, accepted_terms: true, consent_version: expect.any(String) });
       // The balance before paying is kept for the return trip (it tells when the credits land).
-      await waitFor(() => expect(window.sessionStorage.getItem('cj.topup.balance-before')).toBe('5'));
+      await waitFor(() => expect(JSON.parse(window.sessionStorage.getItem('cj.topup.return') ?? 'null')).toEqual({ baseline: 5 }));
     });
 
     it('shows the server message when a top-up cannot start', async () => {
@@ -216,6 +217,13 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
       await user.click(await screen.findByRole('checkbox'));
       await user.click(await screen.findByRole('button', { name: 'Buy 100 credits for $100' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('The billing service could not start checkout');
+    });
+
+    it('offers no packages on a managed workspace that cannot start a checkout', async () => {
+      stripe.getTopupOptions.mockResolvedValue({ enabled: false, managed: true, amounts: [100], price_per_credit_usd: 1 });
+      render(<CreditsTab isSuperAdmin={false} />);
+      expect(await screen.findByText(/can't be bought here right now/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^purchase$/i })).not.toBeInTheDocument();
     });
 
     it('confirms a completed checkout on return and clears the flag', async () => {
@@ -239,7 +247,7 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
     it('keeps checking the balance after payment until the credits land', async () => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
       try {
-        window.sessionStorage.setItem('cj.topup.balance-before', '190045');
+        window.sessionStorage.setItem('cj.topup.return', JSON.stringify({ baseline: 190045 }));
         window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=success');
         render(<CreditsTab isSuperAdmin={false} />);
         expect(await screen.findByText(/confirming your payment/i)).toBeInTheDocument();
@@ -261,7 +269,7 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
     it('says the payment is still processing if the credits take longer', async () => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
       try {
-        window.sessionStorage.setItem('cj.topup.balance-before', '190045');
+        window.sessionStorage.setItem('cj.topup.return', JSON.stringify({ baseline: 190045 }));
         window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=success');
         render(<CreditsTab isSuperAdmin={false} />);
         expect(await screen.findByText(/confirming your payment/i)).toBeInTheDocument();
