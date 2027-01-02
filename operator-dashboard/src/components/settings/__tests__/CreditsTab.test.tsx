@@ -3,7 +3,7 @@
  * failures are visible and use the shared helper (Bug #315), history pages (Bug #316).
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders as render } from '@/__tests__/setup/test-utils';
 import { CreditsTab } from '../CreditsTab';
@@ -205,6 +205,8 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
       await user.click(buy);
       await waitFor(() => expect(stripe.createTopup).toHaveBeenCalled());
       expect(stripe.createTopup.mock.calls[0][0]).toEqual({ credits: 500, accepted_terms: true, consent_version: expect.any(String) });
+      // The balance before paying is kept for the return trip (it tells when the credits land).
+      await waitFor(() => expect(window.sessionStorage.getItem('cj.topup.balance-before')).toBe('5'));
     });
 
     it('shows the server message when a top-up cannot start', async () => {
@@ -230,6 +232,49 @@ describe('CreditsTab: payments off (QA-1223 issue-021)', () => {
       render(<CreditsTab isSuperAdmin={false} />);
       await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1));
       expect((toast.info as jest.Mock).mock.calls[0][0]).toMatch(/not charged/i);
+    });
+
+    // The control plane grants a little after Stripe redirects back: one refetch on
+    // return can land first and show the old balance forever (Codex on #371).
+    it('keeps checking the balance after payment until the credits land', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      try {
+        window.sessionStorage.setItem('cj.topup.balance-before', '190045');
+        window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=success');
+        render(<CreditsTab isSuperAdmin={false} />);
+        expect(await screen.findByText(/confirming your payment/i)).toBeInTheDocument();
+        const before = credits.getBalance.mock.calls.length;
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        await waitFor(() => expect(credits.getBalance.mock.calls.length).toBeGreaterThan(before));
+
+        credits.getBalance.mockResolvedValue({ balance: 190545, total_purchased: 505, total_used: 1, is_enterprise: false, custom_credit_rate: null });
+        await act(async () => { jest.advanceTimersByTime(5_000); });
+        await waitFor(() => expect(screen.queryByText(/confirming your payment/i)).not.toBeInTheDocument());
+        const settled = credits.getBalance.mock.calls.length;
+        await act(async () => { jest.advanceTimersByTime(30_000); });
+        expect(credits.getBalance.mock.calls.length).toBe(settled); // polling stopped
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('says the payment is still processing if the credits take longer', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      try {
+        window.sessionStorage.setItem('cj.topup.balance-before', '190045');
+        window.history.pushState({}, '', '/dashboard/settings?tab=credits&checkout=success');
+        render(<CreditsTab isSuperAdmin={false} />);
+        expect(await screen.findByText(/confirming your payment/i)).toBeInTheDocument();
+        for (let i = 0; i < 25; i++) {
+          await act(async () => { jest.advanceTimersByTime(5_000); });
+        }
+        expect(await screen.findByText(/still processing/i)).toBeInTheDocument();
+        const stopped = credits.getBalance.mock.calls.length;
+        await act(async () => { jest.advanceTimersByTime(30_000); });
+        expect(credits.getBalance.mock.calls.length).toBe(stopped);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

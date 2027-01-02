@@ -88,10 +88,10 @@ describe('Bug #301: per-query retry overrides never retry a 429', () => {
     const fn = apiClient.get as jest.Mock;
     fn.mockRejectedValue(rateLimited);
     renderWithClient(<Subscribe />);
-    // Two queries (status + packages), one call each - no retries.
-    await waitFor(() => expect(fn).toHaveBeenCalledTimes(2));
+    // Three queries (status + packages + top-up options, BUGS #371), one call each - no retries.
+    await waitFor(() => expect(fn).toHaveBeenCalledTimes(3));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn).toHaveBeenCalledTimes(3);
   });
 
   it('still retries a server error once where the override capped retries at 1', async () => {

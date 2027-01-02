@@ -7,7 +7,7 @@ import { stripeApi } from '@/api/stripe';
 import { adminApi } from '@/api/admin';
 import type { User as AdminUser } from '@/api/admin';
 import { getApiErrorMessage } from '@/utils/apiError';
-import { createCreditCheckout, createCreditTopup, createBillingPortalUrl } from '@/utils/checkout';
+import { createCreditCheckout, createCreditTopup, createBillingPortalUrl, takeTopupBaseline } from '@/utils/checkout';
 import { AccessibleOverlay, OverlayTitle } from '@/components/ui/AccessibleOverlay';
 import { usePaymentsEnabled, PAYMENTS_OFF_MESSAGE } from '@/hooks/usePaymentsEnabled';
 import { QueryErrorState } from '@/components/ui/QueryErrorState';
@@ -105,6 +105,10 @@ interface Props {
   isSuperAdmin: boolean;
 }
 
+/** How often, and for how long, the balance is re-checked after a paid checkout. */
+const BALANCE_POLL_MS = 5_000;
+const BALANCE_POLL_FOR_MS = 120_000;
+
 export function CreditsTab({ isSuperAdmin }: Props) {
   const queryClient = useQueryClient();
   const [showGrantCreditsModal, setShowGrantCreditsModal] = useState(false);
@@ -117,8 +121,32 @@ export function CreditsTab({ isSuperAdmin }: Props) {
 
   // Each read shows its own failure (final review F2): a failed load must not read as
   // "Loading…" forever or as an empty list.
-  const balanceQuery = useQuery({ queryKey: ['credits', 'balance'], queryFn: () => creditsApi.getBalance() });
+  // After a paid top-up the control plane adds the credits a little after Stripe
+  // redirects back, so the balance is re-checked for a bounded time (Codex on #371)
+  // until it rises above what it was before paying (remembered by createCreditTopup).
+  const [topupReturn] = useState<{ baseline: number; until: number } | null>(() => {
+    if (new URLSearchParams(window.location.search).get('checkout') !== 'success') return null;
+    const baseline = takeTopupBaseline();
+    return baseline === null ? null : { baseline, until: Date.now() + BALANCE_POLL_FOR_MS };
+  });
+  const [pollExpired, setPollExpired] = useState(false);
+  const creditsLanded = (balance: number | undefined): boolean =>
+    topupReturn !== null && balance !== undefined && balance > topupReturn.baseline;
+  const balanceQuery = useQuery({
+    queryKey: ['credits', 'balance'],
+    queryFn: () => creditsApi.getBalance(),
+    refetchInterval: query =>
+      topupReturn && !pollExpired && !creditsLanded(query.state.data?.balance) ? BALANCE_POLL_MS : false,
+  });
   const creditBalance = balanceQuery.data;
+  const landed = creditsLanded(creditBalance?.balance);
+  const awaitingCredits = topupReturn !== null && !landed && !pollExpired;
+  const stillProcessing = topupReturn !== null && !landed && pollExpired;
+  useEffect(() => {
+    if (!topupReturn) return;
+    const id = window.setTimeout(() => setPollExpired(true), Math.max(0, topupReturn.until - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [topupReturn]);
   const packagesQuery = useQuery({ queryKey: ['credits', 'packages'], queryFn: () => creditsApi.getPackages() });
   const creditPackages = packagesQuery.data ?? [];
   // Bug #316: history pages (Load more) instead of silently stopping at 50 rows.
@@ -229,6 +257,12 @@ export function CreditsTab({ isSuperAdmin }: Props) {
           {!paymentsEnabled && !topupsEnabled && (
             <div role="status" className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 p-3 text-sm text-neutral-700 dark:text-neutral-300">{PAYMENTS_OFF_MESSAGE}</div>
           )}
+          {awaitingCredits && (
+            <div role="status" className="mb-4 rounded-lg border border-primary-200 dark:border-primary-900/40 bg-primary-50 dark:bg-primary-900/10 p-3 text-sm text-primary-800 dark:text-primary-300">Confirming your payment. Your new credits will show here as soon as they are added.</div>
+          )}
+          {stillProcessing && (
+            <div role="status" className="mb-4 rounded-lg border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-900/10 p-3 text-sm text-amber-800 dark:text-amber-300">Your payment is still processing. The credits will be added once Stripe confirms it. Refresh this page in a few minutes, and contact support if they haven't arrived within an hour.</div>
+          )}
           {billingError && (
             <div role="alert" className="mb-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-300">{billingError}</div>
           )}
@@ -268,7 +302,7 @@ export function CreditsTab({ isSuperAdmin }: Props) {
                       if (!refundAck) return;
                       setBillingError(null);
                       try {
-                        window.location.href = await createCreditTopup(amount);
+                        window.location.href = await createCreditTopup(amount, creditBalance?.balance);
                       } catch (err) {
                         setBillingError(getApiErrorMessage(err, 'Failed to start checkout. Please try again.'));
                       }

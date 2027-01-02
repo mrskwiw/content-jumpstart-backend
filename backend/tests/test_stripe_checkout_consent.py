@@ -13,6 +13,15 @@ from backend.routers.stripe_checkout import create_checkout_session
 from backend.schemas.stripe_schemas import CheckoutSessionRequest
 
 
+@pytest.fixture(autouse=True)
+def not_control_plane_owned(monkeypatch):
+    """These tests cover an instance that runs its own checkout. The MagicMock db would
+    otherwise answer "a claim token exists" to the ownership query (BUGS #371)."""
+    from backend.services import control_plane_billing
+
+    monkeypatch.setattr(control_plane_billing, "is_managed", lambda db: False)
+
+
 @pytest.fixture
 def stripe_configured(monkeypatch):
     """Configure Stripe in-process only (never via a .env file): a test key on the settings."""

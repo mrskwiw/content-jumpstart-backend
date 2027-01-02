@@ -14,7 +14,8 @@ import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import apiClient from '@/api/client';
 import { retryUpTo } from '@/providers/queryClient';
-import { createCreditCheckout } from '@/utils/checkout';
+import { createCreditCheckout, createCreditTopup } from '@/utils/checkout';
+import { stripeApi } from '@/api/stripe';
 import { getApiErrorMessage } from '@/utils/apiError';
 // AppProviders wraps the whole router, so useAuth works here even though this page
 // sits outside ProtectedRoute.
@@ -49,6 +50,9 @@ const SUPPORT_EMAIL = 'hello@content-jumpstart.com';
 
 const money = (n: number) => `$${n.toLocaleString('en-US')}`;
 
+/** Shelf ids for control-plane top-ups, distinct from credit-package ids. */
+const TOPUP_ID_PREFIX = 'topup-';
+
 export default function Subscribe() {
   const navigate = useNavigate();
   const { logout, user } = useAuth();
@@ -71,7 +75,22 @@ export default function Subscribe() {
     queryFn: async () => (await apiClient.get('/api/credits/packages')).data,
     retry: retryUpTo(1), // Bug #301: never retries a 4xx/429
   });
-  const packages = packagesQuery.data ?? [];
+  // BUGS #371: a workspace the control plane manages can't take its own package
+  // checkout (it answers 409); it sells fixed top-ups through the control plane.
+  const topupQuery = useQuery({
+    queryKey: ['stripe', 'topup-options'],
+    queryFn: () => stripeApi.getTopupOptions(),
+    retry: retryUpTo(1),
+  });
+  const topups = topupQuery.data?.enabled ? topupQuery.data : null;
+  const packages: CreditPackage[] = topups
+    ? topups.amounts.map((n) => ({
+        id: `${TOPUP_ID_PREFIX}${n}`,
+        name: `${n.toLocaleString('en-US')} credits`,
+        credits: n,
+        price_usd: n * topups.price_per_credit_usd,
+      }))
+    : packagesQuery.data ?? [];
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
@@ -130,7 +149,11 @@ export default function Subscribe() {
     mutationFn: async (packageId: string) => {
       setBuying(packageId);
       setBuyError(null);
-      // Same helper as Settings -> Credits: sends success_url / cancel_url (Bug #315).
+      // A control-plane top-up (BUGS #371), or the instance's own package checkout
+      // (same helper as Settings -> Credits: sends success_url / cancel_url, Bug #315).
+      if (packageId.startsWith(TOPUP_ID_PREFIX)) {
+        return createCreditTopup(Number(packageId.slice(TOPUP_ID_PREFIX.length)), data?.credits_remaining);
+      }
       return createCreditCheckout(packageId, '/subscribe');
     },
     onSuccess: (checkoutUrl) => {
@@ -251,13 +274,13 @@ export default function Subscribe() {
             generating, a subscription is the cheaper route.
           </p>
 
-          {packagesQuery.isLoading && (
+          {(packagesQuery.isLoading || topupQuery.isLoading) && (
             <p className="mt-6 text-center text-neutral-500">Loading credit packages…</p>
           )}
 
           {/* No packages configured, or the catalogue failed to load: fall back to
               the manual route rather than showing an empty shelf. */}
-          {!packagesQuery.isLoading && packages.length === 0 && (
+          {!packagesQuery.isLoading && !topupQuery.isLoading && packages.length === 0 && (
             <p className="mt-6 text-center text-sm text-neutral-600 dark:text-neutral-400">
               <a className="underline" href={`mailto:${SUPPORT_EMAIL}?subject=Buy%20credits`}>
                 Email us to buy credits

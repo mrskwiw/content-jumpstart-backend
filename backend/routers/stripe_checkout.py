@@ -141,7 +141,7 @@ async def get_topup_options(
 ):
     """The fixed top-up sizes, and whether this instance can sell them (BUGS #371)."""
     return TopupOptionsResponse(
-        enabled=control_plane_billing.is_managed(db),
+        enabled=control_plane_billing.topups_ready(db),
         amounts=list(control_plane_billing.TOPUP_AMOUNTS),
         price_per_credit_usd=control_plane_billing.PRICE_PER_CREDIT_USD,
     )
@@ -167,7 +167,7 @@ async def create_topup(
     if body.credits not in control_plane_billing.TOPUP_AMOUNTS:
         sizes = ", ".join(f"{n:,}" for n in control_plane_billing.TOPUP_AMOUNTS)
         raise HTTPException(status_code=400, detail=f"Top-ups come in {sizes} credits.")
-    if not control_plane_billing.is_managed(db):
+    if not control_plane_billing.topups_ready(db):
         raise HTTPException(status_code=503, detail="Top-ups are not available on this workspace")
 
     # Consent is recorded before checkout starts, fail-closed, as for /checkout.

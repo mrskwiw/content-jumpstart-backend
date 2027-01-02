@@ -39,6 +39,64 @@ def managed(monkeypatch):
 def unmanaged(monkeypatch):
     monkeypatch.setattr(cpb.settings, "CONTROL_PLANE_URL", "")
     monkeypatch.setattr(cpb, "get_instance_config", lambda db, key, default=None: default)
+    monkeypatch.setattr(cpb, "_claim_recorded", lambda db: False)
+
+
+def _legacy_body() -> CheckoutSessionRequest:
+    return CheckoutSessionRequest(
+        package_id="pkg-1",
+        success_url="https://app/s",
+        cancel_url="https://app/c",
+        accepted_terms=True,
+    )
+
+
+# ── Codex round 3: ownership vs readiness, https only ────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "url,token,row",
+    [
+        ("", TOKEN, True),  # claimed, but the URL never reached this deployment
+        (CP, "", True),  # claimed, but the token can't be read (decrypt gave "")
+        ("http://cp.example.com", TOKEN, True),  # an insecure URL
+        (CP, None, False),  # provisioned by the control plane, not yet claimed
+    ],
+    ids=["no-url", "unreadable-token", "http-url", "unclaimed-slot"],
+)
+@pytest.mark.asyncio
+async def test_a_control_plane_workspace_never_falls_back_to_its_own_checkout(
+    monkeypatch, control_plane, audit, url, token, row
+):
+    monkeypatch.setattr(cpb.settings, "CONTROL_PLANE_URL", url)
+    monkeypatch.setattr(
+        cpb,
+        "get_instance_config",
+        lambda db, key, default=None: token if key == "control_plane_token" else default,
+    )
+    monkeypatch.setattr(cpb, "_claim_recorded", lambda db: row)
+    monkeypatch.setattr(
+        stripe_checkout.stripe_service.settings,
+        "STRIPE_SECRET_KEY",
+        "sk_test_x",  # pragma: allowlist secret
+    )
+    with pytest.raises(HTTPException) as ei:
+        await _legacy(MagicMock(), _legacy_body(), MagicMock(), MagicMock(id="u1"))
+    assert ei.value.status_code == 409
+    # ...and top-ups say they're unavailable rather than half-working, sending nothing.
+    assert (await _options(MagicMock(), MagicMock(id="u1"))).enabled is False
+    with pytest.raises(HTTPException) as ei:
+        await _topup(MagicMock(), _body(500), MagicMock(), MagicMock(id="u1"))
+    assert ei.value.status_code == 503
+    assert control_plane[0] == []
+
+
+def test_the_token_is_never_sent_over_plain_http(monkeypatch, control_plane):
+    monkeypatch.setattr(cpb.settings, "CONTROL_PLANE_URL", "http://cp.example.com")
+    monkeypatch.setattr(cpb, "get_instance_config", lambda db, key, default=None: TOKEN)
+    with pytest.raises(cpb.ControlPlaneError):
+        cpb.start_topup(MagicMock(), 500)
+    assert control_plane[0] == []
 
 
 @pytest.fixture

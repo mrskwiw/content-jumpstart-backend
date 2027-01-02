@@ -10,7 +10,9 @@ import apiClient from '@/api/client';
 import { stripeApi } from '@/api/stripe';
 
 jest.mock('@/api/client', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
-jest.mock('@/api/stripe', () => ({ stripeApi: { createCheckoutSession: jest.fn() } }));
+jest.mock('@/api/stripe', () => ({
+  stripeApi: { createCheckoutSession: jest.fn(), getTopupOptions: jest.fn(), createTopup: jest.fn() },
+}));
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ logout: jest.fn(), user: { id: 'u', isSuperuser: false } }),
   AuthProvider: ({ children }: { children: unknown }) => children,
@@ -22,6 +24,7 @@ const stripe = stripeApi as jest.Mocked<typeof stripeApi>;
 describe('Subscribe', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    stripe.getTopupOptions.mockResolvedValue({ enabled: false, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
     api.get.mockImplementation(async (url: string) => {
       if (url.includes('/credits/packages')) {
         return { data: [{ id: 'p1', name: 'Starter', credits: 100, price_usd: 10 }] };
@@ -73,5 +76,21 @@ describe('Subscribe', () => {
     const choose = screen.getByRole('link', { name: /choose starter/i });
     expect(decodeURIComponent(choose.getAttribute('href') ?? '')).toContain('Subscribe: Starter');
     expect(choose.getAttribute('href')).not.toMatch(/annual/i);
+  });
+
+  // BUGS #371: on a control-plane workspace the recovery page sells the fixed top-ups,
+  // since the instance's own package checkout answers 409 there.
+  it('sells the fixed top-ups through the control plane on a managed workspace', async () => {
+    stripe.getTopupOptions.mockResolvedValue({ enabled: true, amounts: [100, 500, 1000, 2500], price_per_credit_usd: 1 });
+    stripe.createTopup.mockResolvedValue({ checkout_url: 'https://checkout.stripe.com/c/pay/cs_1' });
+    const user = userEvent.setup();
+    render(<Subscribe />);
+    expect(await screen.findByRole('button', { name: 'Buy 2,500 credits' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /buy starter/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Buy 500 credits' }));
+    await screen.findByRole('button', { name: /opening checkout/i });
+    expect(stripe.createTopup.mock.calls[0][0]).toEqual({ credits: 500, accepted_terms: true, consent_version: expect.any(String) });
+    expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
   });
 });
